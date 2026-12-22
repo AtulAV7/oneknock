@@ -70,13 +70,15 @@
   // ---- the list
   function describe(p) {
     const hints = p.known_by.map((k) => k.hint || k.kind.replace("name_org", "name")).join("  ·  ");
+    if (p.state === "do_not_contact") return { title: "Details erased", sub: "Record " + p.person_id + ": only fingerprints are kept", erased: true };
     return { title: p.label || hints || "Record " + p.person_id, sub: p.label ? hints : "" };
   }
-  function when(p) {
+  function when(p, long) {
     const fmt = (s) => new Date(s).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
-    if (p.state === "sent") return fmt(p.sent_at);
-    if (p.state === "claimed") return "until " + fmt(p.expires_at);
-    return p.claimed_at ? fmt(p.claimed_at) : "";
+    const day = (s) => new Date(s).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+    if (p.state === "sent") return long ? fmt(p.sent_at) : day(p.sent_at);
+    if (p.state === "claimed") return "until " + (long ? fmt(p.expires_at) : day(p.expires_at));
+    return "";
   }
   async function act(kind, p) {
     if (kind === "suppress" && !confirm("Mark this person do not contact? Nobody on the team will be able to claim them again, and their label is erased. This can't be undone here.")) return;
@@ -94,24 +96,25 @@
                   el("button", { class: "ghost", type: "button", text: "Release", onclick: () => act("release", p) }));
     }
     if (state.me && p.state !== "do_not_contact") {
-      acts.append(el("button", { class: "quiet", type: "button", text: "Said stop", title: "They asked not to be contacted", onclick: () => act("suppress", p) }));
+      acts.append(el("button", { class: "quiet", type: "button", text: "Said stop", onclick: () => act("suppress", p) }));
     }
     const held = p.state === "claimed" || p.state === "sent";
     return el("tr", { class: mine ? "me" : "" },
-      el("td", { class: "person" }, el("b", { text: d.title }), d.sub ? el("small", { text: d.sub }) : null),
+      el("td", { class: "person" + (d.erased ? " erased" : "") }, el("b", { text: d.title }), d.sub ? el("small", { text: d.sub }) : null),
       el("td", {}, el("span", { class: "pill " + p.state, text: STATE[p.state] || p.state })),
-      el("td", { text: held ? (p.owner === state.me ? p.owner + " (you)" : p.owner) : "" }),
-      el("td", { text: held ? CHANNEL[p.channel] || p.channel : "" }),
-      el("td", { class: "when", text: when(p) }), acts);
+      el("td", { class: "held" }, held ? el("b", { text: p.owner === state.me ? "You" : p.owner }) : null,
+        held ? el("small", { text: "on " + (CHANNEL[p.channel] || p.channel) }) : null),
+      el("td", { class: "when", text: when(p), title: when(p, true) }), acts);
   }
   async function refresh() {
-    if (!state.me) { $("rows").replaceChildren(); $("empty").hidden = false; $("empty").textContent = "Say who you are (top right) to see the registry."; return; }
+    if (!state.me) { state.sig = null; $("rows").replaceChildren(); $("empty").hidden = false; $("empty").textContent = "Say who you are (top right) to see the registry."; return; }
     try {
       const qs = new URLSearchParams();
       if (state.filter === "mine") qs.set("owner", state.me); else if (state.filter !== "all") qs.set("state", state.filter);
       if (state.q) qs.set("q", state.q);
       const [people, st] = await Promise.all([api("/api/people?" + qs), api("/api/stats")]);
-      $("rows").replaceChildren(...people.people.map(row));
+      const sig = JSON.stringify([people.people, state.me]);
+      if (sig !== state.sig) { state.sig = sig; $("rows").replaceChildren(...people.people.map(row)); }   // leave buttons alone when nothing changed
       $("empty").hidden = people.people.length > 0;
       $("empty").textContent = state.q ? "Nobody matches that search." : "Nobody here yet.";
       $("n-claimed").textContent = st.states.claimed; $("n-sent").textContent = st.states.sent; $("n-dnc").textContent = st.states.do_not_contact;
@@ -156,9 +159,10 @@
     try {
       const out = await api("/api/claim", { ...form(), ...(extra || {}) });
       const p = out.person;
-      if (out.outcome === "granted") show("go", "Granted. They're yours.", `Go ahead on ${CHANNEL[p.channel]}, then press Mark sent in the list. Unused, the claim frees itself ${when(p).replace("until ", "on ")}.` + ignored(out));
+      if (out.outcome === "granted" || out.outcome === "already_yours") for (const k of ["email", "linkedin", "x", "name", "org", "label"]) $("knock").elements[k].value = "";
+      if (out.outcome === "granted") show("go", "Granted. They're yours.", `Go ahead on ${CHANNEL[p.channel]}, then press Mark sent in the list. Unused, the claim frees itself ${when(p, true).replace("until ", "on ")}.` + ignored(out));
       else if (out.outcome === "already_yours") show("go", "Already yours", (p.state === "sent" ? "You've contacted this person." : "You hold this claim; it has been refreshed.") + ignored(out));
-      else if (out.outcome === "taken") show("stop", "Taken. Don't contact them.", `${p.owner} ${p.state === "sent" ? "contacted" : "claimed"} this person on ${CHANNEL[p.channel] || p.channel}${p.state === "sent" ? " (" + when(p) + ")" : ""}.`);
+      else if (out.outcome === "taken") show("stop", "Taken. Don't contact them.", `${p.owner} ${p.state === "sent" ? "contacted" : "claimed"} this person on ${CHANNEL[p.channel] || p.channel}${p.state === "sent" ? " (" + when(p, true) + ")" : ""}.`);
       else if (out.outcome === "do_not_contact") show("stop", "Do not contact", "This person asked not to be contacted.");
       else if (out.outcome === "possible_match") {
         const list = el("ul", {}, ...out.matches.map((m) => el("li", {}, matchLine(m),

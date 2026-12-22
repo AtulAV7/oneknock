@@ -42,8 +42,8 @@
           <div class="pair">
             <label>Full name <input name="name" type="text" placeholder="Only flags look-alikes"></label>
             <label>Organisation <input name="org" type="text"></label>
+            <label><span class="cap">Label <span class="opt">(optional)</span></span> <input name="label" type="text" maxlength="120" placeholder="Shown in the list"></label>
           </div>
-          <label>Label <span class="opt">optional, shown in the list</span> <input name="label" type="text" maxlength="120"></label>
           <fieldset class="seg">
             <legend>Channel you'll use</legend>
             <label><input type="radio" name="channel" value="email" checked><span>Email</span></label>
@@ -74,7 +74,7 @@
         </div>
         <div class="tablewrap">
           <table>
-            <thead><tr><th>Person</th><th>Status</th><th>Operator</th><th>Channel</th><th>When</th><th><span class="sr">Actions</span></th></tr></thead>
+            <thead><tr><th>Person</th><th>Status</th><th>Held by</th><th>When</th><th><span class="sr">Actions</span></th></tr></thead>
             <tbody id="rows"></tbody>
           </table>
           <p id="empty" class="empty" hidden>Nobody here yet.</p>
