@@ -239,12 +239,15 @@ class Registry:
             pid = r["merged_into"]
         return None
 
-    def _locate(self, c, person_id, raw) -> int | None:
+    def _locate(self, c, person_id, raw, owner: str) -> int | None:
         if person_id is not None:
             return self._resolve(c, int(person_id))
         fps, _ = self._aliases(raw)
-        strong, _weak = self._matches(c, fps)
-        return min(strong) if strong else None
+        strong, weak = self._matches(c, fps)
+        if strong:
+            return min(strong)
+        # a record known only by name and organisation can be found again by exactly that, by its holder
+        return self._same_record(c, None, fps, self._lookalikes(c, None, weak, self.clock()), owner)
 
     # ---- the four things an operator or an agent does
 
@@ -357,7 +360,7 @@ class Registry:
             raise Invalid(f"channel must be one of {', '.join(CHANNELS)}")
         with self._tx() as c:
             now = self.clock()
-            pid = self._locate(c, person_id, raw)
+            pid = self._locate(c, person_id, raw, owner)
             if pid is None:
                 return {"outcome": "not_found", "person": None}
             v = self._view(c, pid, now)
@@ -378,7 +381,7 @@ class Registry:
         owner = clean_owner(owner)
         with self._tx() as c:
             now = self.clock()
-            pid = self._locate(c, person_id, raw)
+            pid = self._locate(c, person_id, raw, owner)
             if pid is None:
                 return {"outcome": "not_found", "person": None}
             v = self._view(c, pid, now)

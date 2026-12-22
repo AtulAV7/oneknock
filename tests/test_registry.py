@@ -211,3 +211,9 @@ def test_scrub_erases_labels_and_hints_but_keeps_the_block(reg, clock):
     assert reg.scrub(182) == 1
     p = reg.people()[0]
     assert p["label"] is None and p["known_by"][0]["hint"] is None
+
+
+def test_a_name_only_record_can_be_marked_sent_by_name_by_its_holder_only(reg):
+    reg.claim("alice", ASHA_NAME, "linkedin")
+    assert reg.sent("bob", raw=ASHA_NAME)["outcome"] == "not_found"
+    assert reg.sent("alice", raw={"name": "Asha Rao", "org": "Example Health"})["outcome"] == "recorded"
