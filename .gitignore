@@ -12,3 +12,7 @@ __pycache__/
 .env
 .env.*
 .mcp.json
+
+# the film: rendered video, stills and the composed soundtrack are built, not stored
+video/out/
+video/assets/*.wav

@@ -1,0 +1,116 @@
+"""Render film.html to an MP4, or to a sheet of stills for checking.
+
+    python3 video/render.py --sheet 1,4,8,13,18.6,23.6,25,27.5,29.5,31.4,35,40     # video/out/sheet.png
+    python3 video/score.py && python3 video/render.py --fps 60 --audio video/assets/score.wav
+
+The page draws any second on request (window.seek), so the film is cut into pieces, each rendered by its own
+headless browser straight into its own ffmpeg, then joined and the music laid in. Needs Playwright (with Chromium or
+Google Chrome) and ffmpeg. Fonts are the Mac's own (Futura, Avenir Next, SF Mono); nothing is fetched.
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import subprocess
+import sys
+import tempfile
+from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+PAGE = (HERE / "film.html").as_uri() + "?render=1"
+SIZE = (1920, 1080)
+
+
+def _browser(p):
+    try:
+        return p.chromium.launch()
+    except Exception:      # no Playwright Chromium on this machine: use the installed Chrome
+        return p.chromium.launch(channel="chrome")
+
+
+def _open(p):
+    b = _browser(p)
+    page = b.new_page(viewport={"width": SIZE[0], "height": SIZE[1]}, device_scale_factor=1)
+    page.goto(PAGE)
+    page.wait_for_function("window.seek && document.fonts.status === 'loaded'")
+    return b, page, page.context.new_cdp_session(page)
+
+
+def _frame(page, cdp, t: float) -> bytes:
+    page.evaluate(f"window.seek({t})")
+    return base64.b64decode(cdp.send("Page.captureScreenshot", {"format": "png"})["data"])
+
+
+def _piece(job) -> int:
+    start, end, fps, out, crf = job
+    from playwright.sync_api import sync_playwright
+    enc = subprocess.Popen(["ffmpeg", "-y", "-loglevel", "error", "-f", "image2pipe", "-framerate", str(fps), "-c:v", "png",
+                            "-i", "-", "-c:v", "libx264", "-preset", "slow", "-crf", str(crf), "-pix_fmt", "yuv420p", out],
+                           stdin=subprocess.PIPE)
+    with sync_playwright() as p:
+        b, page, cdp = _open(p)
+        for i in range(start, end):
+            enc.stdin.write(_frame(page, cdp, i / fps))
+        b.close()
+    enc.stdin.close()
+    if enc.wait():
+        raise RuntimeError(f"ffmpeg failed on frames {start}-{end}")
+    return end - start
+
+
+def video(out: Path, fps: int, workers: int, audio: Path | None, crf: int) -> None:
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as p:
+        b, page, _ = _open(p)
+        duration = page.evaluate("window.DURATION")
+        b.close()
+    total = round(duration * fps)
+    step = -(-total // (workers * 3))
+    with tempfile.TemporaryDirectory() as tmp:
+        jobs = [(s, min(s + step, total), fps, f"{tmp}/piece{n:03d}.mp4", crf) for n, s in enumerate(range(0, total, step))]
+        with ProcessPoolExecutor(workers) as pool:
+            done = 0
+            for n in pool.map(_piece, jobs):
+                done += n
+                print(f"\r{done}/{total} frames", end="", flush=True)
+        Path(tmp, "pieces.txt").write_text("".join(f"file '{j[3]}'\n" for j in jobs))
+        cmd = ["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", f"{tmp}/pieces.txt"]
+        if audio:
+            cmd += ["-i", str(audio), "-map", "0:v", "-map", "1:a", "-c:a", "aac", "-b:a", "256k", "-t", f"{total / fps:.3f}"]
+        subprocess.run([*cmd, "-c:v", "copy", "-movflags", "+faststart", str(out)], check=True)
+    print(f"\n{total} frames at {fps} fps -> {out}", "with sound" if audio else "silent")
+
+
+def sheet(times: list[float], out: Path, cols: int) -> None:
+    from playwright.sync_api import sync_playwright
+    with tempfile.TemporaryDirectory() as tmp, sync_playwright() as p:
+        b, page, cdp = _open(p)
+        for n, t in enumerate(times):
+            Path(tmp, f"{n:03d}.png").write_bytes(_frame(page, cdp, t))
+        b.close()
+        rows = -(-len(times) // cols)
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-framerate", "1", "-i", f"{tmp}/%03d.png", "-vf",
+                        f"scale=640:-1,tile={cols}x{rows}", "-frames:v", "1", str(out)], check=True)
+    print(f"{len(times)} stills -> {out}")
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--out", type=Path, default=HERE / "out" / "oneknock-launch.mp4")
+    ap.add_argument("--fps", type=int, default=60)
+    ap.add_argument("--workers", type=int, default=5)
+    ap.add_argument("--crf", type=int, default=16)
+    ap.add_argument("--audio", type=Path)
+    ap.add_argument("--sheet", help="comma-separated seconds: stills in one contact sheet instead of a video")
+    ap.add_argument("--cols", type=int, default=3)
+    a = ap.parse_args()
+    a.out.parent.mkdir(parents=True, exist_ok=True)
+    if a.sheet:
+        sheet([float(x) for x in a.sheet.split(",")], a.out.with_name("sheet.png") if a.out.suffix == ".mp4" else a.out, a.cols)
+    else:
+        video(a.out, a.fps, a.workers, a.audio, a.crf)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
