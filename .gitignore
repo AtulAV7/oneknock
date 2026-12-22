@@ -1,0 +1,14 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/
+.venv/
+
+# registries and secrets never go in git
+*.db
+*.db-wal
+*.db-shm
+*.pepper
+.env
+.env.*
+.mcp.json

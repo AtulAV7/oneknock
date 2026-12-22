@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "oneknock"
+version = "0.1.0"
+description = "One person, one knock: a shared registry so a team and its AI agents never cold-contact the same person twice."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []          # standard library only, on purpose
+
+[project.optional-dependencies]
+dev = ["pytest>=7"]
+
+[project.scripts]
+oneknock = "oneknock.cli:main"
+oneknock-mcp = "oneknock.mcp_server:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+oneknock = ["web/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
