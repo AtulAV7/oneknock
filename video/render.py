@@ -80,7 +80,8 @@ def video(out: Path, fps: int, workers: int, audio: Path | None, crf: int) -> No
         Path(tmp, "pieces.txt").write_text("".join(f"file '{j[3]}'\n" for j in jobs))
         cmd = ["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", f"{tmp}/pieces.txt"]
         if audio:
-            cmd += ["-i", str(audio), "-map", "0:v", "-map", "1:a", "-c:a", "aac", "-b:a", "256k", "-t", f"{total / fps:.3f}"]
+            cmd += ["-i", str(audio), "-map", "0:v", "-map", "1:a", "-af", "volume=-3.5dB",      # dense guitars overshoot in the AAC encode; this keeps the peak under -1 dB
+                    "-c:a", "aac", "-b:a", "256k", "-t", f"{total / fps:.3f}"]
         subprocess.run([*cmd, "-c:v", "copy", "-movflags", "+faststart", str(out)], check=True)
     print(f"\n{total} frames at {fps} fps -> {out}", "with sound" if audio else "silent")
 
