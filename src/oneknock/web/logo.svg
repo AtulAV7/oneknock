@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" role="img" aria-label="OneKnock">
+  <title>OneKnock</title>
+  <rect width="96" height="96" rx="22" fill="#FF4B2B"/>
+  <!-- a door knocker: the stud it hangs from, the ring, and the one mark it leaves -->
+  <circle cx="48" cy="24" r="7.5" fill="#FFF6E9"/>
+  <circle cx="48" cy="52" r="19" fill="none" stroke="#FFF6E9" stroke-width="9"/>
+  <circle cx="48" cy="78" r="4.5" fill="#1A1412"/>
+</svg>

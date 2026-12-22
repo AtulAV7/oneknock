@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OneKnock</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="/">
+      <img src="/logo.svg" alt="" width="40" height="40">
+      <span class="word">OneKnock</span>
+      <span class="tag">One person, one knock.</span>
+    </a>
+    <form id="who" class="who" autocomplete="off">
+      <span id="conn" class="conn" role="status">Connecting…</span>
+      <label id="who-label" for="who-input">You are</label>
+      <input id="who-input" name="who" spellcheck="false" maxlength="200">
+      <button class="quiet" type="submit">Set</button>
+    </form>
+  </header>
+
+  <main>
+    <section class="tiles" aria-label="Totals">
+      <div class="tile"><b id="n-claimed">–</b><span>claimed, not yet contacted</span></div>
+      <div class="tile"><b id="n-sent">–</b><span>contacted</span></div>
+      <div class="tile"><b id="n-dnc">–</b><span>do not contact</span></div>
+      <div class="tile wide"><div id="owners" class="owners">–</div><span>by operator</span></div>
+    </section>
+    <p id="double" class="warn" hidden></p>
+
+    <div class="cols">
+      <section class="card" aria-labelledby="h-knock">
+        <h2 id="h-knock">Before you reach out</h2>
+        <p class="sub">Enter everything you know about the person. Claim them, and contact them only if the claim is granted.</p>
+        <form id="knock" autocomplete="off">
+          <label>Email <input name="email" type="text" inputmode="email" placeholder="name@company.org" spellcheck="false"></label>
+          <label>LinkedIn <input name="linkedin" type="text" placeholder="linkedin.com/in/…" spellcheck="false"></label>
+          <label>X <input name="x" type="text" placeholder="@handle" spellcheck="false"></label>
+          <div class="pair">
+            <label>Full name <input name="name" type="text" placeholder="Only flags look-alikes"></label>
+            <label>Organisation <input name="org" type="text"></label>
+          </div>
+          <label>Label <span class="opt">optional, shown in the list</span> <input name="label" type="text" maxlength="120"></label>
+          <fieldset class="seg">
+            <legend>Channel you'll use</legend>
+            <label><input type="radio" name="channel" value="email" checked><span>Email</span></label>
+            <label><input type="radio" name="channel" value="linkedin"><span>LinkedIn</span></label>
+            <label><input type="radio" name="channel" value="x"><span>X</span></label>
+            <label><input type="radio" name="channel" value="other"><span>Other</span></label>
+          </fieldset>
+          <div class="actions">
+            <button type="submit" class="primary" value="claim">Claim</button>
+            <button type="button" id="btn-check" class="ghost">Just check</button>
+            <button type="reset" class="quiet">Clear</button>
+          </div>
+        </form>
+        <div id="result" class="result" role="status" aria-live="polite" hidden></div>
+      </section>
+
+      <section class="card grow" aria-labelledby="h-people">
+        <div class="listhead">
+          <h2 id="h-people">Who's been knocked on</h2>
+          <input id="q" type="search" placeholder="Search a label, or an exact address, profile or @handle" aria-label="Search">
+        </div>
+        <div id="tabs" class="tabs" role="tablist">
+          <button role="tab" data-f="all" aria-selected="true">Everyone</button>
+          <button role="tab" data-f="mine" aria-selected="false">Mine</button>
+          <button role="tab" data-f="claimed" aria-selected="false">Claimed</button>
+          <button role="tab" data-f="sent" aria-selected="false">Contacted</button>
+          <button role="tab" data-f="do_not_contact" aria-selected="false">Do not contact</button>
+        </div>
+        <div class="tablewrap">
+          <table>
+            <thead><tr><th>Person</th><th>Status</th><th>Operator</th><th>Channel</th><th>When</th><th><span class="sr">Actions</span></th></tr></thead>
+            <tbody id="rows"></tbody>
+          </table>
+          <p id="empty" class="empty" hidden>Nobody here yet.</p>
+        </div>
+        <p class="foot">The registry keeps fingerprints of addresses and handles, not the addresses themselves. What you see here are labels and masked hints.</p>
+      </section>
+    </div>
+  </main>
+  <script src="/app.js"></script>
+</body>
+</html>
