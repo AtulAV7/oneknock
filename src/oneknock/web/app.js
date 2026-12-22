@@ -28,7 +28,11 @@
       body: body ? JSON.stringify(body) : undefined,
     });
     const data = await r.json().catch(() => ({}));
-    if (!r.ok && !data.outcome) { const e = new Error(data.error || "The registry answered " + r.status); e.status = r.status; throw e; }
+    if (!r.ok && !data.outcome) {
+      let msg = data.error || "The registry answered " + r.status;
+      msg = msg.charAt(0).toUpperCase() + msg.slice(1) + (/[.!?]$/.test(msg) ? "" : ".");
+      const e = new Error(msg); e.status = r.status; throw e;
+    }
     return data;
   }
   function conn(text, cls) { const c = $("conn"); c.textContent = text; c.className = "conn " + (cls || ""); }
@@ -140,7 +144,16 @@
   function show(kind, title, text, extra) {
     const box = $("result");
     box.className = "result " + kind; box.hidden = false;
+    box.setAttribute("role", kind === "stop" ? "alert" : "status");     // refusals and errors interrupt a screen reader
     box.replaceChildren(el("h3", { text: title }), el("p", { text }), ...(extra || []));
+    // The outcome must never be below the fold: bring it into view and move focus to it, so the next Tab
+    // lands on its buttons and a keyboard or screen-reader user is told what happened.
+    box.focus({ preventScroll: true });
+    const r = box.getBoundingClientRect(), top = document.querySelector(".top").getBoundingClientRect().bottom;
+    if (r.top < top + 8 || r.bottom > innerHeight - 8) {
+      const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+      box.scrollIntoView({ block: r.height > innerHeight - top - 16 ? "start" : "nearest", behavior: calm ? "auto" : "smooth" });
+    }
   }
   function matchLine(m) {
     const d = describe(m);

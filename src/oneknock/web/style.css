@@ -38,7 +38,7 @@ body { margin: 0; font-size: 15px; line-height: 1.45; }
 
 main { max-width: 1320px; margin: 0 auto; padding: 22px 28px 48px; }
 .tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 2fr); gap: 14px; }
-.tile { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 18px; min-width: 0; }
+.tile { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 18px; min-width: 0; }
 .tile b { display: block; font-size: 34px; line-height: 1.1; font-weight: 800; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
 .tile span { color: var(--ink-2); font-size: 13px; }
 .owners { display: flex; flex-wrap: wrap; gap: 6px 16px; min-height: 37px; align-items: center; font-size: 14px; }
@@ -49,7 +49,7 @@ main { max-width: 1320px; margin: 0 auto; padding: 22px 28px 48px; }
 .cols { display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: 18px; margin-top: 18px; align-items: start; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 20px; min-width: 0; }
 h2 { margin: 0; font-size: 18px; font-weight: 800; letter-spacing: -0.01em; }
-.sub { margin: 6px 0 16px; color: var(--ink-2); font-size: 13.5px; }
+.sub { margin: 6px 0 14px; color: var(--ink-2); font-size: 13.5px; }
 
 form#knock { display: grid; gap: 10px; }
 label { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var(--ink-2); }
@@ -81,7 +81,8 @@ button:disabled { opacity: .5; cursor: default; }
 .actions { display: flex; gap: 8px; margin-top: 6px; align-items: center; }
 .actions .primary { flex: 1; }
 
-.result { margin-top: 16px; padding: 14px 16px; border-radius: 12px; border: 1px solid; }
+.result { margin: 0 0 16px; padding: 14px 16px; border-radius: 12px; border: 1px solid; scroll-margin: 84px 0 16px; }
+.result:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 .result h3 { margin: 0 0 4px; font-size: 17px; font-weight: 800; }
 .result p { margin: 0; font-size: 14px; }
 .result ul { margin: 8px 0 0; padding: 0; list-style: none; display: grid; gap: 8px; }
@@ -143,4 +144,15 @@ tr.me td:first-child { box-shadow: inset 3px 0 0 var(--knock); }
   .tile b { font-size: 26px; }
   .who label { display: none; }
   .who input { width: 130px; }
+}
+
+/* short laptop screens: keep the form and its outcome on one screen */
+@media (max-height: 820px) {
+  .top { padding-top: 9px; padding-bottom: 9px; }
+  main { padding-top: 14px; }
+  .tile b { font-size: 26px; }
+  .cols { margin-top: 14px; }
+  .card { padding: 16px 20px; }
+  form#knock { gap: 8px; }
+  input[type=text], input[type=search], input[type=password], .who input { padding: 7px 10px; }
 }
