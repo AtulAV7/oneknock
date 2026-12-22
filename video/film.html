@@ -13,11 +13,12 @@
 <script>
 // The whole film is drawn on one canvas as a pure function of time: draw(t) paints second t and nothing else, so
 // render.py can ask for any frame in any order. Open this page in a browser to watch it with sound; add ?still=18.6
-// for one frame. Timings sit on a 120 bpm grid (a beat every half second) to match score.py.
+// for one frame. The scenes keep their own clock; warp() stretches it onto the music, which is 96 bpm (a beat every 0.625 s, see
+// score.py), and fx() adds what happens on the beat: a punch of zoom, a flash, sparks.
 "use strict";
 // ?v=1 lays the same film out for a phone held upright (1080 x 1920). V picks between the two layouts.
 const V = new URLSearchParams(location.search).has("v");
-const W = V ? 1080 : 1920, H = V ? 1920 : 1080, CX = W / 2, CY = H / 2, DURATION = 42;
+const W = V ? 1080 : 1920, H = V ? 1920 : 1080, CX = W / 2, CY = H / 2, DURATION = 60;
 const C = { ink: "#120E0C", ink2: "#1B1512", line: "#2E2622", paper: "#F6F0E6", card: "#FFFDF9", rule: "#E4D9C9",
             knock: "#FF4B2B", brass: "#F2B544", go: "#2FD08A", goDark: "#0F7A4D", cream: "#FFF6E9", dim: "#8C817A",
             text: "#1A1412", text2: "#5C514B" };
@@ -59,7 +60,7 @@ function line(t, s, x, y, o) {
 }
 // a word that slams in: starts big and settles
 function slam(t, s, x, y, o) {
-  const i = p(t, o.t0, o.t0 + 0.32), out = o.t1 != null ? p(t, o.t1, o.t1 + 0.1) : 0;
+  const i = p(t, o.t0, o.t0 + (o.dur || 0.32)), out = o.t1 != null ? p(t, o.t1, o.t1 + (o.fade || 0.1)) : 0;
   if (i <= 0 || out >= 1) return;
   txt(s, x, y, { ...o, a: eo(i) * (1 - out), scale: lerp(1.5, 1, eo5(i)) });
 }
@@ -182,7 +183,8 @@ function scene2(t) {
   const y = V ? 210 : 150, o = { size: 96, align: "center" }, cy = V ? 1800 : 990;
   line(t, "Two laptops.", CX, y, { ...o, t0: 6.7, t1: 7.5 });
   line(t, "Three channels.", CX, y, { ...o, t0: 7.7, t1: 8.5 });
-  line(t, "A dozen agents.", CX, y, { ...o, t0: 8.7, t1: 9.7 });
+  line(t, "A dozen agents.", CX, y, { ...o, t0: 8.7, t1: 9.22 });
+  line(t, "Zero coordination.", CX, y, { ...o, c: C.knock, t0: 9.3, t1: 9.84 });
   if (V) { line(t, "Nobody knows who's", CX, 140, { ...o, size: 80, t0: 9.9 }); line(t, "been knocked on.", CX, 232, { ...o, size: 80, t0: 10.0 }); }
   else line(t, "Nobody knows who's been knocked on.", CX, y, { ...o, size: 78, t0: 9.9 });
   const a = p(t, 7.6, 8.0);
@@ -248,10 +250,10 @@ function scene4(t) {
   line(t, "Email. LinkedIn. X.", cx, hy, { ...o, t0: 20.3, t1: 21.3 });
   line(t, "One person.", cx, hy, { ...o, c: C.brass, t0: 21.45, t1: 21.9 });
   // what the test suite races
-  const big = { size: V ? 160 : 230, align: "center" }, by = V ? CY + 30 : 600;
-  slam(t, "40 threads", cx, by, { ...big, t0: 22.0, t1: 22.45 });
-  slam(t, "24 clients", cx, by, { ...big, t0: 22.5, t1: 22.95 });
-  slam(t, "12 processes", cx, by, { ...big, size: V ? 136 : 200, t0: 23.0, t1: 23.45 });
+  const big = { size: V ? 160 : 230, align: "center", dur: 0.1, fade: 0.03 }, by = V ? CY + 30 : 600;      // one word per hit, gone before the next
+  slam(t, "40 threads", cx, by, { ...big, t0: 22.0, t1: 22.44 });
+  slam(t, "24 clients", cx, by, { ...big, t0: 22.5, t1: 22.94 });
+  slam(t, "12 processes", cx, by, { ...big, size: V ? 136 : 200, t0: 23.0, t1: 23.44 });
   slam(t, "1 grant.", cx, GRANT.y, { ...big, size: GRANT.size, c: C.go, t0: 23.5 });
   line(t, "what the test suite races for one person", cx, V ? CY + 230 : 800, { t0: 22.1, size: V ? 27 : 30, font: MONO, w: 500, c: C.dim, align: "center" });
 }
@@ -377,13 +379,47 @@ function scene7(t) {
 // ---- the cut
 const KNOCKS = [[0.5, 14], [2.0, 14], [3.0, 14], [5.0, 8], [12.5, 22], [18.0, 12], [22.0, 10], [22.5, 10], [23.0, 10], [23.5, 18], [37.5, 26]];
 function circleWipe(t, t0, t1, color) { const k = eo(p(t, t0, t1)); if (k <= 0) return false; g.fillStyle = color; g.beginPath(); g.arc(CX, CY, k * 1150, 0, 6.2832); g.fill(); return k >= 1; }
-function draw(t) {
-  t = clamp(t, 0, DURATION);
+// ---- the cut to the music. OLD is the scenes' own clock, NEW is where each of those moments lands in the film.
+const OLD = [0, 0.5, 2.0, 3.0, 3.5, 4.25, 5.0, 6.0, 6.7, 7.7, 8.7, 9.9, 11.75, 12.0, 12.5, 13.0, 14.0, 15.4, 16.0, 17.6, 18.0, 18.5,
+  20.0, 20.3, 21.4, 21.9, 22.0, 22.5, 23.0, 23.5, 24.0, 26.5, 28.5, 30.2, 32.0, 34.4, 37.0, 37.5, 38.0, 38.8, 39.6, 42.0];
+const NEW = [0, 0.625, 1.875, 3.125, 5.0, 6.25, 7.5, 8.75, 10.0, 11.25, 12.5, 15.0, 19.7, 20.0, 20.625, 21.25, 22.5, 24.4, 25.0, 27.0,
+  27.5, 28.125, 29.8, 30.0, 31.25, 32.2, 32.5, 33.75, 35.0, 36.25, 37.5, 40.0, 42.5, 45.0, 47.5, 50.0, 54.4, 55.0, 56.25,
+  57.5, 58.4, 60.0];
+function warp(tn) { let i = 1; while (i < NEW.length - 1 && tn > NEW[i]) i++; return lerp(OLD[i - 1], OLD[i], clamp((tn - NEW[i - 1]) / (NEW[i] - NEW[i - 1]))); }
+const BEAT = 0.625;
+const band = (tn) => (tn >= 5 && tn < 19.7) || (tn >= 22.5 && tn < 32.5) || (tn >= 37.5 && tn < 55);     // when the drums are playing
+// the hits the band lands together: [second, weight]
+const HITS = [[5, 1], [6.25, 1], [7.5, 0.7], [10, 0.6], [11.25, 0.6], [12.5, 0.6], [13.75, 0.7], [15, 0.8], [22.5, 2], [25, 0.8], [27.5, 1.6],
+  [30, 0.6], [31.25, 1], [32.5, 1.5], [33.75, 1.5], [35, 1.5], [36.25, 2.2], [37.5, 0.8], [40, 0.5], [42.5, 0.5], [45, 0.5], [47.5, 1.2],
+  [50, 0.8], [52.5, 1], [53.75, 1], [55, 2.4], [56.25, 1.4]];
+function punch(tn) {
+  let z = band(tn) ? 0.007 * Math.exp(-((tn - 5) % BEAT) * 14) : 0;
+  for (const [at, w] of HITS) { const k = tn - at; if (k >= 0 && k < 0.5) z += 0.02 * w * Math.exp(-k * 11); }
+  return z;
+}
+const SPARKS = [[22.5, CX, V ? 1380 : 870, C.knock], [27.5, CX, CY, C.cream], [36.25, CX, V ? CY : 540, C.go], [55, CX, V ? 640 : 320, C.knock]];
+function fx(tn, paper) {
+  for (const [at, w] of HITS) { const k = tn - at; if (w >= 1 && k >= 0 && k < 0.3) { g.fillStyle = paper ? `rgba(255,75,43,${0.07 * w * Math.exp(-k * 16)})` : `rgba(255,246,233,${0.1 * w * Math.exp(-k * 16)})`; g.fillRect(0, 0, W, H); } }
+  if (band(tn)) { const k = (((tn - 5 - BEAT) % (2 * BEAT)) + 2 * BEAT) % (2 * BEAT), a = (paper ? 0.1 : 0.2) * Math.exp(-k * 9);      // two and four: the knock in the snare
+    if (a > 0.004) { const e = g.createRadialGradient(CX, CY, Math.min(W, H) * 0.42, CX, CY, 1150); e.addColorStop(0, "rgba(255,75,43,0)"); e.addColorStop(1, `rgba(255,75,43,${a})`); g.fillStyle = e; g.fillRect(0, 0, W, H); } }
+  g.save(); g.lineCap = "round";
+  SPARKS.forEach(([at, x, y, col], n) => { const k = tn - at; if (k < 0 || k >= 1.0) return;
+    const r = rng(900 + n); g.strokeStyle = col;
+    for (let i = 0; i < 90; i++) { const ang = r() * 6.2832, sp = 500 + r() * 1700, far = sp * (1 - Math.exp(-3.2 * k)) / 3.2 + 30, len = sp * Math.exp(-3.2 * k) * 0.04 + 2;
+      g.globalAlpha = Math.pow(1 - k, 2) * (0.35 + r() * 0.65); g.lineWidth = 1.5 + r() * 3;
+      g.beginPath(); g.moveTo(x + Math.cos(ang) * far, y + Math.sin(ang) * far); g.lineTo(x + Math.cos(ang) * (far - len), y + Math.sin(ang) * (far - len)); g.stroke(); } });
+  g.restore();
+}
+function draw(tn) {
+  tn = clamp(tn, 0, DURATION);
+  const t = warp(tn);
   g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.shadowBlur = 0; g.shadowColor = "transparent";
   g.fillStyle = C.ink; g.fillRect(0, 0, W, H);
   let sx = 0, sy = 0;
   for (const [at, amp] of KNOCKS) { const k = t - at; if (k >= 0 && k < 0.6) { const d = amp * Math.exp(-k * 9); sx += d * Math.sin(k * 90); sy += d * Math.cos(k * 70); } }
-  g.save(); g.translate(sx, sy);
+  for (const [at, w] of HITS) { const k = tn - at; if (k >= 0 && k < 0.5) { const d = 6 * w * Math.exp(-k * 10); sx += d * Math.sin(k * 95); sy += d * Math.cos(k * 75); } }
+  const z = 1 + punch(tn);
+  g.save(); g.translate(sx, sy); g.translate(CX, CY); g.scale(z, z); g.translate(-CX, -CY);
   let paper = false;
   if (t < 6.2) { const s = lerp(1, 0.02, eio(p(t, 5.6, 6.2)));
     g.save(); g.globalAlpha = 1 - p(t, 5.95, 6.2); g.translate(CX, CY); g.scale(s, s); g.translate(-CX, -CY); scene1(t); g.restore(); }
@@ -397,8 +433,8 @@ function draw(t) {
     const fl = 1 - p(t, 37.5, 37.9); if (fl > 0) { g.fillStyle = `rgba(255,255,255,${fl * 0.9})`; g.fillRect(-60, -60, W + 120, H + 120); } }
   g.restore();
   if (!paper) vignette(0.5);
+  fx(tn, paper);
   if (t >= 12.9 && t < 37.4) txt("ONEKNOCK", 64, V ? 110 : 74, { size: 22, font: UI, w: 800, c: C.knock, ls: 4, a: p(t, 12.9, 13.3) * (1 - p(t, 37.2, 37.4)) });
-  const end = p(t, DURATION - 0.5, DURATION); if (end > 0) { g.fillStyle = `rgba(246,240,230,${end * 0})`; g.fillRect(0, 0, W, H); }
 }
 
 // ---- for render.py, and for watching in a browser

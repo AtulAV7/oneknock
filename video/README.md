@@ -1,10 +1,14 @@
 # The launch film
 
-42 seconds, 60 fps, with its own music, in two shapes: 1920×1080, and 1080×1920 for a phone held upright
-(Shorts, Reels). The upright cut is the same film and the same music with every scene laid out again: headlines
-stacked, the two claimers above and below the registry, the product under its headline. The whole film is one web page (`film.html`) that can draw any
-second on request, and `render.py` turns it into an MP4. The music is composed by `score.py` from nothing: no
-samples, nothing licensed.
+60 seconds, 60 fps, with its own music, in two shapes: 1920×1080, and 1080×1920 for a phone held upright (Shorts,
+Reels). The whole film is one web page (`film.html`) that can draw any second on request, and `render.py` turns it
+into an MP4. The music is composed by `score.py` from nothing: no samples, nothing licensed.
+
+**The music is original.** The brief was the feel of a hard-rock anthem over a tech film: a swaggering stop-start
+guitar riff, big drums, room to breathe. A commercial recording can't be used in a launch video without a licence,
+so `score.py` writes a new track in that spirit, at 96 bpm, with its own riff (A5, A5, a pushed C5, a G5 stab) and
+the product's own sound, a knock on a door, doubling the snare. It borrows no melody or riff from any existing song.
+An earlier 42-second cut with an electronic score is in the git history (`68e3317`).
 
 ```bash
 python3 video/score.py                                                  # writes video/assets/score.wav
@@ -17,20 +21,25 @@ python3 video/render.py --sheet 1.2,4.8,9,14.6,18.9,23.8,25.2,27.3,31.8,36,38.6,
 Fonts are the Mac's own (Futura, Avenir Next, SF Mono), so nothing is fetched. Open `film.html` in a browser and
 click to watch it with sound; `film.html?still=18.9` shows one frame, and `?v=1` is the upright layout. `video/out/` and the WAV are not in git.
 
-## The story
+## The story, bar by bar
 
-It keeps the storyline of the first Canva cut ("Two people. One prospect." … "One person, one knock.") and shows
-the product where that cut had placeholders. One sound runs through it: a knock on a door.
+A beat is 0.625 s and a bar 2.5 s. Every cut, word and hit below lands on one.
 
-| Seconds | On screen |
-|---|---|
-| 0 to 6 | A founder's inbox. Three knocks: an email from Alice, a LinkedIn note from Bob, an X message from an agent, all "Hi Asha, loved your work on…". **Three knocks. One door.** She answers: "Please stop contacting me." |
-| 6 to 12 | Pull back: she is one of 420 people. Two laptops, three channels, a dozen agents fire at will, and a counter of people contacted twice climbs. **Nobody knows who's been knocked on.** Cut to black and silence. |
-| 12 to 16 | One knock. The mark appears. **Before you reach out, claim.** |
-| 16 to 24 | Alice's terminal and Bob's Claude session claim the same person at the same instant. One is **GRANTED**, the other **TAKEN**. Email, LinkedIn and X fold into **one person**. Then what the test suite races: 40 threads, 24 clients, 12 processes, **1 grant**. |
-| 24 to 32 | On paper, the dashboard: **See what's taken.** A possible match is put to a person: **Review possible matches.** Claude's tools: **Built for agents.** An address turns into a hash: **Fingerprints, not a lead list.** |
-| 32 to 37.5 | The same 420 people, each reached once, in a calm sweep. **Record the send. Keep the team in sync.** |
-| 37.5 to 42 | The last knock. **OneKnock. One person, one knock.** For teams and their AI agents. |
+| Seconds | Music | On screen |
+|---|---|---|
+| 0 to 5 | Three knocks, alone; a four-click count-in | A founder's inbox: an email from Alice, a LinkedIn note from Bob, an X message from an agent, all "Hi Asha, loved your work on…" |
+| 5 to 8.75 | The riff comes in | **Three knocks. One door.** She answers: "Please stop contacting me." |
+| 8.75 to 20 | The riff, then a chugging build to a dead stop | She is one of 420 people. **Two laptops. Three channels. A dozen agents. Zero coordination.** A "contacted twice" counter climbs. **Nobody knows who's been knocked on.** |
+| 20 to 22.5 | One knock in silence | The mark. **Before you reach out,** |
+| 22.5 to 32.5 | The big riff: A, F, C, G | **claim.** Alice's terminal and Bob's Claude session claim the same person at the same instant: **GRANTED**, **TAKEN**. Email, LinkedIn and X fold into **one person**. |
+| 32.5 to 37.5 | Four stop-time hits, rising | **40 threads. 24 clients. 12 processes. 1 grant.** One word per hit. |
+| 37.5 to 47.5 | A lighter groove | On paper, the product: **See what's taken. Review possible matches. Built for agents. Fingerprints, not a lead list.** |
+| 47.5 to 55 | The riff with a lead line; a roll | The same 420 people, each reached once. **Record the send. Keep the team in sync.** |
+| 55 to 60 | One chord left to ring; knock-knock | **OneKnock. One person, one knock.** For teams and their AI agents. |
+
+The scenes keep their own clock; `warp()` in `film.html` stretches it onto the music (the same table is in
+`score.py`), and `fx()` adds what happens on the beat: a punch of zoom on every kick, a flash and a shake on the
+hits the band lands together, a red glow at the edges on two and four, and sparks on the four biggest moments.
 
 ## What the film claims, and what it doesn't
 
