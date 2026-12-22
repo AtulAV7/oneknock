@@ -75,6 +75,11 @@ had live holders. An import never merges; it reports `review` instead.
 - **Token mode**: `oneknock operator add NAME` prints a token once and stores its SHA-256. Every API call needs
   `Authorization: Bearer`. The token decides who you are; a name header is ignored.
 
+A server other machines will reach is started with `--shared` (implied when listening beyond loopback). A shared
+server never uses open mode: it won't start without operators and answers 503 if they are all removed. In token
+mode an import row can only be owned by the operator whose token sent it. Open mode refuses requests that carry
+proxy headers.
+
 The server refuses to bind beyond loopback without operators and `--behind-tls`. The client refuses to send a token
 over plain `http://` to another machine. In loopback mode the server rejects foreign `Host` and `Origin` headers.
 

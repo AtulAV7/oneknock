@@ -4,7 +4,7 @@ Nothing here has been done. No server is exposed, no token exists, no DNS record
 
 ## What the shared setup needs
 
-1. **One always-on host** running one `oneknock serve` process with one database file on a persistent disk.
+1. **One always-on host** running one `oneknock serve --shared` process with one database file on a persistent disk.
 2. **TLS in front.** The server speaks plain HTTP and refuses to listen beyond localhost unless started with
    `--behind-tls`.
 3. **A token per operator**, created on the host with `oneknock operator add NAME` and handed over privately.
@@ -34,7 +34,7 @@ Sketch of the run command and proxy route (untested; Docker is not installed on 
 
 ```
 # on the VM
-PYTHONPATH=/opt/oneknock/src python3 -m oneknock.cli serve --db /var/lib/oneknock/registry.db --host 127.0.0.1 --port 8787
+PYTHONPATH=/opt/oneknock/src python3 -m oneknock.cli serve --shared --db /var/lib/oneknock/registry.db --host 127.0.0.1 --port 8787
 
 # Caddyfile
 knock.example.com {
@@ -42,10 +42,11 @@ knock.example.com {
 }
 ```
 
-Binding to `127.0.0.1` behind a proxy on the same machine keeps the server's own exposure checks satisfied without
-`--behind-tls`. Note that in this arrangement the server sees a non-loopback `Host` header, which its loopback guard
-rejects; the proxy must pass `Host: 127.0.0.1:8787` upstream (`header_up Host 127.0.0.1:8787` in Caddy), or the
-server be started on the VM's private address with `--behind-tls`. This has to be tried on the real host.
+`--shared` tells the server that other machines reach it (here, through the proxy). A shared server requires a
+token on every call, won't start with no operators, and answers 503 rather than trusting a typed name if the
+operators are ever all removed. Without `--shared`, a loopback server with no operators is a single-machine trial;
+it refuses requests that arrive through a proxy. This arrangement is covered by tests but has not been run on a
+real host.
 
 ## Alternatives considered
 

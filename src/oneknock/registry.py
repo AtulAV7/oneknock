@@ -470,7 +470,7 @@ class Registry:
                 d = datetime.fromisoformat(str(row["sent_at"]).strip())
                 at = (d if d.tzinfo else d.replace(tzinfo=timezone.utc)).timestamp()
         except (Invalid, ValueError) as e:
-            return {"outcome": "invalid", "reason": str(e)}
+            return {"outcome": "invalid", "reason": row.get("_reason") or str(e)}
         strong, weak = self._matches(c, fps)
         if len(strong) > 1:
             return {"outcome": "review", "reason": "these identifiers belong to two existing records",

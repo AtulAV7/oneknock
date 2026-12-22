@@ -6,8 +6,14 @@ Two modes:
 - open (no operators registered): loopback only, for trying it on one machine. You say who you are in an
   `X-OneKnock-Operator` header. The server refuses to listen on anything but loopback in this mode.
 - token (at least one operator registered with `oneknock operator add`): every API call needs
-  `Authorization: Bearer <token>`, and the token decides who you are. Listening beyond loopback additionally
-  needs --behind-tls, because this server speaks plain HTTP and expects a TLS proxy or a private network in front.
+  `Authorization: Bearer <token>`, and the token alone decides who you are; the name header is not read.
+  Listening beyond loopback additionally needs --behind-tls, because this server speaks plain HTTP and expects a
+  TLS proxy or a private network in front.
+
+A server meant for more than one machine is started with --shared (implied by listening beyond loopback). A
+shared server never runs in open mode: it won't start without operators, and if they are all removed later it
+answers 503 instead of falling back to trusting a name. As a second line, open mode refuses any request that
+arrived through a proxy, so a loopback trial server put behind a reverse proxy by mistake stays closed.
 """
 from __future__ import annotations
 
@@ -26,6 +32,7 @@ STATIC = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js",
           "/style.css": ("style.css", "text/css; charset=utf-8"), "/logo.svg": ("logo.svg", "image/svg+xml"),
           "/favicon.svg": ("logo.svg", "image/svg+xml")}
 MAX_BODY = 2 * 1024 * 1024
+PROXY_HEADERS = ("X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "Forwarded", "Via", "X-Real-IP")
 REFUSALS = {"taken", "possible_match", "do_not_contact", "not_yours", "already_sent"}
 CSP = "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; frame-ancestors 'none'"
 
@@ -73,7 +80,7 @@ class Handler(BaseHTTPRequestHandler):
     def _guard(self):
         """Loopback mode only: refuse requests a hostile web page could make the browser send (DNS rebinding,
         cross-site form posts). Behind a proxy the proxy's host name is not ours to know, and tokens do the work."""
-        if not self.server.loopback:
+        if self.server.shared:
             return
         host = (self.headers.get("Host") or "").rsplit(":", 1)[0].strip("[]")
         if not is_loopback(host):
@@ -90,8 +97,11 @@ class Handler(BaseHTTPRequestHandler):
             if not name:
                 raise Http(401, "a valid operator token is required")
             return name
-        if not self.server.loopback:      # can't happen: serve() refuses this combination
-            raise Http(503, "no operators are registered")
+        if self.server.shared:            # never fall back to a name anybody could type
+            raise Http(503, "this shared server has no operators registered; add one on the server")
+        if any(self.headers.get(h) for h in PROXY_HEADERS):
+            raise Http(403, "open mode only serves this machine directly, not through a proxy; "
+                            "register operators and start the server with --shared")
         try:
             return clean_owner(self.headers.get("X-OneKnock-Operator") or "")
         except Invalid:
@@ -180,6 +190,13 @@ class Handler(BaseHTTPRequestHandler):
             rows = b.get("rows")
             if not isinstance(rows, list) or len(rows) > 5000:
                 raise Http(400, "rows must be a list of at most 5000")
+            if self.server.token_mode():      # history is imported by the operator it belongs to, as proven
+                for r in rows:                # by their token: a row can't name somebody else as its owner
+                    if isinstance(r, dict) and (r.get("owner") or me) != me:
+                        r["owner"] = ""
+                        r["_reason"] = f"you are signed in as {me}; you can only import your own history"
+                    elif isinstance(r, dict):
+                        r["owner"] = me
             return self._json(200, reg.import_rows(me, rows, apply=b.get("apply") is True))
         else:
             raise Http(404, "not found")
@@ -197,8 +214,12 @@ class Server(ThreadingHTTPServer):
 
 
 def make_server(registry: Registry, host: str = "127.0.0.1", port: int = 8787, behind_tls: bool = False,
-                verbose: bool = False) -> Server:
+                verbose: bool = False, shared: bool = False) -> Server:
     loopback = is_loopback(host)
+    shared = shared or not loopback
+    if shared and not registry.operators():
+        raise SystemExit("Refusing to start a shared server with no operators registered: anyone who could reach "
+                         "it could claim as anyone. Add operators first (oneknock operator add NAME).")
     if not loopback:
         if not registry.operators():
             raise SystemExit("Refusing to listen beyond this machine with no operators registered: anyone who could "
@@ -207,5 +228,5 @@ def make_server(registry: Registry, host: str = "127.0.0.1", port: int = 8787, b
             raise SystemExit("Refusing to listen beyond this machine over plain HTTP: tokens would cross the network "
                              "in the clear. Put a TLS proxy or a private network in front and pass --behind-tls.")
     httpd = Server((host, port), Handler)
-    httpd.registry, httpd.loopback, httpd.verbose = registry, loopback, verbose
+    httpd.registry, httpd.loopback, httpd.verbose, httpd.shared = registry, loopback, verbose, shared
     return httpd

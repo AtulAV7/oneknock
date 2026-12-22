@@ -72,8 +72,9 @@ def _serve(a) -> int:
     from .registry import Registry
     from .server import make_server
     reg = Registry(a.db, pepper=os.environ.get("ONEKNOCK_PEPPER"))
-    httpd = make_server(reg, a.host, a.port, behind_tls=a.behind_tls, verbose=a.verbose)
-    mode = "tokens required" if reg.operators() else "open mode: this machine only, no tokens"
+    httpd = make_server(reg, a.host, a.port, behind_tls=a.behind_tls, verbose=a.verbose, shared=a.shared)
+    mode = ("shared: tokens required, always" if httpd.shared else
+            "tokens required" if reg.operators() else "open mode: this machine only, no tokens")
     print(f"OneKnock {__version__} at http://{a.host}:{httpd.server_address[1]}  ({mode})  db: {a.db}", flush=True)
     try:
         httpd.serve_forever()
@@ -132,6 +133,9 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--port", type=int, default=8787)
     s.add_argument("--behind-tls", action="store_true",
                    help="you have put a TLS proxy or private network in front (needed to listen beyond localhost)")
+    s.add_argument("--shared", action="store_true",
+                   help="more than one machine will use this server (for example through a reverse proxy): "
+                        "tokens are always required and a typed operator name is never trusted")
     s.add_argument("--verbose", action="store_true")
 
     o = sub.add_parser("operator", help="manage who may use a shared server")

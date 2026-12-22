@@ -133,3 +133,68 @@ def test_import_over_http_previews_by_default(served):
 def test_an_unreachable_registry_says_contact_nobody():
     with pytest.raises(ClientError, match="don't contact anyone"):
         Client("http://127.0.0.1:9", operator="alice", timeout=2).claim({"x": "@a"}, "x")
+
+
+# ---- a shared server never relies on a name somebody typed
+
+def test_token_mode_ignores_the_name_header_for_every_write(token_server):
+    base, tokens = token_server
+    h = {"Authorization": "Bearer " + tokens["bob"], "X-OneKnock-Operator": "alice",
+         "Content-Type": "application/json"}
+    code, data, _ = _raw(base, "POST", "/api/claim", {"identifiers": {"x": "@gita_builds"}, "channel": "x"}, h)
+    person = json.loads(data)["person"]
+    assert code == 200 and person["owner"] == "bob"                    # not alice, whatever the header says
+    alice = Client(base, token=tokens["alice"])
+    assert alice.sent(person["person_id"])["outcome"] == "not_yours"
+    assert alice.release(person["person_id"])["outcome"] == "not_yours"
+    # no token, only a name: nothing works, reads included
+    for method, path, body in (("GET", "/api/people", None), ("GET", "/api/stats", None), ("GET", "/api/me", None),
+                               ("POST", "/api/check", {"identifiers": {"x": "@gita_builds"}}),
+                               ("POST", "/api/suppress", {"person_id": person["person_id"]})):
+        assert _raw(base, method, path, body, {"X-OneKnock-Operator": "bob",
+                                               "Content-Type": "application/json"})[0] == 401
+
+
+def test_token_mode_history_can_only_be_imported_by_its_owner(token_server):
+    base, tokens = token_server
+    bob = Client(base, token=tokens["bob"])
+    rows = [{"identifiers": {"email": "asha.rao@example.org"}, "owner": "alice", "channel": "email"},
+            {"identifiers": {"email": "ben.okoro@example.org"}, "owner": "bob", "channel": "email"},
+            {"identifiers": {"email": "chen.wei@example.org"}, "channel": "email"}]
+    out = bob.import_rows(rows, apply=True)
+    assert [r["outcome"] for r in out["rows"]] == ["invalid", "imported", "imported"]
+    assert "only import your own history" in out["rows"][0]["reason"]
+    assert bob.stats()["owners"] == {"bob": {"claimed": 0, "sent": 2}}
+
+
+def test_a_shared_server_never_falls_back_to_open_mode(tmp_path):
+    reg = Registry(tmp_path / "s.db")
+    with pytest.raises(SystemExit, match="no operators"):
+        make_server(reg, "127.0.0.1", 0, shared=True)                  # e.g. loopback behind a reverse proxy
+    token = reg.add_operator("alice")
+    httpd = make_server(reg, "127.0.0.1", 0, shared=True)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{httpd.server_address[1]}"
+    try:
+        assert Client(base, token=token).me() == {"operator": "alice"}
+        # as a proxy would forward it: a public host name and forwarding headers are fine with a token
+        assert _raw(base, "GET", "/api/me", headers={"Authorization": "Bearer " + token, "Host": "knock.example",
+                                                     "X-Forwarded-For": "203.0.113.9"})[0] == 200
+        reg.remove_operator("alice")                                   # every operator removed while running
+        code, data, _ = _raw(base, "GET", "/api/me", headers={"X-OneKnock-Operator": "alice"})
+        assert code == 503 and "no operators" in json.loads(data)["error"]
+        assert _raw(base, "POST", "/api/claim", {"identifiers": {"x": "@a_b"}, "channel": "x"},
+                    {"X-OneKnock-Operator": "alice", "Content-Type": "application/json"})[0] == 503
+        assert reg.stats()["people"] == 0
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_open_mode_refuses_anything_that_came_through_a_proxy(served):
+    base, reg = served
+    h = {"X-OneKnock-Operator": "alice", "Content-Type": "application/json"}
+    for fwd in ({"X-Forwarded-For": "203.0.113.9"}, {"Forwarded": "for=203.0.113.9"}, {"Via": "1.1 proxy"}):
+        code, data, _ = _raw(base, "POST", "/api/claim", {"identifiers": {"x": "@a_b"}, "channel": "x"}, {**h, **fwd})
+        assert code == 403 and "proxy" in json.loads(data)["error"]
+    assert reg.stats()["people"] == 0
