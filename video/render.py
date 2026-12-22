@@ -2,6 +2,7 @@
 
     python3 video/render.py --sheet 1,4,8,13,18.6,23.6,25,27.5,29.5,31.4,35,40     # video/out/sheet.png
     python3 video/score.py && python3 video/render.py --fps 60 --audio video/assets/score.wav
+    python3 video/render.py --vertical --fps 60 --audio video/assets/score.wav          # 1080x1920
 
 The page draws any second on request (window.seek), so the film is cut into pieces, each rendered by its own
 headless browser straight into its own ffmpeg, then joined and the music laid in. Needs Playwright (with Chromium or
@@ -11,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import os
 import subprocess
 import sys
 import tempfile
@@ -18,8 +20,9 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-PAGE = (HERE / "film.html").as_uri() + "?render=1"
-SIZE = (1920, 1080)
+VERTICAL = os.environ.get("ONEKNOCK_VERTICAL") == "1"      # set by --vertical; the worker processes inherit it
+PAGE = (HERE / "film.html").as_uri() + "?render=1" + ("&v=1" if VERTICAL else "")
+SIZE = (1080, 1920) if VERTICAL else (1920, 1080)
 
 
 def _browser(p):
@@ -91,13 +94,14 @@ def sheet(times: list[float], out: Path, cols: int) -> None:
         b.close()
         rows = -(-len(times) // cols)
         subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-framerate", "1", "-i", f"{tmp}/%03d.png", "-vf",
-                        f"scale=640:-1,tile={cols}x{rows}", "-frames:v", "1", str(out)], check=True)
+                        f"scale={360 if VERTICAL else 640}:-1,tile={cols}x{rows}", "-frames:v", "1", str(out)], check=True)
     print(f"{len(times)} stills -> {out}")
 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--out", type=Path, default=HERE / "out" / "oneknock-launch.mp4")
+    ap.add_argument("--vertical", action="store_true", help="1080x1920, for a phone held upright")
+    ap.add_argument("--out", type=Path)
     ap.add_argument("--fps", type=int, default=60)
     ap.add_argument("--workers", type=int, default=5)
     ap.add_argument("--crf", type=int, default=16)
@@ -105,6 +109,10 @@ def main() -> None:
     ap.add_argument("--sheet", help="comma-separated seconds: stills in one contact sheet instead of a video")
     ap.add_argument("--cols", type=int, default=3)
     a = ap.parse_args()
+    if a.vertical and not VERTICAL:      # start again with the layout chosen before anything is imported or forked
+        os.environ["ONEKNOCK_VERTICAL"] = "1"
+        os.execv(sys.executable, [sys.executable, *sys.argv])
+    a.out = a.out or HERE / "out" / ("oneknock-launch-vertical.mp4" if VERTICAL else "oneknock-launch.mp4")
     a.out.parent.mkdir(parents=True, exist_ok=True)
     if a.sheet:
         sheet([float(x) for x in a.sheet.split(",")], a.out.with_name("sheet.png") if a.out.suffix == ".mp4" else a.out, a.cols)

@@ -1,18 +1,21 @@
 # The launch film
 
-42 seconds, 1920×1080, 60 fps, with its own music. The whole film is one web page (`film.html`) that can draw any
+42 seconds, 60 fps, with its own music, in two shapes: 1920×1080, and 1080×1920 for a phone held upright
+(Shorts, Reels). The upright cut is the same film and the same music with every scene laid out again: headlines
+stacked, the two claimers above and below the registry, the product under its headline. The whole film is one web page (`film.html`) that can draw any
 second on request, and `render.py` turns it into an MP4. The music is composed by `score.py` from nothing: no
 samples, nothing licensed.
 
 ```bash
 python3 video/score.py                                                  # writes video/assets/score.wav
 python3 video/render.py --fps 60 --audio video/assets/score.wav         # writes video/out/oneknock-launch.mp4
+python3 video/render.py --vertical --fps 60 --audio video/assets/score.wav   # 1080x1920: oneknock-launch-vertical.mp4
 python3 video/render.py --sheet 1.2,4.8,9,14.6,18.9,23.8,25.2,27.3,31.8,36,38.6,41    # stills, for checking
 ```
 
 `render.py` needs a Python with Playwright (and Chromium or Google Chrome) and ffmpeg; `score.py` needs numpy.
 Fonts are the Mac's own (Futura, Avenir Next, SF Mono), so nothing is fetched. Open `film.html` in a browser and
-click to watch it with sound; `film.html?still=18.9` shows one frame. `video/out/` and the WAV are not in git.
+click to watch it with sound; `film.html?still=18.9` shows one frame, and `?v=1` is the upright layout. `video/out/` and the WAV are not in git.
 
 ## The story
 

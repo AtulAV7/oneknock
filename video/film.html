@@ -9,20 +9,23 @@
 </style>
 </head>
 <body>
-<canvas id="c" width="1920" height="1080"></canvas>
+<canvas id="c"></canvas>
 <script>
 // The whole film is drawn on one canvas as a pure function of time: draw(t) paints second t and nothing else, so
 // render.py can ask for any frame in any order. Open this page in a browser to watch it with sound; add ?still=18.6
 // for one frame. Timings sit on a 120 bpm grid (a beat every half second) to match score.py.
 "use strict";
-const W = 1920, H = 1080, DURATION = 42;
+// ?v=1 lays the same film out for a phone held upright (1080 x 1920). V picks between the two layouts.
+const V = new URLSearchParams(location.search).has("v");
+const W = V ? 1080 : 1920, H = V ? 1920 : 1080, CX = W / 2, CY = H / 2, DURATION = 42;
 const C = { ink: "#120E0C", ink2: "#1B1512", line: "#2E2622", paper: "#F6F0E6", card: "#FFFDF9", rule: "#E4D9C9",
             knock: "#FF4B2B", brass: "#F2B544", go: "#2FD08A", goDark: "#0F7A4D", cream: "#FFF6E9", dim: "#8C817A",
             text: "#1A1412", text2: "#5C514B" };
 const HEAD = 'Futura, "Avenir Next", "Helvetica Neue", sans-serif';
 const UI = '"Avenir Next", "Helvetica Neue", Arial, sans-serif';
 const MONO = '"SF Mono", Menlo, Monaco, monospace';
-const cv = document.getElementById("c"), g = cv.getContext("2d");
+const cv = document.getElementById("c"); cv.width = W; cv.height = H;
+const g = cv.getContext("2d");
 
 // ---- maths
 const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
@@ -92,12 +95,13 @@ function chip(x, y, label, o = {}) {   // centred pill
 const R = rng(20261223);
 const COLS = 30, ROWS = 14, PEOPLE = [];
 for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++)
-  PEOPLE.push({ x: 330 + c * (1260 / (COLS - 1)) + (R() - 0.5) * 22, y: 250 + r * (600 / (ROWS - 1)) + (R() - 0.5) * 22 });
+  PEOPLE.push(V ? { x: 200 + r * (680 / (ROWS - 1)) + (R() - 0.5) * 22, y: 440 + c * (1040 / (COLS - 1)) + (R() - 0.5) * 22 }
+                : { x: 330 + c * (1260 / (COLS - 1)) + (R() - 0.5) * 22, y: 250 + r * (600 / (ROWS - 1)) + (R() - 0.5) * 22 });
 const ASHA = Math.floor(ROWS / 2) * COLS + Math.floor(COLS / 2);
-PEOPLE[ASHA].x = 960; PEOPLE[ASHA].y = 540;
-const OPS = [{ x: 150, y: 400, name: "Alice", c: C.brass }, { x: 150, y: 680, name: "Bob", c: C.cream },
-             { x: 1770, y: 290, name: "agent", c: C.knock }, { x: 1770, y: 455, name: "agent", c: C.knock },
-             { x: 1770, y: 625, name: "agent", c: C.knock }, { x: 1770, y: 790, name: "agent", c: C.knock }];
+PEOPLE[ASHA].x = CX; PEOPLE[ASHA].y = CY;
+const OPS = (V ? [[330, 350], [750, 350], [170, 1630], [420, 1630], [660, 1630], [910, 1630]]
+               : [[150, 400], [150, 680], [1770, 290], [1770, 455], [1770, 625], [1770, 790]])
+  .map(([x, y], i) => ({ x, y, name: ["Alice", "Bob"][i] || "agent", c: [C.brass, C.cream][i] || C.knock }));
 // chaos: nobody checks, so the same people get hit again and again
 const CHAOS = [];
 { const hit = []; const M = 300;
@@ -108,7 +112,7 @@ const CHAOS = [];
     hit.push(who); CHAOS.push({ at, op: Math.floor(R() * OPS.length), who });
   } }
 // in sync: everyone is reached once, in a calm sweep
-const CALM = PEOPLE.map((q, i) => ({ who: i, at: 32.5 + 4.0 * clamp((q.x - 330) / 1260 * 0.86 + R() * 0.14), op: Math.floor(R() * OPS.length) }));
+const CALM = PEOPLE.map((q, i) => ({ who: i, at: 32.5 + 4.0 * clamp((V ? (q.y - 440) / 1040 : (q.x - 330) / 1260) * 0.86 + R() * 0.14), op: Math.floor(R() * OPS.length) }));
 
 function field(t, shots, mode) {
   const hits = new Uint8Array(PEOPLE.length), last = new Float32Array(PEOPLE.length).fill(-9);
@@ -141,7 +145,7 @@ const NOTES = [{ at: 0.5, glyph: "@", bg: "#3B82F6", who: "Alice, from your team
                { at: 2.0, glyph: "in", bg: "#0A66C2", who: "Bob, from your team", via: "LinkedIn" },
                { at: 3.0, glyph: "X", bg: "#000000", who: "Your AI agent", via: "X" }];
 function scene1(t) {
-  const px = 230, py = 150, pw = 680, ph = 780;
+  const px = V ? 200 : 230, py = V ? 600 : 150, pw = 680, ph = 780;
   fillRR(px, py, pw, ph, 54, C.ink2); strokeRR(px, py, pw, ph, 54, C.line, 3);
   dot(px + 86, py + 96, 40, "#3A2F29"); txt("AR", px + 86, py + 98, { size: 30, font: UI, w: 700, align: "center", base: "middle", c: C.cream });
   txt("Asha Rao", px + 148, py + 92, { size: 40, font: UI, w: 700 });
@@ -163,41 +167,46 @@ function scene1(t) {
     txt("Asha Rao", px + 72, y + 52, { size: 28, font: UI, w: 700, a });
     txt("Please stop contacting me.", px + 72, y + 92, { size: 30, font: UI, w: 600, c: "#FFB4A6", a }); }
   for (const n of NOTES) ripple(t, n.at, px + pw / 2, py + 40, C.knock, 700, 3, 6);
-  line(t, "Three knocks.", 1000, 500, { t0: 3.5, size: 116 });
-  line(t, "One door.", 1000, 650, { t0: 4.25, size: 116, c: C.knock });
+  const hx = V ? CX : 1000, al = V ? "center" : "left";
+  line(t, "Three knocks.", hx, V ? 320 : 500, { t0: 3.5, size: 116, align: al });
+  line(t, "One door.", hx, V ? 460 : 650, { t0: 4.25, size: 116, c: C.knock, align: al });
 }
 
 // ---- scene 2: nobody knows who's been knocked on (6 to 12)
 function scene2(t) {
   const z = lerp(7, 1, eio(p(t, 6.0, 7.5)));
-  g.save(); g.translate(960, 540); g.scale(z, z); g.translate(-960, -540);
+  g.save(); g.translate(CX, CY); g.scale(z, z); g.translate(-CX, -CY);
   const { twice } = field(t, CHAOS, "chaos");
   operators(p(t, 6.9, 7.4));
   g.restore();
-  const y = 150, o = { size: 96, align: "center" };
-  line(t, "Two laptops.", 960, y, { ...o, t0: 6.7, t1: 7.5 });
-  line(t, "Three channels.", 960, y, { ...o, t0: 7.7, t1: 8.5 });
-  line(t, "A dozen agents.", 960, y, { ...o, t0: 8.7, t1: 9.7 });
-  line(t, "Nobody knows who's been knocked on.", 960, y, { ...o, size: 78, t0: 9.9 });
+  const y = V ? 210 : 150, o = { size: 96, align: "center" }, cy = V ? 1800 : 990;
+  line(t, "Two laptops.", CX, y, { ...o, t0: 6.7, t1: 7.5 });
+  line(t, "Three channels.", CX, y, { ...o, t0: 7.7, t1: 8.5 });
+  line(t, "A dozen agents.", CX, y, { ...o, t0: 8.7, t1: 9.7 });
+  if (V) { line(t, "Nobody knows who's", CX, 140, { ...o, size: 80, t0: 9.9 }); line(t, "been knocked on.", CX, 232, { ...o, size: 80, t0: 10.0 }); }
+  else line(t, "Nobody knows who's been knocked on.", CX, y, { ...o, size: 78, t0: 9.9 });
   const a = p(t, 7.6, 8.0);
-  txt("CONTACTED TWICE", 960 - 20, 990, { size: 26, font: UI, w: 700, c: C.dim, ls: 5, align: "right", base: "middle", a });
-  txt(String(twice), 960 + 10, 990, { size: 84, font: MONO, w: 700, c: C.knock, base: "middle", a });
+  txt("CONTACTED TWICE", CX - 20, cy, { size: 26, font: UI, w: 700, c: C.dim, ls: 5, align: "right", base: "middle", a });
+  txt(String(twice), CX + 10, cy, { size: 84, font: MONO, w: 700, c: C.knock, base: "middle", a });
   const flash = p(t, 11.75, 12.0); if (flash > 0) { g.fillStyle = `rgba(255,246,233,${flash * flash})`; g.fillRect(0, 0, W, H); }
 }
 
 // ---- scene 3: before you reach out, claim (12 to 16)
 function scene3(t) {
   const k = p(t, 12.5, 13.0), move = eio(p(t, 15.4, 16.0));
-  ripple(t, 12.5, 960, 370, C.knock, 900, 4, 7);
-  if (k > 0) knocker(960, lerp(370, 540, move), lerp(4.6, 3.0, move) * back(k), { a: clamp(k * 4), glow: C.knock, glowAmt: 0.5 });
-  const out = 15.3;
-  line(t, "Before you reach out,", 960, 720, { t0: 13.0, t1: out, size: 104, align: "center" });
-  slam(t, "claim.", 960, 920, { t0: 14.0, t1: out + 0.1, size: 170, align: "center", c: C.knock });
+  const ky = V ? 620 : 370;
+  ripple(t, 12.5, CX, ky, C.knock, 900, 4, 7);
+  if (k > 0) knocker(CX, lerp(ky, CY, move), lerp(4.6, 3.0, move) * back(k), { a: clamp(k * 4), glow: C.knock, glowAmt: 0.5 });
+  const out = 15.3, o = { size: 104, align: "center" };
+  if (V) { line(t, "Before you", CX, 1070, { ...o, t0: 13.0, t1: out }); line(t, "reach out,", CX, 1190, { ...o, t0: 13.1, t1: out }); }
+  else line(t, "Before you reach out,", CX, 720, { ...o, t0: 13.0, t1: out });
+  slam(t, "claim.", CX, V ? 1420 : 920, { t0: 14.0, t1: out + 0.1, size: 170, align: "center", c: C.knock });
 }
 
 // ---- scene 4: two claims, same instant (16 to 24)
-function panel(x, title, lines, t, result) {
-  const y = 330, w = 600, h = 420, a = eo(p(t, 16.0, 16.5)) * (1 - p(t, 19.9, 20.3));
+const GRANT = V ? { y: CY + 50, size: 200 } : { y: 620, size: 300 };
+function panel(x, y, title, lines, t, result) {
+  const w = 600, h = 420, a = eo(p(t, 16.0, 16.5)) * (1 - p(t, 19.9, 20.3));
   if (a <= 0) return;
   g.save(); g.globalAlpha = a;
   fillRR(x, y, w, h, 28, C.ink2); strokeRR(x, y, w, h, 28, C.line, 2.5);
@@ -211,38 +220,40 @@ function panel(x, title, lines, t, result) {
   g.restore();
 }
 function scene4(t) {
-  const cx = 960, cy = 540;
-  panel(100, "alice · terminal", ["$ oneknock claim \\", "    --email asha.rao@example.org \\", "    --channel email"], t, { word: "GRANTED", c: C.go, sub: "yours for 72 hours. Go ahead." });
-  panel(1220, "bob · Claude", ["● oneknock_claim", '    email: "asha.rao@example.org"', '    channel: "linkedin"'], t, { word: "TAKEN", c: C.knock, sub: "alice holds this person, on email." });
+  const cx = CX, cy = CY;
+  panel(V ? 240 : 100, V ? 390 : 330, "alice · terminal", ["$ oneknock claim \\", "    --email asha.rao@example.org \\", "    --channel email"], t, { word: "GRANTED", c: C.go, sub: "yours for 72 hours. Go ahead." });
+  panel(V ? 240 : 1220, V ? 1130 : 330, "bob · Claude", ["● oneknock_claim", '    email: "asha.rao@example.org"', '    channel: "linkedin"'], t, { word: "TAKEN", c: C.knock, sub: "alice holds this person, on email." });
   // the beams
   const b = p(t, 17.6, 18.0);
-  if (b > 0 && t < 18.5) { for (const [x0, col] of [[700, C.brass], [1220, C.cream]]) { const hx = lerp(x0, x0 < cx ? cx - 70 : cx + 70, eo(b));
-      const gr = g.createLinearGradient(x0, cy, hx, cy); gr.addColorStop(0, "rgba(255,255,255,0)"); gr.addColorStop(1, col);
-      g.save(); g.globalAlpha = 1 - p(t, 18.0, 18.5); g.strokeStyle = gr; g.lineWidth = 6; g.lineCap = "round"; g.beginPath(); g.moveTo(x0, cy); g.lineTo(hx, cy); g.stroke(); g.restore();
-      dot(hx, cy, 9, col, 1 - p(t, 18.0, 18.3)); } }
+  const BEAMS = V ? [[cx, 810, cx, cy - 115, C.brass], [cx, 1130, cx, cy + 110, C.cream]] : [[700, cy, cx - 70, cy, C.brass], [1220, cy, cx + 70, cy, C.cream]];
+  if (b > 0 && t < 18.5) { for (const [x0, y0, x1, y1, col] of BEAMS) { const hx = lerp(x0, x1, eo(b)), hy = lerp(y0, y1, eo(b));
+      const gr = g.createLinearGradient(x0, y0, hx, hy); gr.addColorStop(0, "rgba(255,255,255,0)"); gr.addColorStop(1, col);
+      g.save(); g.globalAlpha = 1 - p(t, 18.0, 18.5); g.strokeStyle = gr; g.lineWidth = 6; g.lineCap = "round"; g.beginPath(); g.moveTo(x0, y0); g.lineTo(hx, hy); g.stroke(); g.restore();
+      dot(hx, hy, 9, col, 1 - p(t, 18.0, 18.3)); } }
   ripple(t, 18.0, cx, cy, C.cream, 420, 3, 5);
   // the registry: the knocker's ring, which closes on one claim
   const fuse = eio(p(t, 20.3, 21.4)), gone = p(t, 21.8, 22.0);
   const squeeze = 1 - 0.18 * Math.exp(-Math.max(0, t - 18.0) * 6) * (t >= 18 ? 1 : 0);
   if (gone < 1) knocker(cx, cy, 3.0, { a: 1 - gone, glow: t >= 18.5 && t < 20 ? C.go : C.knock, glowAmt: 0.5 + 0.5 * Math.exp(-Math.abs(t - 18) * 3), ring: squeeze + 0.12 * Math.exp(-Math.max(0, t - 21.4) * 5) * (t >= 21.4 ? 1 : 0) });
-  if (t > 17.9 && t < 19.9) txt("Δ 0 ms", cx, cy + 190, { size: 28, font: MONO, w: 600, c: C.dim, align: "center", a: p(t, 17.9, 18.1) * (1 - p(t, 19.6, 19.9)) });
+  if (t > 17.9 && t < 19.9) txt("Δ 0 ms", V ? cx + 250 : cx, V ? cy + 10 : cy + 190, { size: 28, font: MONO, w: 600, c: C.dim, align: "center", a: p(t, 17.9, 18.1) * (1 - p(t, 19.6, 19.9)) });
   // three channels, one person
-  if (t > 20.2 && t < 21.6) ["Email", "LinkedIn", "X"].forEach((n, i) => { const ang = i * 2.094 + (t - 20.2) * 2.6 - 1.2, rad = lerp(360, 0, fuse);
-      chip(cx + Math.cos(ang) * rad, cy + Math.sin(ang) * rad * 0.62, n, { size: 34, a: p(t, 20.2, 20.5) * (1 - p(t, 21.2, 21.45)), border: C.brass }); });
+  if (t > 20.2 && t < 21.6) ["Email", "LinkedIn", "X"].forEach((n, i) => { const ang = i * 2.094 + (t - 20.2) * 2.6 - 1.2, rad = lerp(V ? 330 : 360, 0, fuse);
+      chip(cx + Math.cos(ang) * rad, cy + Math.sin(ang) * rad * (V ? 1 : 0.62), n, { size: 34, a: p(t, 20.2, 20.5) * (1 - p(t, 21.2, 21.45)), border: C.brass }); });
   ripple(t, 21.4, cx, cy, C.brass, 520, 3, 5);
-  const o = { size: 100, align: "center" };
-  line(t, "Two claims. Same instant.", 960, 220, { ...o, t0: 16.3, t1: 18.3 });
-  if (t >= 18.5 && t < 20.3) { const a = "One is ", bq = "granted.", wa = width(a, o), wb = width(bq, o), x = 960 - (wa + wb) / 2;
-    line(t, a, x, 220, { ...o, align: "left", t0: 18.5, t1: 20.0 }); line(t, bq, x + wa, 220, { ...o, align: "left", c: C.go, t0: 18.5, t1: 20.0 }); }
-  line(t, "Email. LinkedIn. X.", 960, 220, { ...o, t0: 20.3, t1: 21.3 });
-  line(t, "One person.", 960, 220, { ...o, c: C.brass, t0: 21.45, t1: 21.9 });
+  const o = { size: V ? 92 : 100, align: "center" }, hy = V ? 260 : 220;
+  if (V) { line(t, "Two claims.", cx, 200, { ...o, t0: 16.3, t1: 18.3 }); line(t, "Same instant.", cx, 310, { ...o, t0: 16.4, t1: 18.3 }); }
+  else line(t, "Two claims. Same instant.", cx, hy, { ...o, t0: 16.3, t1: 18.3 });
+  if (t >= 18.5 && t < 20.3) { const a = "One is ", bq = "granted.", wa = width(a, o), wb = width(bq, o), x = cx - (wa + wb) / 2;
+    line(t, a, x, hy, { ...o, align: "left", t0: 18.5, t1: 20.0 }); line(t, bq, x + wa, hy, { ...o, align: "left", c: C.go, t0: 18.5, t1: 20.0 }); }
+  line(t, "Email. LinkedIn. X.", cx, hy, { ...o, t0: 20.3, t1: 21.3 });
+  line(t, "One person.", cx, hy, { ...o, c: C.brass, t0: 21.45, t1: 21.9 });
   // what the test suite races
-  const big = { size: 230, align: "center" };
-  slam(t, "40 threads", 960, 600, { ...big, t0: 22.0, t1: 22.45 });
-  slam(t, "24 clients", 960, 600, { ...big, t0: 22.5, t1: 22.95 });
-  slam(t, "12 processes", 960, 600, { ...big, size: 200, t0: 23.0, t1: 23.45 });
-  slam(t, "1 grant.", 960, 620, { ...big, size: 300, c: C.go, t0: 23.5 });
-  line(t, "what the test suite races for one person", 960, 800, { t0: 22.1, size: 30, font: MONO, w: 500, c: C.dim, align: "center" });
+  const big = { size: V ? 160 : 230, align: "center" }, by = V ? CY + 30 : 600;
+  slam(t, "40 threads", cx, by, { ...big, t0: 22.0, t1: 22.45 });
+  slam(t, "24 clients", cx, by, { ...big, t0: 22.5, t1: 22.95 });
+  slam(t, "12 processes", cx, by, { ...big, size: V ? 136 : 200, t0: 23.0, t1: 23.45 });
+  slam(t, "1 grant.", cx, GRANT.y, { ...big, size: GRANT.size, c: C.go, t0: 23.5 });
+  line(t, "what the test suite races for one person", cx, V ? CY + 230 : 800, { t0: 22.1, size: V ? 27 : 30, font: MONO, w: 500, c: C.dim, align: "center" });
 }
 
 // ---- scene 5: see what's taken (24 to 32), on paper
@@ -324,43 +335,48 @@ function darkCard(t) {
   g.restore();
 }
 function scene5(t) {
-  const hl = { size: 106, c: C.text };
-  line(t, "See what's", 110, 440, { ...hl, t0: 24.4, t1: 26.3 }); line(t, "taken.", 110, 580, { ...hl, c: C.knock, t0: 24.55, t1: 26.3 });
-  line(t, "Review", 110, 380, { ...hl, t0: 26.5, t1: 28.3 }); line(t, "possible", 110, 520, { ...hl, t0: 26.6, t1: 28.3 }); line(t, "matches.", 110, 660, { ...hl, c: "#B87900", t0: 26.7, t1: 28.3 });
-  line(t, "Built for", 110, 440, { ...hl, t0: 28.5, t1: 30.0 }); line(t, "agents.", 110, 580, { ...hl, c: C.knock, t0: 28.65, t1: 30.0 });
-  line(t, "Fingerprints,", 110, 440, { ...hl, size: 88, t0: 30.2 }); line(t, "not a lead", 110, 550, { ...hl, size: 88, c: C.knock, t0: 30.35 }); line(t, "list.", 110, 660, { ...hl, size: 88, c: C.knock, t0: 30.45 });
+  const hl = { size: 106, c: C.text }, x = V ? 80 : 110, up = V ? 20 : 0;      // upright: headline on top, product below
+  line(t, "See what's", x, 440 - up, { ...hl, t0: 24.4, t1: 26.3 }); line(t, "taken.", x, 580 - up, { ...hl, c: C.knock, t0: 24.55, t1: 26.3 });
+  line(t, "Review", x, 380 - up, { ...hl, t0: 26.5, t1: 28.3 }); line(t, "possible", x, 520 - up, { ...hl, t0: 26.6, t1: 28.3 }); line(t, "matches.", x, 660 - up, { ...hl, c: "#B87900", t0: 26.7, t1: 28.3 });
+  line(t, "Built for", x, 440 - up, { ...hl, t0: 28.5, t1: 30.0 }); line(t, "agents.", x, 580 - up, { ...hl, c: C.knock, t0: 28.65, t1: 30.0 });
+  if (V) { line(t, "Fingerprints,", x, 420, { ...hl, size: 96, t0: 30.2 }); line(t, "not a lead list.", x, 540, { ...hl, size: 96, c: C.knock, t0: 30.35 }); }
+  else { line(t, "Fingerprints,", x, 440, { ...hl, size: 88, t0: 30.2 }); line(t, "not a lead", x, 550, { ...hl, size: 88, c: C.knock, t0: 30.35 }); line(t, "list.", x, 660, { ...hl, size: 88, c: C.knock, t0: 30.45 }); }
+  g.save();
+  if (V) { const sc = 0.92; g.translate(52 - 770 * sc, 850 - 170 * sc); g.scale(sc, sc); }     // the product, moved under the headline
   const dash = eo(p(t, 24.2, 24.7)) * (1 - p(t, 28.4, 28.7)); if (dash > 0) dashboard(t, dash);
   matchCard(t); darkCard(t);
+  g.restore();
 }
 
 // ---- scene 6: keep the team in sync (32 to 37.5)
 function scene6(t) {
   const pull = eio(p(t, 37.0, 37.5));
   g.save();
-  if (pull > 0) { g.translate(960, 540); g.scale(1 - pull * 0.97, 1 - pull * 0.97); g.rotate(pull * 1.2); g.translate(-960, -540); }
+  if (pull > 0) { g.translate(CX, CY); g.scale(1 - pull * 0.97, 1 - pull * 0.97); g.rotate(pull * 1.2); g.translate(-CX, -CY); }
   const { once } = field(t, CALM, "calm"); operators(1 - pull);
   g.restore();
-  const o = { size: 96, align: "center" };
-  line(t, "Record the send.", 960, 150, { ...o, t0: 32.4, t1: 34.3 });
-  line(t, "Keep the team in sync.", 960, 150, { ...o, t0: 34.5, t1: 36.9 });
+  const o = { size: V ? 84 : 96, align: "center" }, y = V ? 210 : 150, cy = V ? 1800 : 990;
+  line(t, "Record the send.", CX, y, { ...o, t0: 32.4, t1: 34.3 });
+  line(t, "Keep the team in sync.", CX, y, { ...o, t0: 34.5, t1: 36.9 });
   const a = p(t, 32.6, 33.0) * (1 - p(t, 36.9, 37.1));
-  txt("KNOCKED ON ONCE", 960 - 20, 990, { size: 26, font: UI, w: 700, c: C.dim, ls: 5, align: "right", base: "middle", a });
-  txt(String(once), 960 + 10, 990, { size: 84, font: MONO, w: 700, c: C.go, base: "middle", a });
+  txt("KNOCKED ON ONCE", CX - 20, cy, { size: 26, font: UI, w: 700, c: C.dim, ls: 5, align: "right", base: "middle", a });
+  txt(String(once), CX + 10, cy, { size: 84, font: MONO, w: 700, c: C.go, base: "middle", a });
 }
 
 // ---- scene 7: the end card (37.5 to 42)
 function scene7(t) {
-  ripple(t, 37.5, 960, 320, C.knock, 1300, 5, 8);
+  const ly = V ? 640 : 320;
+  ripple(t, 37.5, CX, ly, C.knock, 1300, 5, 8);
   const k = p(t, 37.5, 38.0);
-  knocker(960, 320, 2.9 * back(k), { tile: true, a: clamp(k * 4) });
-  slam(t, "OneKnock.", 960, 720, { t0: 38.0, size: 200, align: "center", c: C.knock });
-  line(t, "One person, one knock.", 960, 830, { t0: 38.8, size: 62, align: "center", c: C.text, w: 600 });
-  line(t, "FOR TEAMS AND THEIR AI AGENTS", 960, 930, { t0: 39.6, size: 26, font: UI, w: 700, c: C.text2, align: "center", ls: 7 });
+  knocker(CX, ly, (V ? 3.4 : 2.9) * back(k), { tile: true, a: clamp(k * 4) });
+  slam(t, "OneKnock.", CX, V ? 1100 : 720, { t0: 38.0, size: V ? 152 : 200, align: "center", c: C.knock });
+  line(t, "One person, one knock.", CX, V ? 1220 : 830, { t0: 38.8, size: 62, align: "center", c: C.text, w: 600 });
+  line(t, "FOR TEAMS AND THEIR AI AGENTS", CX, V ? 1340 : 930, { t0: 39.6, size: 26, font: UI, w: 700, c: C.text2, align: "center", ls: 7 });
 }
 
 // ---- the cut
 const KNOCKS = [[0.5, 14], [2.0, 14], [3.0, 14], [5.0, 8], [12.5, 22], [18.0, 12], [22.0, 10], [22.5, 10], [23.0, 10], [23.5, 18], [37.5, 26]];
-function circleWipe(t, t0, t1, color) { const k = eo(p(t, t0, t1)); if (k <= 0) return false; g.fillStyle = color; g.beginPath(); g.arc(960, 540, k * 1150, 0, 6.2832); g.fill(); return k >= 1; }
+function circleWipe(t, t0, t1, color) { const k = eo(p(t, t0, t1)); if (k <= 0) return false; g.fillStyle = color; g.beginPath(); g.arc(CX, CY, k * 1150, 0, 6.2832); g.fill(); return k >= 1; }
 function draw(t) {
   t = clamp(t, 0, DURATION);
   g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.shadowBlur = 0; g.shadowColor = "transparent";
@@ -370,18 +386,18 @@ function draw(t) {
   g.save(); g.translate(sx, sy);
   let paper = false;
   if (t < 6.2) { const s = lerp(1, 0.02, eio(p(t, 5.6, 6.2)));
-    g.save(); g.globalAlpha = 1 - p(t, 5.95, 6.2); g.translate(960, 540); g.scale(s, s); g.translate(-960, -540); scene1(t); g.restore(); }
+    g.save(); g.globalAlpha = 1 - p(t, 5.95, 6.2); g.translate(CX, CY); g.scale(s, s); g.translate(-CX, -CY); scene1(t); g.restore(); }
   if (t >= 6.0 && t < 12.0) scene2(t);
   if (t >= 12.0 && t < 16.0) scene3(t);
   if (t >= 16.0 && t < 24.0) scene4(t);
-  if (t >= 24.0 && t < 32.4) { circleWipe(t, 24.0, 24.45, C.paper); if (t < 24.3) { g.save(); g.globalAlpha = 1 - p(t, 24.0, 24.3); txt("1 grant.", 960, 620, { size: 300, align: "center", c: C.go }); g.restore(); }
+  if (t >= 24.0 && t < 32.4) { circleWipe(t, 24.0, 24.45, C.paper); if (t < 24.3) { g.save(); g.globalAlpha = 1 - p(t, 24.0, 24.3); txt("1 grant.", CX, GRANT.y, { size: GRANT.size, align: "center", c: C.go }); g.restore(); }
     paper = true; scene5(t); }
   if (t >= 32.0 && t < 37.5) { const full = circleWipe(t, 32.0, 32.45, C.ink); paper = !full && t < 32.45; if (t >= 32.2) scene6(t); }
   if (t >= 37.5) { g.fillStyle = C.paper; g.fillRect(-60, -60, W + 120, H + 120); paper = true; scene7(t);
     const fl = 1 - p(t, 37.5, 37.9); if (fl > 0) { g.fillStyle = `rgba(255,255,255,${fl * 0.9})`; g.fillRect(-60, -60, W + 120, H + 120); } }
   g.restore();
   if (!paper) vignette(0.5);
-  if (t >= 12.9 && t < 37.4) txt("ONEKNOCK", 64, 74, { size: 22, font: UI, w: 800, c: C.knock, ls: 4, a: p(t, 12.9, 13.3) * (1 - p(t, 37.2, 37.4)) });
+  if (t >= 12.9 && t < 37.4) txt("ONEKNOCK", 64, V ? 110 : 74, { size: 22, font: UI, w: 800, c: C.knock, ls: 4, a: p(t, 12.9, 13.3) * (1 - p(t, 37.2, 37.4)) });
   const end = p(t, DURATION - 0.5, DURATION); if (end > 0) { g.fillStyle = `rgba(246,240,230,${end * 0})`; g.fillRect(0, 0, W, H); }
 }
 
