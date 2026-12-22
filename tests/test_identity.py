@@ -6,7 +6,8 @@ from oneknock.identity import fingerprint, identify, norm_email, norm_linkedin, 
 
 @pytest.mark.parametrize("raw, want", [
     ("Asha.Rao@Example.org", "asha.rao@example.org"),
-    ("  asha.rao+news@example.org ", "asha.rao@example.org"),
+    ("  asha.rao+news@example.org ", "asha.rao+news@example.org"),     # the tag stays: not Google
+    ("a.rao@example.org", "a.rao@example.org"),                          # so do dots
     ("mailto:asha.rao@example.org?subject=hi", "asha.rao@example.org"),
     ("Asha Rao <asha.rao@example.org>", "asha.rao@example.org"),
     ("not.a.real.mailbox.for.oneknock.tests+x@googlemail.com", "notarealmailboxforoneknocktests@gmail.com"),
@@ -64,8 +65,8 @@ def test_name_org_folds_accents():
 def test_identify_reports_what_it_ignored_and_never_exposes_values_in_hints():
     aliases, ignored = identify({"email": "asha.rao@example.org", "linkedin": "nope nope", "x": "@asha_builds",
                                  "name": "Asha Rao", "org": "Example Health"})
-    assert [a.kind for a in aliases] == ["email", "x", "name_org"]
-    assert [a.strong for a in aliases] == [True, True, False]
+    assert [a.kind for a in aliases] == ["email", "email_loose", "x", "name_org"]
+    assert [a.strong for a in aliases] == [True, False, True, False]
     assert ignored == ["linkedin"]
     for a in aliases:
         assert "asha.rao" not in a.hint and "asha_builds" not in a.hint

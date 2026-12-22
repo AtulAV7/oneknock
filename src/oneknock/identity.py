@@ -1,8 +1,19 @@
 """Turn what an operator knows about a person into comparable identifiers.
 
 A person can be known by an email address, a LinkedIn profile, an X handle, or only a name and an organisation.
-The first three are *strong*: once normalised, the same value means the same person. Name plus organisation is
-*weak*: it suggests the same person but cannot prove it (two people called Wei Zhang work at most large hospitals).
+The first three are *strong*: the same value means the same person. Name plus organisation is *weak*: it suggests
+the same person but cannot prove it (two people called Wei Zhang work at most large hospitals).
+
+Strong identifiers are matched exactly. The only rewriting done is what the provider itself guarantees:
+
+- letter case is ignored (mail domains by standard, mailbox names by every mainstream provider; LinkedIn and X
+  treat profile names and handles as case-insensitive);
+- for gmail.com and googlemail.com only, dots and a "+tag" are dropped and the two domains are one, because Google
+  documents that all of those reach the same mailbox. On any other domain a.rao@, arao@ and a.rao+news@ stay three
+  different addresses: other providers make no such promise.
+
+Anything looser is weak and only ever raises a question for a person to answer. A weak match never links two
+records by itself.
 
 The registry never stores the identifier itself. It stores a fingerprint (SHA-256, or HMAC-SHA-256 when the server
 has a pepper) and a short masked hint for people reading the dashboard.
@@ -50,10 +61,19 @@ def norm_email(raw: str) -> str | None:
     if not _EMAIL.match(s):
         return None
     local, domain = s.rsplit("@", 1)
-    local = local.split("+", 1)[0]          # a+tag@ reaches the same inbox
-    if domain in _GOOGLE:                   # Google ignores dots, and both domains are one mailbox
-        local, domain = local.replace(".", ""), "gmail.com"
+    if domain in _GOOGLE:                   # documented by Google: dots and +tags are ignored, one mailbox
+        local, domain = local.split("+", 1)[0].replace(".", ""), "gmail.com"
     return f"{local}@{domain}" if local else None
+
+
+def loose_email(norm: str) -> str | None:
+    """The address without its +tag, for domains where we can't know whether the tag matters. Weak: a tagged and
+    an untagged address on such a domain are flagged for review, never treated as one person."""
+    local, domain = norm.rsplit("@", 1)
+    if domain == "gmail.com":
+        return None                         # already exact
+    base = local.split("+", 1)[0]
+    return f"{base}@{domain}" if base else None
 
 
 def norm_linkedin(raw: str) -> str | None:
@@ -123,6 +143,8 @@ def identify(raw: dict) -> tuple[list[Alias], list[str]]:
         if v:
             local, domain = v.split("@")
             out.append(Alias("email", v, True, f"{local[:1]}•••@{domain}"))
+            if loose_email(v):
+                out.append(Alias("email_loose", loose_email(v), False, f"{local[:1]}•••@{domain}"))
         else:
             ignored.append("email")
     if text("linkedin"):
