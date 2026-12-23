@@ -63,9 +63,14 @@ Nothing in it is timed in seconds. Every cut sits on a beat, and the beats are r
     python3 video/render.py --page black.html --vertical --audio path/to/song.m4a --out video/out/oneknock-black-vertical.mp4
 
 `beatmap.py` only reads the song. `render.py` lays an AAC file (`.m4a`) in exactly as it is, with no re-encode and no
-change of level. Without `beats.js` the film runs on a steady 92 bpm grid, which is a guess and is only good for
+change of level; `--fade 1.2` adds a fade-out over the last 1.2 seconds, which is the one edit a 60-second cut of a
+longer song needs, and costs a re-encode at 320 kbps. Put the song at `video/assets/song.m4a` and the page plays
+with it in a browser. Without `beats.js` the film runs on a steady 92 bpm grid, which is a guess and is only good for
 looking at the picture. The song and `beats.js` stay out of git. Clearing the rights to publish a film with a
 commercial recording is the team's job, and platforms mute or remove uploads that have not cleared them.
+
+The words land where the band does: beats 1, 2 and 4 of a bar, and the flashes and shake follow the recording's own
+strikes. Scenes 1 to 4 run under the riff, 5 to 8 under the verse, 9 on the chorus, 10 is the name.
 
 The film is ten two-bar scenes after an eight-click count: eight messages to one inbox; KNOCK. KNOCK. KNOCK.; a
 corridor of doors; one door and CLAIM.; two laptops racing (GRANTED, TAKEN); 76 requests and 1 grant; three aliases,

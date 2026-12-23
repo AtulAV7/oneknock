@@ -125,7 +125,9 @@ function door(x, y, w, h, o = {}) {
   g.restore();
 }
 
-// ---- scenes. Each runs for two bars (eight beats): chords on beats 0 1 2 and 4 5 6, the guitar's answer on 3 and 7.
+// ---- scenes. Each runs for two bars (eight beats). The band lands on beats 0, 1 and 3 of a bar, so the words do too;
+// the guitar answers alone in the back half of the second bar, which is where a scene leaves.
+// Scenes 0-3 are the riff before the singing, 4-7 the verse, 8 the chorus, 9 the name.
 
 // The count before the band: eight clicks, eight people writing to the same inbox.
 const SENDERS = ["EMAIL · alice", "LINKEDIN · bob", "X · agent-2", "EMAIL · agent-5", "LINKEDIN · agent-1", "X · alice", "EMAIL · bob", "X · agent-9"];
@@ -147,8 +149,8 @@ function count(cb) {
 }
 
 function s0(lb) {      // knock knock knock
-  stack([{ b: 0, s: "KNOCK." }, { b: 1, s: "KNOCK." }, { b: 2, s: "KNOCK." }].filter(() => lb < 4), lb, { lick: [3, 3.9] });
-  if (lb >= 4) stack([{ b: 4, s: "ONE PERSON." }, { b: 5, s: "THREE MESSAGES.", c: C.hot }, { b: 6, s: "ONE WEEK." }], lb, { lick: [7, 7.9] });
+  if (lb < 4) stack([{ b: 0, s: "KNOCK." }, { b: 1, s: "KNOCK." }, { b: 3, s: "KNOCK." }], lb);
+  else stack([{ b: 4, s: "ONE PERSON." }, { b: 5, s: "THREE MESSAGES.", c: C.hot }], lb, { lick: [6.7, 7.9] });
 }
 
 // a corridor of doors rushing at the camera, every one of them the same door
@@ -165,26 +167,26 @@ function tunnel(ph, a = 1) {
   }
 }
 function s1(lb, b) {
-  tunnel(b * 0.9 + eo(p(lb, 3, 4)) * 2 + eo(p(lb, 7, 8)) * 2, 0.5);
-  if (lb < 4) stack([{ b: 0, s: "2 LAPTOPS." }, { b: 1, s: "3 CHANNELS." }, { b: 2, s: "A DOZEN AGENTS." }], lb, { lick: [3.2, 3.95] });
+  tunnel(b * 0.9 + eio(p(lb, 5.25, 8)) * 5, 0.5);
+  if (lb < 4) stack([{ b: 0, s: "2 LAPTOPS." }, { b: 1, s: "3 CHANNELS." }, { b: 3, s: "A DOZEN AGENTS." }], lb);
   else stack([{ b: 4, s: "NOBODY" }, { b: 5, s: "CHECKED." }, { b: 6, s: "NOBODY COULD.", c: C.hot }], lb, { lick: [7.2, 7.95] });
 }
 
 function s2(lb) {      // everything stops. One door.
-  const dw = H * (V ? 0.2 : 0.26), dh = dw * 2, dx = CX, dy = CY + (V ? 240 : 40), open = eo(p(lb, 2.6, 4)) * (1 - p(lb, 4, 4.05));
+  const dw = H * (V ? 0.2 : 0.26), dh = dw * 2, dx = CX, dy = CY + (V ? 240 : 40), open = eo(p(lb, 3, 4)) * (1 - p(lb, 4, 4.05));
   if (lb < 4) {
     if (open > 0) {      // light through the gap
       g.save(); g.shadowColor = C.hot; g.shadowBlur = 80; g.fillStyle = C.hot;
       g.fillRect(dx + dw / 2 - dw * 0.5 * open, dy - dh / 2, dw * 0.5 * open, dh); g.restore();
     }
     door(dx, dy, dw, dh, { lw: 5 });
-    stack([{ b: 0, s: "BEFORE" }, { b: 1, s: "YOU" }, { b: 2, s: "REACH OUT," }], lb, { solo: true, cy: V ? H * 0.26 : H * 0.2, cap: H * (V ? 0.1 : 0.16), w: W * (V ? 0.8 : 0.5) });
+    stack([{ b: 0, s: "BEFORE" }, { b: 1, s: "YOU" }, { b: 3, s: "REACH OUT," }], lb, { solo: true, cy: V ? H * 0.26 : H * 0.2, cap: H * (V ? 0.1 : 0.16), w: W * (V ? 0.8 : 0.5) });
   } else {
     const k = pop(lb, 4, 1.2);
     g.fillStyle = C.hot; g.fillRect(0, 0, W, H);
-    g.save(); g.globalAlpha = 0.16; rings(CX, CY, lb, [4, 5, 6], { c: "#000", a: 1 }); g.restore();
+    g.save(); g.globalAlpha = 0.16; rings(CX, CY, lb, [4, 5, 7], { c: "#000", a: 1 }); g.restore();
     const sz = Math.min(H * 0.62, fit("CLAIM.", W * 0.9));
-    T("CLAIM.", CX, CY + sz * 0.36, sz, { c: "#000", scale: 1 + 0.3 * k + 0.05 * pop(lb, 5) + 0.05 * pop(lb, 6) });
+    T("CLAIM.", CX, CY + sz * 0.36, sz, { c: "#000", scale: 1 + 0.3 * k + 0.06 * pop(lb, 5) + 0.06 * pop(lb, 7) });
     M("one call. first one in holds the door.", CX, H - (V ? 300 : 110), V ? 30 : 34, { c: "#000", a: p(lb, 5, 5.3) });
   }
 }
@@ -204,7 +206,7 @@ function s3(lb) {      // two laptops, one person, the same instant
     g.strokeStyle = done ? col : C.white; g.lineWidth = 10; g.shadowColor = g.strokeStyle; g.shadowBlur = 30;
     g.beginPath(); g.moveTo(bx0, by); g.lineTo(lerp(bx0, bx1, run), by); g.stroke(); g.restore();
     if (done) {
-      const word = i ? "TAKEN" : "GRANTED", sz = Math.min(h * 0.4, fit(word, w * 0.8));
+      const word = i ? "TAKEN" : "GRANTED", sz = Math.min(h * (V ? 0.4 : 0.27), fit(word, w * 0.8));
       T(word, cx, by + sz * 0.95 + 30, sz, { c: col, scale: 1 + 0.2 * pop(lb, 4 + i) });
       if (i && lb >= 6) M("held by alice", cx, by + sz * 0.95 + (V ? 90 : 100), V ? 32 : 38, { c: C.white, a: p(lb, 6, 6.2) });
       if (!i && lb >= 6) M("yours. go ahead.", cx, by + sz * 0.95 + (V ? 90 : 100), V ? 32 : 38, { c: C.white, a: p(lb, 6, 6.2) });
@@ -218,13 +220,13 @@ function s3(lb) {      // two laptops, one person, the same instant
 // 76 requests at once: 40 threads, 24 clients, 12 processes. One gets the door.
 const SW = Array.from({ length: 76 }, (_, i) => ({ a: hash(i * 7 + 1) * 6.283, r: 0.55 + hash(i * 7 + 2) * 0.75, sp: 0.25 + hash(i * 7 + 3) * 0.5, kind: i < 40 ? 0 : i < 64 ? 1 : 2 }));
 function swarm(lb) {
-  const R = Math.min(W, H) * 0.5, inn = eio(p(lb, 3, 4)), out = eo(p(lb, 4, 5.2)), shown = lb < 1 ? 40 : lb < 2 ? 64 : 76;
+  const R = Math.min(W, H) * 0.5, inn = eio(p(lb, 3.4, 4)), out = eo(p(lb, 4, 5.2)), shown = lb < 1 ? 40 : lb < 3 ? 64 : 76;
   SW.forEach((s, i) => {
     if (i >= shown) return;
     const ang = s.a + lb * s.sp * (i % 2 ? 1 : -1), win = i === 17;
     let r = R * s.r * (1 - inn * 0.93);
     if (lb >= 4) r = win ? 0 : R * (0.07 + out * (0.9 + s.r));
-    const x = CX + Math.cos(ang) * r * (V ? 0.8 : 1.5), y = CY + Math.sin(ang) * r * (V ? 1.5 : 0.8), k = i < 40 ? pop(lb, 0) : i < 64 ? pop(lb, 1) : pop(lb, 2);
+    const x = CX + Math.cos(ang) * r * (V ? 0.8 : 1.5), y = CY + Math.sin(ang) * r * (V ? 1.5 : 0.8), k = i < 40 ? pop(lb, 0) : i < 64 ? pop(lb, 1) : pop(lb, 3);
     g.save(); g.globalAlpha = lb >= 4 && !win ? 0.55 * (1 - out * 0.6) : 0.9;
     g.fillStyle = lb >= 4 ? (win ? C.hot : C.stop) : C.white;
     const sz = (s.kind === 2 ? 13 : s.kind === 1 ? 9 : 6) * (1 + 1.5 * k) * (win && lb >= 4 ? 3 : 1);
@@ -234,12 +236,12 @@ function swarm(lb) {
 }
 function s4(lb) {
   swarm(lb);
-  if (lb < 4) stack([{ b: 0, s: "40 THREADS." }, { b: 1, s: "24 CLIENTS." }, { b: 2, s: "12 PROCESSES." }], lb, { lick: [3.2, 3.95], h: H * (V ? 0.5 : 0.8) });
+  if (lb < 4) stack([{ b: 0, s: "40 THREADS." }, { b: 1, s: "24 CLIENTS." }, { b: 3, s: "12 PROCESSES." }], lb, { h: H * (V ? 0.5 : 0.8) });
   else { rings(CX, CY, lb, [4], { c: C.hot }); stack([{ b: 4, s: "1 GRANT.", c: C.hot }, { b: 5, s: "IN EVERY" }, { b: 6, s: "TEST RUN." }], lb, { lick: [7.3, 7.95], h: H * (V ? 0.5 : 0.8) }); }
 }
 
 function s5(lb) {      // three ways to find her, one record
-  if (lb < 4) stack([{ b: 0, s: "EMAIL.", sub: "asha.rao@example.org" }, { b: 1, s: "LINKEDIN.", sub: "linkedin.com/in/asha-rao" }, { b: 2, s: "X.", sub: "@asharao" }], lb, { squash: [3.1, 3.95], cap: H * (V ? 0.15 : 0.22) });
+  if (lb < 4) stack([{ b: 0, s: "EMAIL.", sub: "asha.rao@example.org" }, { b: 1, s: "LINKEDIN.", sub: "linkedin.com/in/asha-rao" }, { b: 3, s: "X.", sub: "@asharao" }], lb, { squash: [3.6, 3.98], cap: H * (V ? 0.15 : 0.22) });
   else {
     g.save(); g.globalAlpha = pop(lb, 4, 2) * 0.9; g.fillStyle = C.white; g.fillRect(0, CY - 3, W, 6); g.restore();
     stack([{ b: 4, s: "ONE RECORD." }, { b: 5, s: "ONE OWNER.", c: C.hot }], lb, { lick: [7.3, 7.95], h: H * (V ? 0.36 : 0.62), cy: CY - (V ? 60 : 50) });
@@ -249,7 +251,7 @@ function s5(lb) {      // three ways to find her, one record
 }
 
 function s6(lb) {      // the agents ask before they send
-  if (lb < 4) { stack([{ b: 0, s: "YOUR AGENTS" }, { b: 1, s: "ASK" }, { b: 2, s: "FIRST.", c: C.hot }], lb, { lick: [3.2, 3.95] }); return; }
+  if (lb < 4) { stack([{ b: 0, s: "YOUR AGENTS" }, { b: 1, s: "ASK" }, { b: 3, s: "FIRST.", c: C.hot }], lb); return; }
   const lines = [["> oneknock_check  asha.rao@example.org", C.white], ["< taken · owner alice · sent", C.stop], ["Claude stands down.", C.hot]];
   const wide = W * (V ? 0.9 : 0.74), sz = fit(lines[0][0], wide, MONO), q = eio(p(lb, 7.3, 7.95)), top = CY - sz * 2.2;
   g.save(); g.globalAlpha = 1 - q; g.strokeStyle = C.faint; g.lineWidth = 2; g.strokeRect(CX - wide / 2 - 50, top - sz * 1.6, wide + 100, sz * 7.2);
@@ -263,13 +265,13 @@ function s6(lb) {      // the agents ask before they send
 }
 
 function s7(lb) {
-  if (lb < 4) stack([{ b: 0, s: "CLI." }, { b: 1, s: "DASHBOARD." }, { b: 2, s: "MCP." }], lb, { solo: true, cap: H * 0.5, w: W * 0.9 });
+  if (lb < 4) stack([{ b: 0, s: "CLI." }, { b: 1, s: "DASHBOARD." }, { b: 3, s: "MCP." }], lb, { solo: true, cap: H * 0.5, w: W * 0.9 });
   else stack([{ b: 4, s: "ONE" }, { b: 5, s: "SHARED" }, { b: 6, s: "REGISTRY.", c: C.hot }], lb, { lick: [7.3, 7.95] });
-  if (lb < 4) M(["in the terminal", "in the browser", "inside Claude"][clamp(Math.floor(lb), 0, 2)], CX, H - (V ? 420 : 110), V ? 32 : 36, { c: C.dim, a: lb < 3 ? 1 : 1 - p(lb, 3.4, 3.9) });
+  if (lb < 4) M(["in the terminal", "in the browser", "inside Claude"][lb < 1 ? 0 : lb < 3 ? 1 : 2], CX, H - (V ? 420 : 110), V ? 32 : 36, { c: C.dim });
 }
 
 function s8(lb) {      // the line
-  rings(CX, CY, lb, [0, 1, 4, 5, 6]);
+  rings(CX, CY, lb, [0, 1, 3, 4, 5, 7]);
   stack([{ b: 0, s: "ONE" }, { b: 1, s: "PERSON." }, { b: 4, s: "ONE" }, { b: 5, s: "KNOCK.", c: C.hot }], lb, { solo: true, cap: H * (V ? 0.3 : 0.74), w: W * 0.94 });
 }
 
@@ -280,12 +282,12 @@ function s9(lb) {      // the name
   rings(CX, my, lb, [0, 4, 8], { a: 0.5 });
   knocker(CX, lerp(-200, my, drop), r, { swing: Math.sin(lb * Math.PI * 2) * 0.5 * Math.exp(-lb * 0.9) });
   if (lb >= 1) T("ONEKNOCK", CX, base, sz, { k: pop(lb, 1), scale: 1 + 0.14 * pop(lb, 1), ls: 4 });
-  if (lb >= 2) M("ONE PERSON, ONE KNOCK.", CX, base + (V ? 80 : 90), V ? 34 : 42, { c: C.hot, ls: V ? 6 : 10, a: p(lb, 2, 2.3) });
+  if (lb >= 3) M("ONE PERSON, ONE KNOCK.", CX, base + (V ? 80 : 90), V ? 34 : 42, { c: C.hot, ls: V ? 6 : 10, a: p(lb, 3, 3.3) });
   if (lb >= 4) M("claim before you reach out", CX, base + (V ? 150 : 160), V ? 28 : 32, { c: C.dim, ls: 3, a: p(lb, 4, 4.6) });
   g.restore();
 }
 const SCENES = [s0, s1, s2, s3, s4, s5, s6, s7, s8, s9];
-const INVERT = [0, 16, 64, 68];      // beats where the whole frame flips to negative for an instant
+const INVERT = [0, 32, 64, 68];      // beats where the whole frame flips to negative for an instant
 
 // ---- grain, drawn once and slid about
 const noise = document.createElement("canvas"); noise.width = noise.height = 256;
@@ -294,15 +296,21 @@ const noise = document.createElement("canvas"); noise.width = noise.height = 256
   n.putImageData(im, 0, 0); }
 const grain = g.createPattern(noise, "repeat");
 
-function hitLevel(b) {      // how hard the band is hitting right now, 0 to 1
+const HITS = BM.hits || null;
+function hitLevel(t, b) {      // how hard the band is hitting right now, 0 to 1
+  if (HITS) {      // the recording's own strikes
+    let lo = 0, hi = HITS.length; while (lo < hi) { const m = (lo + hi) >> 1; if (HITS[m][0] <= t) lo = m + 1; else hi = m; }
+    let k = 0; for (let i = Math.max(0, lo - 4); i < lo; i++) k = Math.max(k, Math.pow(HITS[i][1], 1.3) * Math.exp(-(t - HITS[i][0]) * 9));
+    return k * (b >= 72 ? 0.35 : 1);
+  }
   if (b < -8) return 0;
   if (b < 0) return 0.35 * pop(b, Math.floor(b), 6);
-  const lb = b % 4, hb = Math.min(2, Math.floor(lb));
-  return (hb === 0 ? 1 : 0.7) * pop(lb, hb, 5) * (b >= 76 ? 0 : 1);
+  const lb = b % 4, hb = lb >= 3 ? 3 : Math.min(1, Math.floor(lb));
+  return (hb === 0 ? 1 : 0.8) * pop(lb, hb, 5) * (b >= 72 ? 0.35 : 1);
 }
 
 function draw(t) {
-  const b = beatAt(t), frame = Math.round(t * 60), k = hitLevel(b);
+  const b = beatAt(t), frame = Math.round(t * 60), k = hitLevel(t, b);
   g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.globalCompositeOperation = "source-over"; g.shadowBlur = 0;
   g.fillStyle = "#000"; g.fillRect(0, 0, W, H);
   g.save();
@@ -312,7 +320,7 @@ function draw(t) {
   else { const c = Math.min(9, Math.floor(b / 8)); SCENES[c](b - c * 8, b); }
   g.restore();
   // the beat, kept in the corner like a metronome
-  if (b >= -8 && b < 76) for (let i = 0; i < 4; i++) {
+  if (b >= -8) for (let i = 0; i < 4; i++) {
     const on = ((Math.floor(b) % 4) + 4) % 4 === i;
     g.fillStyle = on ? C.hot : C.faint; g.globalCompositeOperation = "difference";
     g.fillRect(CX - 46 + i * 26, H - (V ? 150 : 48), 14, on ? 14 : 4); g.globalCompositeOperation = "source-over";
