@@ -125,10 +125,11 @@ Then, in DaVinci Resolve: Workspace > Scripts > OneKnock Build. The script makes
 to `video/out/oneknock-resolve-wide.mp4` (and `-vertical`). It reports to `video/resolve/build.log`. The free version
 of Resolve does not accept scripts from outside the app, which is why this step is a menu click.
 
-Scenes: the count (eight messages on Josh's phone); One person. Eight knocks. Zero coordination.; the name and the
-registry; Daniel claims Josh, typed and clicked for real (Granted); bob has only his LinkedIn (Taken); an agent's
-claim is refused and the script stops; 76 claims at once, 1 grant; marked sent, on the record; one record, one
-owner; One person. One knock.; a recap cut on every note; the name.
+Scenes: the count (eight messages on Josh's phone); One person. Eight knocks. Zero coordination., and what it costs
+("So Josh stops answering anyone."); the name and the registry ("One list your whole team checks first."); Daniel
+checks for Josh, typed and clicked for real (Granted); Bob finds the same Josh on LinkedIn (Taken); an agent's claim
+is refused and the script stops; 76 claims at once, 1 grant; Daniel sends one message, marked sent, and Josh answers;
+email, LinkedIn or X, it is the same Josh; One person. One knock.; a recap cut on every note; the name.
 
 Without Resolve, the same film is finished with ffmpeg: the silent master and the song go into one file.
 
@@ -186,3 +187,36 @@ One thing learnt on the way: with Resolve open, the vertical render stopped twic
 piece had drawn all its frames and then hung closing its browser, before its file was finished. `render.py` now runs
 every piece in a process of its own, takes the piece as soon as its file is written, gives the process a few seconds
 to close and then stops it, and draws a piece again if it reports nothing in five minutes.
+
+### Said in plain words
+
+Someone seeing the film for the first time was not being told what OneKnock is, only shown it. The fourth cut
+(23 Dec 2026) keeps the big lines and rewrites the small ones so that each scene says what is happening to Josh and
+Daniel:
+
+| Scene | Was | Now |
+| --- | --- | --- |
+| Josh's label | Josh | Josh · you want to reach him |
+| The problem | (nothing under "Nobody checks first.") | So Josh stops answering anyone. |
+| The registry | One shared registry. / Check it before you reach out. | One list your whole team checks first. (up for the whole tour) |
+| The claim | Before you reach out, claim. / The first one in holds the door. | Daniel checks for Josh first. / Nobody has Josh yet. He is Daniel's to contact. |
+| The refusal | Bob only has his LinkedIn. / Another channel. The same person. | Bob finds Josh on LinkedIn. / Same Josh. Daniel has him. Bob sends nothing. |
+| The agent | Your agents ask first. / A refused claim stops the script. Nothing is sent. | AI agents check first. / Told no, the agent stops. Nothing is sent. |
+| The proof | 40 threads. 24 clients. 12 processes. / In every run we tested. | 40 try at once. 24 more. 12 more. / In every test we ran, only one got Josh. |
+| The message | Send it. Then say so. / On the record. / The whole team sees it. So does every agent. | Daniel sends one message. / Josh answers. / On the record: the whole team sees it, and every agent. |
+| One person | However you find him, / One record. One owner. / A matching name alone never merges. It goes to review. | Email, LinkedIn or X? / It's the same Josh. / Only the name matches? Then a person decides. |
+| The close | Claim before you reach out. | The list your team checks before messaging anyone. |
+
+The window chips say whose screen it is ("daniel's screen", "bob's screen · same team"), and Josh's answer now
+travels back to Daniel so that it lands on the words "Josh answers." The cut before this one is the tag
+`film-v3-safe`.
+
+This cut is finished with ffmpeg for now, by the two commands under "Without Resolve" above (the files are
+`oneknock-launch-v4-wide.mp4` and `oneknock-launch-v4-vertical.mp4`). Its Resolve build has not been done yet; the
+lines for it are at the end of `resolve/console.lua`, marked as not yet run.
+
+A warning for whoever drives Resolve's Console with scripted keystrokes: check that the Console window is open and in
+front before every line. On 23 Dec 2026 a line was typed after the Console had been closed and Resolve had lost the
+front; the keystrokes went to Resolve's main window as shortcuts instead. As far as a picture of that window shows, the
+timeline "OneKnock vertical v3 safe" kept its clips and song and only its zoom and the render range setting
+changed; that has not been checked from the Console yet.

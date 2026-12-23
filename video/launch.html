@@ -203,7 +203,8 @@ scene(0, 8, (root) => {
   const S = V ? 150 : 200, y0 = CY - S * 1.65 - (V ? 150 : 85);
   const a = line(root, "One person.", { size: S, y: y0 }), b = line(root, "Eight knocks.", { size: S, y: y0 + S * 1.08 }), c = line(root, "Zero coordination.", { size: V ? 112 : 200, y: y0 + S * 2.16, cls: "coral" });
   const d = line(root, "Two laptops. A dozen agents.", { size: V ? 70 : 118, y: CY - (V ? 300 : 215) }), e = line(root, "Nobody checks first.", { size: V ? 100 : 170, y: CY + (V ? -170 : -55), cls: "coral" });
-  return (lb) => { reveal(a, lb, 0, { out: 3.8 }); reveal(b, lb, 1, { out: 3.8 }); reveal(c, lb, 3, { out: 3.8, gap: 0.05 }); reveal(d, lb, 4, { gap: 0.07 }); reveal(e, lb, 5); };
+  const f = line(root, "So Josh stops answering anyone.", { size: V ? 44 : 56, y: CY + (V ? -48 : 128), sub: true });      // what it costs, as he pulls his headphones on
+  return (lb) => { reveal(a, lb, 0, { out: 3.8 }); reveal(b, lb, 1, { out: 3.8 }); reveal(c, lb, 3, { out: 3.8, gap: 0.05 }); reveal(d, lb, 4, { gap: 0.07 }); reveal(e, lb, 5); reveal(f, lb, 7, { gap: 0.05 }); };
 });
 
 // Scene 2: the name, then the product itself.
@@ -212,7 +213,7 @@ scene(8, 16, (root) => {
   const mark = el("div", "abs", root, KNOCKER(V ? 200 : 180)); const ms = V ? 200 : 180;
   const name = line(root, "OneKnock", { size: V ? 190 : 230, y: 0 }), tag = line(root, "One person, one knock.", { size: V ? 44 : 46, y: 0, sub: true, cls: "coral" });
   const scr = Screen(root, "oneknock · the shared registry", SW, SH);
-  const c1 = line(root, "One shared registry.", { size: HS, y: TY }), c2 = line(root, "Check it before you reach out.", { size: SS + 6, y: TY + HS + 14, sub: true });
+  const c1 = line(root, "One list your whole team checks first.", { size: V ? 58 : HS - 6, y: TY + (V ? 20 : 4) });      // what it is, in one line, up for the whole tour
   const note = el("div", "sub abs brass", root); Object.assign(note.style, { left: 0, width: W + "px", textAlign: "center", top: (TY + HS + 14) + "px", fontSize: (SS + 6) + "px", fontWeight: 700, opacity: 0 });
   // where each thing is in the photograph (1920 x 1200), and what it tells you
   const TOUR = [[[119, 123, 321, 109], "Who is claimed."], [[463, 123, 322, 109], "Who was contacted."], [[808, 123, 322, 109], "Who said stop."], [[1152, 123, 649, 109], "By which teammate."],
@@ -230,8 +231,7 @@ scene(8, 16, (root) => {
     scr.pose(SX, lerp(H + SH, SY, rise), { rx: lerp(52, 5, rise), ry: lerp(-18, -4, rise) + Math.sin(lb * 0.8) * 1.2, s: lerp(0.7, 1, rise), a: lb < 2.9 ? 0 : 1 });
     scr.sweep(p(lb, 4, 4.8));
     note.textContent = stop ? stop[1] : ""; note.style.opacity = stop ? 0.35 + 0.65 * Math.min(1, f * 2) : 0; note.style.transform = `translateY(${((1 - f) * 14).toFixed(1)}px)`;
-    c2.style.opacity = stop ? 0 : 1;
-    reveal(c1, lb, 4); reveal(c2, lb, 5, { gap: 0.05 });
+    reveal(c1, lb, 4, { gap: 0.06 });
   };
 });
 
@@ -239,7 +239,7 @@ scene(8, 16, (root) => {
 function claimScene(from, who, seq, typed, field, claimBox, resultBox, word, cls, sub, color, extra) {
   scene(from, from + 8, (root) => {
     const scr = Screen(root, `${who} · the real dashboard`, SW, SH), names = MO.seqs[seq], last = names.length - 1;
-    const chip = el("div", "chip abs", root, extra || `${who} · laptop 1`);
+    const chip = el("div", "chip abs", root, extra || `${who}'s screen`);
     const big = line(root, word, { size: HS + 30, y: TY - 14, cls }), small = line(root, sub, { size: SS + 4, y: TY + HS + 34, sub: true });
     const lead = line(root, typed, { size: HS - 18, y: TY + 12 });
     return (lb) => {
@@ -253,13 +253,13 @@ function claimScene(from, who, seq, typed, field, claimBox, resultBox, word, cls
       const inn = eo(p(lb, 0, 0.45));
       scr.pose(lerp(extra ? W + SW : SX, SX, inn), SY, { ry: lerp(extra ? 30 : -5, extra ? 4 : -4, inn) + Math.sin(lb * 0.7) * 0.8, rx: 4, s: 1 + 0.012 * zoom });
       scr.sweep(p(lb, 4, 4.8));
-      place(chip, V ? CX - 170 : SX - SW / 2, V ? SY - SH / 2 - 92 : SY - SH / 2 - 78); chip.style.opacity = p(lb, 0.2, 0.5);
+      place(chip, V ? CX - 170 : SX - SW / 2, V ? SY - SH / 2 - 92 : SY - SH / 2 - 78); chip.style.opacity = p(lb, 0.2, 0.5) * (V ? 1 : 1 - p(lb, 3.7, 4));      // in the wide cut the label leaves as the answer arrives, so the line under it has the room
       reveal(lead, lb, 0.3, { gap: 0.06, out: 3.6 }); reveal(big, lb, 4, { gap: 0.05 }); reveal(small, lb, 5, { gap: 0.05 });
     };
   });
 }
-claimScene(16, "daniel", "a", "Before you reach out, claim.", "a.email", "a.claim", "a.result", "Granted.", "go", "The first one in holds the door.", "#2FD08A");
-claimScene(24, "bob", "b", "Bob only has his LinkedIn.", "b.linkedin", "b.claim", "b.result", "Taken.", "stop", "Another channel. The same person.", "#FF5A52", "bob · laptop 2");
+claimScene(16, "daniel", "a", "Daniel checks for Josh first.", "a.email", "a.claim", "a.result", "Granted.", "go", "Nobody has Josh yet. He is Daniel's to contact.", "#2FD08A");
+claimScene(24, "bob", "b", "Bob finds Josh on LinkedIn.", "b.linkedin", "b.claim", "b.result", "Taken.", "stop", "Same Josh. Daniel has him. Bob sends nothing.", "#FF5A52", "bob's screen · same team");
 
 // The verse, scene 5: an agent asks first. The command and its output are the real ones.
 scene(32, 40, (root) => {
@@ -271,7 +271,7 @@ scene(32, 40, (root) => {
   const wrap = (s) => { const out = []; while (s.length > cols) { let i = s.lastIndexOf(" ", cols); if (i < cols * 0.5) i = cols; out.push(s.slice(0, i)); s = "    " + s.slice(i).trimStart(); } out.push(s); return out; };
   const st = (MO.terminal ? TERM[0] : TERM[2]) || { who: "agent-7", cmd: "oneknock claim --linkedin linkedin.com/in/josh-hale --channel linkedin", out: "TAKEN", exit: 2 };
   const cmd = wrap(`$ ${st.cmd}`), outp = st.out.split("\n").flatMap(wrap);
-  const big = line(root, "Your agents ask first.", { size: HS, y: TY }), small = line(root, "A refused claim stops the script. Nothing is sent.", { size: V ? 34 : SS + 4, y: TY + HS + 14, sub: true });
+  const big = line(root, "AI agents check first.", { size: HS, y: TY }), small = line(root, "Told no, the agent stops. Nothing is sent.", { size: V ? 38 : SS + 4, y: TY + HS + 14, sub: true });
   const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
   return (lb) => {
     const all = cmd.join("\n"), n = Math.round(clamp(p(lb, 0.2, 1.9)) * all.length);
@@ -289,8 +289,8 @@ scene(32, 40, (root) => {
 // Scene 6: the proof. 76 claims for one person at the same instant; one is granted.
 scene(40, 48, (root) => {
   const cv = el("canvas", "abs", root); cv.width = W; cv.height = H; const g = cv.getContext("2d");
-  const n1 = line(root, "40 threads.", { size: V ? 76 : 80, y: TY + 10, x: V ? 0 : 0, w: V ? W : W / 3 }), n2 = line(root, "24 clients.", { size: V ? 76 : 80, y: TY + (V ? 100 : 10), x: V ? 0 : W / 3, w: V ? W : W / 3 }), n3 = line(root, "12 processes.", { size: V ? 76 : 80, y: TY + (V ? 190 : 10), x: V ? 0 : 2 * W / 3, w: V ? W : W / 3 });
-  const big = line(root, "1 grant.", { size: V ? 190 : 230, y: V ? H - 920 : H - 330, cls: "coral" }), small = line(root, "In every run we tested.", { size: SS + 8, y: V ? H - 720 : H - 92, sub: true });
+  const n1 = line(root, "40 try at once.", { size: V ? 76 : 80, y: TY + 10, x: V ? 0 : 0, w: V ? W : W / 3 }), n2 = line(root, "24 more.", { size: V ? 76 : 80, y: TY + (V ? 100 : 10), x: V ? 0 : W / 3, w: V ? W : W / 3 }), n3 = line(root, "12 more.", { size: V ? 76 : 80, y: TY + (V ? 190 : 10), x: V ? 0 : 2 * W / 3, w: V ? W : W / 3 });
+  const big = line(root, "1 grant.", { size: V ? 190 : 230, y: V ? H - 920 : H - 330, cls: "coral" }), small = line(root, "In every test we ran, only one got Josh.", { size: SS + 8, y: V ? H - 720 : H - 92, sub: true });
   const D = Array.from({ length: 76 }, (_, i) => ({ a: hash(i * 5 + 1) * 6.283, r: 0.45 + hash(i * 5 + 2) * 0.55, sp: 0.3 + hash(i * 5 + 3) * 0.5, kind: i < 40 ? 0 : i < 64 ? 1 : 2 }));
   return (lb) => {
     g.clearRect(0, 0, W, H);
@@ -315,7 +315,7 @@ scene(40, 48, (root) => {
 // Scene 7: the message goes out, and the registry says so.
 scene(48, 56, (root) => {
   const scr = Screen(root, "daniel · the real dashboard", SW, SH);
-  const lead = line(root, "Send it. Then say so.", { size: HS - 18, y: TY + 12 }), big = line(root, "On the record.", { size: HS + 30, y: TY - 14, cls: "brass" }), small = line(root, "The whole team sees it. So does every agent.", { size: V ? 34 : SS + 4, y: TY + HS + 34, sub: true });
+  const lead = line(root, "Daniel sends one message.", { size: HS - 18, y: TY + 12 }), big = line(root, "Josh answers.", { size: HS + 30, y: TY - 14, cls: "go" }), small = line(root, "On the record: the whole team sees it, and every agent.", { size: V ? 34 : SS + 4, y: TY + HS + 34, sub: true });
   return (lb) => {
     const done = lb >= 3, row = BX["c.row"] || [0, 0, 800, 80], btn = BX["c.sent"] || [0, 0, 80, 40], R = around(row, V ? 0.62 : 1.12, ASP), zoom = eio(p(lb, 0, 2.2));
     scr.draw(done ? "c001" : "c000", mix(V ? LIST : HOME, V ? around([row[0], row[1], row[2] * 0.62, row[3]], 1.12, ASP) : R, zoom));
@@ -335,7 +335,7 @@ scene(56, 64, (root) => {
   const rows = [["Email", "josh.hale@example.org"], ["LinkedIn", "linkedin.com/in/josh-hale"], ["X", "@joshhale"]].map((r) => { const e = el("div", "pill", root, `<b style="font-size:${fs}px;width:${V ? 210 : 280}px">${r[0]}</b><code style="font-size:${fs - 6}px">${r[1]}</code>`); e.style.width = pw + "px"; e.style.height = phh + "px"; return e; });
   const card = el("div", "card", root, `<div><div style="font:800 ${V ? 60 : 76}px var(--sans);letter-spacing:-.03em">Josh Hale</div><div style="font:500 ${V ? 25 : 36}px var(--mono);color:#5C514B;margin-top:8px;white-space:nowrap">j•••@example.org · in/jos••• · @jos•••</div></div><div style="font:700 ${V ? 30 : 40}px var(--sans);background:#FDE9C8;color:#7A4B00;padding:12px 24px;border-radius:999px;white-space:nowrap">held by daniel</div>`);
   card.style.width = pw + "px"; card.style.height = (V ? 210 : 230) + "px"; card.style.padding = V ? "0 40px" : "0 48px";
-  const lead = line(root, "However you find him,", { size: HS - 10, y: TY + 6 }), big = line(root, "One record. One owner.", { size: V ? HS - 4 : HS + 22, y: TY - 8, cls: "coral" }), small = line(root, "A matching name alone never merges. It goes to review.", { size: V ? 32 : SS + 2, y: V ? H - 715 : H - 110, sub: true });
+  const lead = line(root, "Email, LinkedIn or X?", { size: HS - 10, y: TY + 6 }), big = line(root, "It's the same Josh.", { size: V ? HS - 4 : HS + 22, y: TY - 8, cls: "coral" }), small = line(root, "Only the name matches? Then a person decides.", { size: V ? 32 : SS + 2, y: V ? H - 715 : H - 110, sub: true });
   return (lb) => {
     const join = eio(p(lb, 3.4, 4));
     rows.forEach((e, i) => { const q = eo(p(lb, [0, 1, 3][i], [0, 1, 3][i] + 0.3)), k = pop(lb, [0, 1, 3][i], 4);
@@ -362,7 +362,7 @@ scene(64, 72, (root) => {
 scene(72, 76, (root) => {
   const scr = Screen(root, "oneknock", SW, SH), word = el("div", "h abs", root); Object.assign(word.style, { left: 0, width: W + "px", textAlign: "center", fontSize: (V ? HS + 4 : HS + 40) + "px", top: (TY - 20) + "px" });
   const R2 = V ? 1.25 : 2.0;
-  const CUTS = [[A_END, "a.result", R2, "Granted.", "#2FD08A"], [B_END, "b.result", R2, "Taken.", "#FF5A52"], ["c001", "c.row", V ? 0.7 : 1.12, "On the record.", "#F2B544"], [A_END, "a.list", V ? 0.8 : 1.05, "One shared registry.", "#FFF6E9"]];
+  const CUTS = [[A_END, "a.result", R2, "Granted.", "#2FD08A"], [B_END, "b.result", R2, "Taken.", "#FF5A52"], ["c001", "c.row", V ? 0.7 : 1.12, "On the record.", "#F2B544"], [A_END, "a.list", V ? 0.8 : 1.05, "One shared list.", "#FFF6E9"]];
   return (lb, t) => {
     const n = strikes(72, 76, t), last = lastStrike(72, 76, t), c = CUTS[n % CUTS.length], k = last == null ? pop(lb, 0, 5) : Math.exp(-(t - last) * 8);
     scr.draw(c[0], around(BX[c[1]] || [0, 0, 600, 400], c[2], ASP)); scr.ring(BX[c[1]] || [0, 0, 0, 0], 0.3 + 0.7 * k, c[4]);
@@ -376,7 +376,7 @@ scene(72, 76, (root) => {
 scene(76, 200, (root) => {
   const ms = V ? 230 : 210, mark = el("div", "abs", root, KNOCKER(ms));
   const name = line(root, "OneKnock", { size: V ? 200 : 250, y: CY - (V ? 190 : 30) }), tag = line(root, "One person, one knock.", { size: V ? 48 : 52, y: CY + (V ? 60 : 260), sub: true, cls: "coral" });
-  const cta = line(root, "Claim before you reach out.", { size: V ? 34 : 34, y: CY + (V ? 150 : 345), sub: true });
+  const cta = line(root, "The list your team checks before messaging anyone.", { size: V ? 34 : 34, y: CY + (V ? 150 : 345), sub: true });
   return (lb) => {
     const drop = eo(p(lb, 0, 0.3));
     place(mark, CX - ms / 2, lerp(-300, CY - (V ? 490 : 310), drop)); mark.style.transformOrigin = "50% 8%"; mark.style.transform = `rotate(${(Math.sin(lb * 7) * 16 * Math.exp(-lb * 0.9)).toFixed(2)}deg)`;
@@ -390,7 +390,7 @@ scene(76, 200, (root) => {
 // canvas above the scenes holds the two of them and whatever passes between them.
 const castCv = el("canvas", "abs"); castCv.width = W; castCv.height = H; castCv.style.left = castCv.style.top = "0";
 const cg = castCv.getContext("2d"), castUi = el("div", "abs"); Object.assign(castUi.style, { left: 0, top: 0, width: W + "px", height: H + "px" });
-const chipJ = el("div", "chip name abs", castUi, "Josh"), chipD = el("div", "chip name abs", castUi, "Daniel · on your team"), tagJ = el("div", "tag abs", castUi, "held by daniel");
+const chipJ = el("div", "chip name abs", castUi, "Josh · you want to reach him"), chipD = el("div", "chip name abs", castUi, "Daniel · on your team"), tagJ = el("div", "tag abs", castUi, "held by daniel");
 const R = Cast.rest, KINDS = { lh: 1, rh: 1, back: 1 };
 // A pose is the handful of values that differ from rest. tw() is part-way between two; keys() holds each pose from its
 // beat until the next, taking a moment to get there.
@@ -516,19 +516,19 @@ act(40, 48, (lb) => {
   look(D, CX + Math.cos(lb * 1.3) * W * 0.22 * on, cy + Math.sin(lb * 1.7) * 160 * on, 0.9);
   return { J, D };
 });
-// One message goes out. Josh hears this one: the headphones come down, he reads it, and he answers.
+// One message goes out. Josh hears this one: the headphones come down, he reads it, and his answer lands on "Josh answers."
 act(48, 56, (lb) => {
   const pj = AT.win.J, pd = AT.win.D, lapY = lapOf(pd), type = typing(lapY), ph = { ...phoneOf(pj), rx: 80, ry: 528, pocket: 1 }, send = { ...type, rx: 96, ry: lapY - 46, re: -0.3 };
   const J = put(R(keys(lb, [[0, TUNED], [1.85, { ...POCK, hp: 1, ...EX.curious }, 0.12], [2.1, { lx: -80, ly: 528, rx: 96, ry: 2, re: -1, pocket: 1, ...EX.curious }, 0.2], [2.45, { ...ph, ...EX.calm }, 0.3], [3.2, { ...ph, ...EX.glad }, 0.3],
-    [5.5, { ...ph, ...THUMB, ...EX.happy, gx: -1, gy: 0, turn: -0.5, pitch: 0 }, 0.25]])), pj);
+    [4.05, { ...ph, ...THUMB, ...EX.happy, gx: -1, gy: 0, turn: -0.5, pitch: 0 }, 0.25]])), pj);
   J.buzz = lb >= 1.8 ? Math.exp(-(lb - 1.8) * 3) : 0;
   const D = put(R(keys(lb, [[0, { ...type, ...EX.focus, smile: 0.3 }], [0.95, { ...send, ...EX.glad }, 0.1], [1.2, { ...type, ...EX.glad, gx: 1, gy: 0, turn: 0.5, pitch: 0 }, 0.3], [2.85, { ...send, ...EX.focus }, 0.12], [3.05, { ...type, ...EX.glad }, 0.2],
-    [4.05, { ...type, ...THUMB, ...EX.grin, gy: 0, pitch: 0 }, 0.2], [5.45, { ...type, ...PUMP, ...EX.happy, gy: 0, pitch: 0 }, 0.14], [6.7, { ...type, ...EX.glad, gx: 1, gy: 0, turn: 0.4, pitch: 0 }, 0.4]])), pd);
+    [4.02, { ...type, ...PUMP, ...EX.happy, gy: 0, pitch: 0 }, 0.14], [5.5, { ...type, ...THUMB, ...EX.grin, gy: 0, pitch: 0 }, 0.2], [6.8, { ...type, ...EX.glad, gx: 1, gy: 0, turn: 0.4, pitch: 0 }, 0.4]])), pd);
   return { J, D, fx(g) {
     const a = Cast.at(D, 0, lapY), c = lb < 2.45 ? Cast.at(J, -40, 190) : phoneAt(J), lift = V ? 130 : 330;
     spark(g, a, c, p(lb, 1, 1.8), "#FFF6E9", lift); ringAt(g, c[0], c[1], (30 + 90 * eo(p(lb, 1.8, 2.4))) * J.s, lb >= 1.8 ? 1 - p(lb, 1.8, 2.4) : 0, "#FFF6E9", 6);
-    if (lb >= 2.5 && lb < 5.3) badge(g, c[0] - 38 * J.s, c[1] - 64 * J.s, 1, J.s * (1 + 0.4 * Math.exp(-(lb - 2.5) * 6)));
-    spark(g, c, a, p(lb, 4.7, 5.45), "#2FD08A", lift); ringAt(g, a[0], a[1], (30 + 90 * eo(p(lb, 5.45, 6))) * D.s, lb >= 5.45 ? 1 - p(lb, 5.45, 6) : 0, "#2FD08A", 6);      // and the answer comes back
+    if (lb >= 2.5 && lb < 3.45) badge(g, c[0] - 38 * J.s, c[1] - 64 * J.s, 1, J.s * (1 + 0.4 * Math.exp(-(lb - 2.5) * 6)));
+    spark(g, c, a, p(lb, 3.45, 4), "#2FD08A", lift); ringAt(g, a[0], a[1], (30 + 90 * eo(p(lb, 4, 4.55))) * D.s, lb >= 4 ? 1 - p(lb, 4, 4.55) : 0, "#2FD08A", 6);      // and the answer comes back, on the word
   } };
 });
 // However the team finds him, it is the one Josh.
@@ -560,7 +560,7 @@ act(76, 200, (lb) => {
   return { J, D };
 });
 
-const TIN = 0.5, TOUT = 0.32, CHIPAT = V ? { J: [0, -182, 0], D: [0, -182, 0] } : { J: [0, -182, 0], D: [-118, -30, 1] }, TAGAT = V ? [-122, -24, 1] : [0, -200, 0];
+const TIN = 0.5, TOUT = 0.32, CHIPAT = V ? { J: [0, -182, 0], D: [0, -182, 0] } : { J: [125, -182, 1], D: [-118, -30, 1] }, TAGAT = V ? [-122, -24, 1] : [0, -200, 0];
 function label(n, st, off, a, extra = "") {      // off: where on the figure, and whether the label ends there (1) or is centred on it (0)
   if (!st || a <= 0.01) { n.style.opacity = 0; return; }
   const c = Cast.at(st, off[0], off[1]); Object.assign(n.style, { opacity: a, left: c[0] + "px", top: c[1] + "px", transform: `translate(${off[2] ? "-100%" : "-50%"}, -50%) ${extra}` });
