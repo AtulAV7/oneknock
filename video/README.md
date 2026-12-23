@@ -91,3 +91,16 @@ tests show, as `film.html` does.
   on the first chord, the first sung line and the chorus.
 - **The guitar's answers.** Where the guitar plays alone, the picture steps on each note: the corridor lurches
   forward note by note, and the chorus recap shows one word per note.
+
+### The product on screen
+
+The verse of the black cut shows the product itself, not a drawing of it. `python3 video/capture.py` starts a
+throwaway server on this machine with an empty registry and invented people, then does what an operator does: alice
+claims Asha in the dashboard (GRANTED), bob tries her with only her LinkedIn (TAKEN), alice marks the message sent.
+Each step is photographed in a wide and a tall window, and the same story is run at the command line with its real
+output saved. `black.html` moves a camera over those photographs and prints that output. Run `capture.py` before
+rendering; the photographs are built, not stored.
+
+Scenes now: the count; KNOCK. KNOCK. KNOCK.; the corridor of doors; one door and CLAIM.; 76 requests and 1 grant;
+then four product scenes (alice granted, bob taken, the terminal, marked sent); ONE PERSON. ONE KNOCK.; a recap of one
+word per note; the name.

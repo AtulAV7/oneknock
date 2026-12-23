@@ -21,3 +21,4 @@ video/assets/*.wav
 video/beats.js
 video/assets/song.*
 .DS_Store
+video/assets/shots/

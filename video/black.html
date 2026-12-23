@@ -8,6 +8,7 @@
   canvas { display: block; width: 100vw; height: 100vh; object-fit: contain; background: #000; }
 </style>
 <script src="beats.js"></script>
+<script src="assets/shots/shots.js"></script>
 </head>
 <body>
 <canvas id="c"></canvas>
@@ -127,7 +128,8 @@ function door(x, y, w, h, o = {}) {
 
 // ---- scenes. Each runs for two bars (eight beats). The band lands on beats 0, 1 and 3 of a bar, so the words do too;
 // the guitar answers alone in the back half of the second bar, which is where a scene leaves.
-// Scenes 0-3 are the riff before the singing, 4-7 the verse, 8 the chorus, 9 the name.
+// Scenes 0-3 are the riff before the singing (the problem, then the claim and the proof); 4-7 the verse, where the real
+// product is on screen; then the chorus and the name.
 
 // The count before the band: eight clicks, eight people writing to the same inbox.
 const SENDERS = ["EMAIL · alice", "LINKEDIN · bob", "X · agent-2", "EMAIL · agent-5", "LINKEDIN · agent-1", "X · alice", "EMAIL · bob", "X · agent-9"];
@@ -191,32 +193,6 @@ function s2(lb) {      // everything stops. One door.
   }
 }
 
-function s3(lb) {      // two laptops, one person, the same instant
-  const lanes = [{ who: "alice", box: "laptop 1", lead: 1.0 }, { who: "bob", box: "laptop 2", lead: 0.93 }];
-  lanes.forEach((ln, i) => {
-    const x0 = V ? 0 : i * CX, y0 = V ? i * CY : 0, w = V ? W : CX, h = V ? CY : H, cx = x0 + w / 2, cy = y0 + h / 2;
-    const done = lb >= 4 + i, col = i ? C.stop : C.go;
-    if (done) { g.save(); g.globalAlpha = 0.16 + 0.5 * pop(lb, 4 + i, 3); g.fillStyle = col; g.fillRect(x0, y0, w, h); g.restore(); }
-    M(`${ln.who} · ${ln.box}`, cx, y0 + (V ? 110 : 150), V ? 30 : 34, { c: C.dim, ls: 3 });
-    const cmd = "$ oneknock claim asha.rao@example.org", shown = cmd.slice(0, Math.round(p(lb, 0.1, 1.8) * cmd.length));
-    M(shown + (lb < 2 && hash(Math.floor(lb * 8)) > 0.4 ? "▌" : ""), cx, y0 + (V ? 180 : 230), fit(cmd, w * 0.8, MONO) * 1, { c: C.white });
-    // the request, racing for the middle
-    const run = eio(p(lb, 1.8, 3.9)) * ln.lead, by = cy + (V ? 40 : 60), bx0 = V ? cx - w * 0.4 : (i ? x0 + w - 60 : x0 + 60), bx1 = V ? cx + w * 0.4 : (i ? x0 + 40 : x0 + w - 40);
-    g.save(); g.strokeStyle = C.faint; g.lineWidth = 3; g.beginPath(); g.moveTo(bx0, by); g.lineTo(bx1, by); g.stroke();
-    g.strokeStyle = done ? col : C.white; g.lineWidth = 10; g.shadowColor = g.strokeStyle; g.shadowBlur = 30;
-    g.beginPath(); g.moveTo(bx0, by); g.lineTo(lerp(bx0, bx1, run), by); g.stroke(); g.restore();
-    if (done) {
-      const word = i ? "TAKEN" : "GRANTED", sz = Math.min(h * (V ? 0.4 : 0.27), fit(word, w * 0.8));
-      T(word, cx, by + sz * 0.95 + 30, sz, { c: col, scale: 1 + 0.2 * pop(lb, 4 + i) });
-      if (i && lb >= 6) M("held by alice", cx, by + sz * 0.95 + (V ? 90 : 100), V ? 32 : 38, { c: C.white, a: p(lb, 6, 6.2) });
-      if (!i && lb >= 6) M("yours. go ahead.", cx, by + sz * 0.95 + (V ? 90 : 100), V ? 32 : 38, { c: C.white, a: p(lb, 6, 6.2) });
-    }
-  });
-  g.fillStyle = C.white; if (V) g.fillRect(0, CY - 2, W, 4); else g.fillRect(CX - 2, 0, 4, H);
-  g.fillStyle = "#000"; g.beginPath(); g.arc(CX, CY, 74, 0, 7); g.fill();
-  knocker(CX, CY + 6, 30, { swing: Math.sin(lb * Math.PI) * 0.25 * pop(lb, 4, 1.5) });
-}
-
 // 76 requests at once: 40 threads, 24 clients, 12 processes. One gets the door.
 const SW = Array.from({ length: 76 }, (_, i) => ({ a: hash(i * 7 + 1) * 6.283, r: 0.55 + hash(i * 7 + 2) * 0.75, sp: 0.25 + hash(i * 7 + 3) * 0.5, kind: i < 40 ? 0 : i < 64 ? 1 : 2 }));
 function swarm(lb) {
@@ -240,34 +216,82 @@ function s4(lb) {
   else { rings(CX, CY, lb, [4], { c: C.hot }); stack([{ b: 4, s: "1 GRANT.", c: C.hot }, { b: 5, s: "IN EVERY" }, { b: 6, s: "TEST RUN." }], lb, { lick: [7.3, 7.95], h: H * (V ? 0.5 : 0.8) }); }
 }
 
-function s5(lb) {      // three ways to find her, one record
-  if (lb < 4) stack([{ b: 0, s: "EMAIL.", sub: "asha.rao@example.org" }, { b: 1, s: "LINKEDIN.", sub: "linkedin.com/in/asha-rao" }, { b: 3, s: "X.", sub: "@asharao" }], lb, { squash: [3.6, 3.98], cap: H * (V ? 0.15 : 0.22) });
-  else {
-    g.save(); g.globalAlpha = pop(lb, 4, 2) * 0.9; g.fillStyle = C.white; g.fillRect(0, CY - 3, W, 6); g.restore();
-    stack([{ b: 4, s: "ONE RECORD." }, { b: 5, s: "ONE OWNER.", c: C.hot }], lb, { lick: [7.3, 7.95], h: H * (V ? 0.36 : 0.62), cy: CY - (V ? 60 : 50) });
-    M(V ? "look-alike names go to review." : "look-alike names go to review. nothing merges on a guess.", CX, H - (V ? 420 : 120), V ? 30 : 34, { c: C.dim, a: p(lb, 6, 6.3) });
-    if (V) M("nothing merges on a guess.", CX, H - 370, 30, { c: C.dim, a: p(lb, 6, 6.3) });
+// ---- the product itself. These are photographs of the real dashboard and the real command line, taken by capture.py
+// while alice claimed Asha, bob was refused and alice marked the message sent. Nothing in them is drawn here.
+const SH = window.SHOTS || { boxes: {}, terminal: [] }, LK = V ? "t" : "w";
+const IMG = {};
+const loaded = Promise.all([1, 2, 3, 4, 5].map((n) => new Promise((res) => { const im = new Image(); im.onload = im.onerror = res; im.src = `assets/shots/${LK}-${n}.png`; IMG[n] = im; })));
+// One photograph in a frame. `f` runs 0 to 1 from the whole screen to a close view of one part of it (box, in picture pixels).
+function shot(n, box, f, o = {}) {
+  const im = IMG[n]; if (!im || !im.naturalWidth) return;
+  const iw = im.naturalWidth, ih = im.naturalHeight, asp = iw / ih;
+  const dh = V ? Math.min(H * 0.8, W * 0.9 / asp) : H * 0.84, dw = dh * asp, dx = CX - dw / 2, dy = CY - dh / 2 - (V ? 40 : 0);
+  let vw = iw, vx = 0, vy = 0;
+  if (box && f > 0) {
+    const tw = Math.min(iw, Math.max(box[2] * (o.pad ?? 1.3), box[3] * (o.pad ?? 1.3) * asp)), w = lerp(iw, tw, f);
+    vw = w; vx = clamp(lerp(0, box[0] + box[2] / 2 - tw / 2, f), 0, iw - w); vy = clamp(lerp(0, box[1] + box[3] / 2 - tw / asp / 2, f), 0, ih - w / asp);
   }
-}
-
-function s6(lb) {      // the agents ask before they send
-  if (lb < 4) { stack([{ b: 0, s: "YOUR AGENTS" }, { b: 1, s: "ASK" }, { b: 3, s: "FIRST.", c: C.hot }], lb); return; }
-  const lines = [["> oneknock_check  asha.rao@example.org", C.white], ["< taken · owner alice · sent", C.stop], ["Claude stands down.", C.hot]];
-  const wide = W * (V ? 0.9 : 0.74), sz = fit(lines[0][0], wide, MONO), q = 0, top = CY - sz * 2.2;
-  g.save(); g.globalAlpha = 1 - q; g.strokeStyle = C.faint; g.lineWidth = 2; g.strokeRect(CX - wide / 2 - 50, top - sz * 1.6, wide + 100, sz * 7.2);
-  M("claude · mcp", CX - wide / 2, top - sz * 0.5, sz * 0.55, { c: C.dim, align: "left" });
-  lines.forEach((l, i) => {
-    if (lb < 4 + i) return;
-    const k = pop(lb, 4 + i), s = i ? l[0] : l[0].slice(0, Math.round(p(lb, 4, 4.8) * l[0].length));
-    M(s, CX - wide / 2 + k * 30, top + sz * (1.3 + i * 1.7), sz, { c: l[1], align: "left" });
-  });
+  g.save();
+  g.shadowColor = "rgba(255,255,255,0.35)"; g.shadowBlur = 60; g.fillStyle = "#FFF";
+  g.beginPath(); g.roundRect(dx, dy, dw, dh, 22); g.fill(); g.shadowBlur = 0; g.clip();
+  g.drawImage(im, vx, vy, vw, vw / asp, dx, dy, dw, dh);
+  if (o.ring) {      // a ring round the part that just changed
+    const sc = dw / vw, k = o.ring;
+    g.strokeStyle = o.ringc || C.hot; g.lineWidth = 6 + 14 * k; g.globalAlpha = 0.35 + 0.65 * k;
+    g.beginPath(); g.roundRect(dx + (box[0] - vx) * sc - 8, dy + (box[1] - vy) * sc - 8, box[2] * sc + 16, box[3] * sc + 16, 26); g.stroke();
+  }
   g.restore();
 }
-
-function s7(lb) {
-  if (lb < 4) stack([{ b: 0, s: "CLI." }, { b: 1, s: "DASHBOARD." }, { b: 3, s: "MCP." }], lb, { solo: true, cap: H * 0.5, w: W * 0.9 });
-  else stack([{ b: 4, s: "ONE" }, { b: 5, s: "SHARED" }, { b: 6, s: "REGISTRY.", c: C.hot }], lb, { lick: [7.3, 7.95] });
-  if (lb < 4) M(["in the terminal", "in the browser", "inside Claude"][lb < 1 ? 0 : lb < 3 ? 1 : 2], CX, H - (V ? 420 : 110), V ? 32 : 36, { c: C.dim });
+function tag(text, lb) { M(text, V ? CX : W * 0.08 + 0, V ? 150 : H * 0.065, V ? 26 : 26, { c: C.hot, ls: 4, align: V ? "center" : "left", a: p(lb, 0, 0.2) }); }
+function verdict(word, sub, c, lb, hb) {      // the one word that sums the screen up, over a dark band at the foot
+  if (lb < hb) return;
+  const k = pop(lb, hb), sz = Math.min(H * (V ? 0.11 : 0.2), fit(word, W * (V ? 0.8 : 0.42))), y = V ? H - 190 : H - 70;
+  const gr = g.createLinearGradient(0, y - sz * 1.6, 0, H); gr.addColorStop(0, "rgba(0,0,0,0)"); gr.addColorStop(0.45, "rgba(0,0,0,0.88)"); gr.addColorStop(1, "#000");
+  g.fillStyle = gr; g.fillRect(-W, y - sz * 1.6, W * 3, H);
+  T(word, V ? CX : W * 0.08, y, sz, { c, align: V ? "center" : "left", scale: 1 + 0.14 * k });
+  if (sub) M(sub, V ? CX : W * 0.92, V ? y + 56 : y - 12, V ? 28 : 34, { c: C.white, align: V ? "center" : "right", a: p(lb, hb + 1, hb + 1.3) });
+}
+const B = (k) => SH.boxes[`${LK}-${k}`];
+function p1(lb) {      // alice claims Asha: the form, the click, GRANTED
+  const n = lb < 1 ? 1 : lb < 3 ? 2 : 3, f = lb < 3 ? eio(p(lb, 1, 3)) * 0.55 : 0.55 + 0.45 * eo(p(lb, 4, 4.5));
+  shot(n, lb < 3 ? B("2#knock") : B("3#result"), f, { ring: lb >= 3 ? Math.max(pop(lb, 3, 3), pop(lb, 4, 3)) : 0, ringc: C.go, pad: lb < 3 ? 1.15 : 1.5 });
+  tag("ALICE · LAPTOP 1 · THE REAL DASHBOARD", lb);
+  verdict("GRANTED.", "the first one in holds the door", C.go, lb, 4);
+}
+function p2(lb) {      // bob has only her LinkedIn. Same person: TAKEN
+  const f = lb < 3 ? eio(p(lb, 1, 3)) * 0.55 : 0.55 + 0.45 * eo(p(lb, 4, 4.5));
+  shot(4, B("4#result"), f, { ring: lb >= 3 ? Math.max(pop(lb, 3, 3), pop(lb, 4, 3)) : 0, ringc: C.stop, pad: 1.5 });
+  tag("BOB · LAPTOP 2 · HE ONLY HAS HER LINKEDIN", lb);
+  verdict("TAKEN.", "another channel, the same person", C.stop, lb, 4);
+}
+// the same story at the command line, exactly as it printed
+function wrap(line, n) { const out = []; let s = line; while (s.length > n) { let i = s.lastIndexOf(" ", n); if (i < n * 0.5) i = n; out.push(s.slice(0, i)); s = "    " + s.slice(i).trimStart(); } out.push(s); return out; }
+function p3(lb) {
+  const t = SH.terminal; if (t.length < 3) return;
+  const n = V ? 40 : 72, rows = [];
+  const say = (step, b0, b1, c) => {
+    wrap(`${step.who} $ ${step.cmd}`, n).forEach((l, i) => rows.push({ s: l, b: b0, c: C.white, type: i === 0 }));
+    step.out.split("\n").forEach((l, i) => wrap(l, n).forEach((w) => rows.push({ s: w, b: b1, c: i === 0 ? c : C.dim })));
+  };
+  say(t[1], 0, 1, C.go); rows.push({ s: "", b: 1 }); say(t[2], 3, 4, C.stop);
+  rows.push({ s: `exit ${t[2].exit}`, b: 5, c: C.hot });
+  const pw = W * (V ? 0.92 : 0.84), fs = fit("M".repeat(n), pw - 80, MONO), lh = fs * 1.55, ph = lh * rows.length + 110, px = CX - pw / 2, py = CY - ph / 2 - (V ? 60 : 30);
+  g.save(); g.fillStyle = "#0D0D0D"; g.strokeStyle = "#444"; g.lineWidth = 2; g.beginPath(); g.roundRect(px, py, pw, ph, 20); g.fill(); g.stroke();
+  for (let i = 0; i < 3; i++) { g.fillStyle = ["#FF5F57", "#FEBC2E", "#28C840"][i]; g.beginPath(); g.arc(px + 34 + i * 26, py + 30, 8, 0, 7); g.fill(); }
+  g.restore();
+  rows.forEach((r, i) => {
+    if (lb < r.b || !r.s) return;
+    const txt = r.type ? r.s.slice(0, Math.max(r.s.indexOf("$") + 2, Math.round(p(lb, r.b, r.b + 0.8) * r.s.length))) : r.s;
+    M(txt, px + 40 + (r.type ? 0 : pop(lb, r.b) * 24), py + 86 + i * lh, fs, { c: r.c, align: "left" });
+  });
+  tag("THE SAME THING IN THE TERMINAL, WORD FOR WORD", lb);
+  if (lb >= 5) M("exit code 2: a script or an agent stops here", CX, py + ph + (V ? 70 : 60), V ? 28 : 34, { c: C.white, a: p(lb, 5, 5.3) });
+}
+function p4(lb) {      // the message goes out and the registry says so
+  const f = eio(p(lb, 1, 3)) * 0.6 + 0.4 * eo(p(lb, 4, 4.5));
+  shot(5, B("5row"), f, { ring: lb >= 3 ? Math.max(pop(lb, 3, 3), pop(lb, 4, 3)) : 0, ringc: C.go, pad: 1.08 });
+  tag("ALICE SENDS IT · MARK SENT", lb);
+  verdict("ON THE RECORD.", "one shared registry", C.hot, lb, 4);
 }
 
 function s8(lb) {      // the line
@@ -287,14 +311,14 @@ function s9(lb) {      // the name
   g.restore();
 }
 // four beats of everything so far, one word per note the band plays
-const RECAP = ["KNOCK.", "CLAIM.", "GRANTED", "TAKEN", "1 GRANT.", "ONE RECORD.", "ASK FIRST.", "ONE PERSON.", "ONE KNOCK."];
+const RECAP = ["KNOCK.", "CLAIM.", "1 GRANT.", "GRANTED.", "TAKEN.", "ON THE RECORD.", "ONE PERSON.", "ONE KNOCK."];
 function recap(lb, t) {
   const n = Math.round(steps(72, 76, t, 0.001)), last = lastStep(72, 76, t), word = RECAP[Math.min(n, RECAP.length - 1)], flip = n % 2 === 1;
   if (flip) { g.fillStyle = C.white; g.fillRect(-W, -H, W * 3, H * 3); }
   const sz = Math.min(H * (V ? 0.3 : 0.62), fit(word, W * 0.92)), k = last == null ? pop(lb, 0) : Math.exp(-(t - last) * 9);
   T(word, CX, CY + sz * 0.36, sz, { c: flip ? "#000" : n % 3 === 1 ? C.hot : C.white, k: flip ? 0 : k, scale: 1 + 0.18 * k });
 }
-const SCENES = [s0, s1, s2, s3, s4, s5, s6, s7, s8];
+const SCENES = [s0, s1, s2, s4, p1, p2, p3, p4, s8];
 function scene(b, t) {
   if (b < 0) return count(b + 8);
   if (b < 72) { const c = Math.floor(b / 8); return SCENES[c](b - c * 8, b, t); }
@@ -354,7 +378,7 @@ function paint(t, frame) {      // one instant of the film, before grain and fad
   g.save();
   const z = (1 + 0.035 * k + 0.014 * bass) * cam.z;
   g.translate(CX + cam.x + (hash(frame) - 0.5) * 26 * k, CY + (hash(frame + 7) - 0.5) * 26 * k); g.scale(z, z); g.translate(-CX, -CY);
-  if (b >= 32 && b < 76) {      // once the singing starts, a ring that breathes with the bass
+  if (b >= 64 && b < 76) {      // in the chorus, a ring that breathes with the bass
     g.save(); g.globalAlpha = 0.07 + 0.2 * bass; g.strokeStyle = C.white; g.lineWidth = 2 + 5 * bass;
     g.beginPath(); g.arc(CX, CY, Math.min(W, H) * (0.43 + 0.05 * bass), 0, 7); g.stroke(); g.restore();
   }
@@ -392,6 +416,7 @@ function draw(t0) {
 }
 
 window.DURATION = DURATION;
+loaded.then(() => {
 window.seek = (t) => draw(t);
 if (Q.has("still")) draw(parseFloat(Q.get("still")));
 else if (!Q.has("render")) {      // watching in a browser: click to start, with the song if it is in assets/
@@ -402,6 +427,7 @@ else if (!Q.has("render")) {      // watching in a browser: click to start, with
     (function tick() { const t = (performance.now() - t0) / 1000; if (t < DURATION) { draw(t); requestAnimationFrame(tick); } })();
   }, { once: true });
 } else draw(0);
+});
 </script>
 </body>
 </html>
