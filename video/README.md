@@ -128,3 +128,10 @@ Scenes: the count (eight messages on Asha's phone); One person. Eight knocks. Ze
 registry; alice claims Asha, typed and clicked for real (Granted); bob has only her LinkedIn (Taken); an agent's
 claim is refused and the script stops; 76 claims at once, 1 grant; marked sent, on the record; one record, one
 owner; One person. One knock.; a recap cut on every note; the name.
+
+Without Resolve, the same film is finished with ffmpeg: the silent master and the song go into one file.
+
+    ffmpeg -t 60 -i video/assets/song.m4a -af afade=t=out:st=58.8:d=1.2 -c:a pcm_s24le video/resolve/song-60s.wav
+    ffmpeg -i video/out/launch-master.mp4 -i video/resolve/song-60s.wav -map 0:v -map 1:a -c:v libx264 -crf 19 -c:a aac -b:a 320k video/out/oneknock-launch-final.mp4
+
+The Resolve script has not been run successfully yet: it parses, but Resolve gave no sign of running it from the menu.
