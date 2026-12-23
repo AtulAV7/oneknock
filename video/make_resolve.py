@@ -15,7 +15,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "out"
 FPS = 60
-NAMES = ["The count: eight messages", "One person. Eight knocks.", "OneKnock: the registry", "alice claims: Granted", "bob is refused: Taken",
+NAMES = ["The count: eight messages", "One person. Eight knocks.", "OneKnock: the registry", "Daniel claims: Granted", "bob is refused: Taken",
          "An agent asks first", "76 claims, 1 grant", "Marked sent: on the record", "One record, one owner", "One person. One knock.", "Recap", "The name"]
 
 

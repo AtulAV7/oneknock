@@ -41,8 +41,8 @@ def cli(port: int, who: str, *args: str) -> tuple[int, str]:
 
 
 class Server:
-    def __init__(self, port: int):
-        self.port, self.tmp = port, tempfile.TemporaryDirectory()
+    def __init__(self, port: int, seed=None):
+        self.port, self.tmp, self.seed = port, tempfile.TemporaryDirectory(), seed or SEED
 
     def __enter__(self):
         env = {**os.environ, "PYTHONPATH": str(ROOT / "src")}
@@ -54,7 +54,7 @@ class Server:
                 break
             except OSError:
                 time.sleep(0.1)
-        for who, args, sent in SEED:
+        for who, args, sent in self.seed:
             cli(self.port, who, "claim", *args)
             if sent:
                 cli(self.port, who, "sent", *args[:2])

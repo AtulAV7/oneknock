@@ -110,10 +110,11 @@ word per note; the name.
 A third film, again from scratch, to the same supplied song and the same beat map. It is HTML laid out in three
 dimensions on a warm black: a phone filling with messages, then the real product in floating windows, with
 sentence-case type that rises into focus on the band's hits. It says what OneKnock is in the first ten seconds
-(the count-in: "Your team just messaged Asha. All of them.") and shows the product working for most of its length.
+(the count-in: "Your team just messaged Josh. All of them.") and shows the product working for most of its length.
+Two people stand at the edge of the frame and live through it: Josh, whom the whole team is writing to, and Daniel,
+who is on the team (see "The two people in it" below).
 
-    python3 video/capture_motion.py                        # the real dashboard, photographed keystroke by keystroke
-    python3 video/capture.py                               # the real command-line output (shots.js)
+    python3 video/capture_motion.py                        # the real dashboard, photographed keystroke by keystroke, and what the agent's command prints
     python3 video/beatmap.py video/assets/song.m4a         # the song's beats
     python3 video/render.py --page launch.html --crf 14 --out video/out/launch-master.mp4          # silent picture
     python3 video/render.py --page launch.html --vertical --crf 14 --out video/out/launch-master-vertical.mp4
@@ -124,8 +125,8 @@ Then, in DaVinci Resolve: Workspace > Scripts > OneKnock Build. The script makes
 to `video/out/oneknock-resolve-wide.mp4` (and `-vertical`). It reports to `video/resolve/build.log`. The free version
 of Resolve does not accept scripts from outside the app, which is why this step is a menu click.
 
-Scenes: the count (eight messages on Asha's phone); One person. Eight knocks. Zero coordination.; the name and the
-registry; alice claims Asha, typed and clicked for real (Granted); bob has only her LinkedIn (Taken); an agent's
+Scenes: the count (eight messages on Josh's phone); One person. Eight knocks. Zero coordination.; the name and the
+registry; Daniel claims Josh, typed and clicked for real (Granted); bob has only his LinkedIn (Taken); an agent's
 claim is refused and the script stops; 76 claims at once, 1 grant; marked sent, on the record; one record, one
 owner; One person. One knock.; a recap cut on every note; the name.
 
@@ -146,3 +147,36 @@ registry scene, a highlight tours the dashboard, one stop per note, with a label
 "Who said stop.", "Claim here, before you write." and so on); on the big hits a band of light crosses the window.
 Both shapes were rebuilt in Resolve as "OneKnock wide v2" and "OneKnock vertical v2" and again match their masters
 frame for frame.
+
+### The two people in it
+
+The film was revised again on 23 Dec 2026 to put two people in it. Josh is the person the whole team is writing to
+(the contact used to be an invented Asha Rao; the registry in the photographs now holds an invented Josh Hale);
+Daniel is the teammate who checks first (the operator who used to be alice). `cast.js` draws and poses them in code
+and loads nothing: a figure is a flat set of numbers (where it stands, where each wrist is, how far the eyes are
+open and so on), and any two sets can be blended, which is all the animation is. `launch.html` holds the script:
+where each of them stands in each scene, in both shapes, and what they do on which beat.
+
+What they live through: every message that lands on the big phone lands on the one in Josh's hand; at "Eight knocks"
+he flinches eight times; Daniel comes up with his laptop, sends his own message into the pile and watches everyone
+else's land after it, and Josh pulls his headphones on. When the registry arrives Daniel looks it over, types the
+claim and gets it; from then on Josh carries a label, "held by daniel", and bob's knock stops at it. The one message
+that goes out is the one Josh hears: the headphones come down, he reads it and he answers. On "One knock." their
+fists meet.
+
+They stand in the margins beside the windows in the wide cut and along the bottom in the tall one. A few things moved
+to make room: the words sit higher in the type scenes, the window is shorter in the tall cut and the terminal
+narrower in the wide one, and the blurred second window in the "Taken" scene is gone, because Daniel stands where it
+was. `capture_motion.py` now also saves what an agent's refused claim prints, so the film needs only its
+photographs. The cut before this one is kept as the git tag `film-v2`.
+
+Both shapes were built in Resolve a third time, as "OneKnock wide v3" and "OneKnock vertical v3", from
+`launch3-master.mp4` and `launch3-master-vertical.mp4` (the lines are at the end of `resolve/console.lua`), and each
+render again matches its master frame for frame (PSNR above 46 dB on every frame of both).
+
+One thing learnt on the way: with Resolve open, `render.py` can stall. The vertical render stopped twice, its
+browsers gone without an error (all five the first time, while Resolve was itself rendering; one the second time),
+so the pieces they were drawing never finished and the render waited for ever. The same frames drew without trouble
+in a single browser. The vertical master was finished by rendering the one missing piece on its own and
+joining all fifteen, and the joins were checked against the page. Quit Resolve before a page render, or expect to
+have to do the same.
