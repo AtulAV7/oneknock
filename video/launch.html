@@ -28,6 +28,7 @@
   .scr .bar span { margin-left: 14px; }
   .scr .vp { position: relative; overflow: hidden; } .scr canvas { display: block; }
   .scr .sheen { position: absolute; inset: 0; background: linear-gradient(115deg, rgba(255,255,255,.10) 0%, rgba(255,255,255,0) 32%); pointer-events: none; }
+  .sweep { position: absolute; top: -20%; left: 0; width: 34%; height: 140%; background: linear-gradient(90deg, rgba(255,255,255,0), rgba(255,255,255,.5), rgba(255,255,255,0)); mix-blend-mode: soft-light; opacity: 0; pointer-events: none; }
   .cur { position: absolute; width: 34px; height: 34px; margin: -3px 0 0 -5px; filter: drop-shadow(0 4px 6px rgba(0,0,0,.45)); }
   .rip { position: absolute; border-radius: 50%; border: 5px solid var(--coral); pointer-events: none; }
   .ring { position: absolute; border-radius: 22px; pointer-events: none; }
@@ -129,7 +130,9 @@ function Screen(parent, title, vw, vh) {
   const cv = el("canvas", "", vp); cv.width = vw; cv.height = vh; const g = cv.getContext("2d");
   s.ringEl = el("div", "ring", vp); s.rip = el("div", "rip", vp);
   s.cur = el("div", "cur", vp, '<svg viewBox="0 0 24 24" width="34" height="34"><path d="M4 2l15 9.5-6.6 1.3 4 7.3-2.7 1.4-4-7.4L5.2 18z" fill="#fff" stroke="#120E0C" stroke-width="1.6" stroke-linejoin="round"/></svg>');
-  el("div", "sheen", vp);
+  el("div", "sheen", vp); s.sw = el("div", "sweep", vp);
+  // light crossing the window once: q runs 0 to 1
+  s.sweep = (q) => { s.sw.style.opacity = q > 0 && q < 1 ? Math.sin(q * Math.PI) : 0; s.sw.style.transform = `translateX(${(-0.4 + 1.5 * q) * vw / 0.34 * 0.34 * 2.9}px) skewX(-18deg)`; };
   s.draw = (name, r) => { s.view = r; const im = IMGS[name]; g.fillStyle = "#F6F0E6"; g.fillRect(0, 0, vw, vh); if (im) g.drawImage(im, r[0], r[1], r[2], r[3], 0, 0, vw, vh); };
   const at = (x, y) => [(x - s.view[0]) * vw / s.view[2], (y - s.view[1]) * vh / s.view[3]];
   s.pointer = (x, y, a = 1) => { const [px, py] = at(x, y); s.cur.style.left = px + "px"; s.cur.style.top = py + "px"; s.cur.style.opacity = a; };
@@ -176,7 +179,7 @@ scene(-8, 0, (root) => {
   const l3 = line(root, "All of them.", { size: V ? 96 : 104, x: tx, w: tw, y: ty + (V ? 250 : 260), align: al, cls: "coral" });
   return (lb) => {
     const n = clamp(Math.floor(lb) + 1, 0, 8), k = lb >= 0 ? pop(lb, Math.floor(lb), 6) : 0;
-    ph_.style.transform = `perspective(2000px) rotateY(${V ? -8 : -16}deg) rotateX(5deg) rotateZ(${(Math.sin(lb * 9) * 1.2 * k).toFixed(2)}deg) scale(${(1 + 0.03 * k).toFixed(4)})`;
+    ph_.style.transform = `perspective(2000px) rotateY(${V ? -8 : -16}deg) rotateX(5deg) rotateZ(${(Math.sin(lb * 9) * 1.2 * k).toFixed(2)}deg)`;
     nts.forEach((e, i) => {
       const age = lb - i, s = n - 1 - i, q = back(p(age, 0, 0.3));
       e.style.opacity = age < 0 ? 0 : clamp(1.15 - s * 0.13); e.style.top = top + lerp(-slot, 0, clamp(q, 0, 1.2)) + Math.max(0, s - (1 - p(lb - Math.floor(lb), 0, 0.3)) * (s > 0 ? 1 : 0)) * slot + "px";
@@ -201,14 +204,24 @@ scene(8, 16, (root) => {
   const name = line(root, "OneKnock", { size: V ? 190 : 230, y: 0 }), tag = line(root, "One person, one knock.", { size: V ? 44 : 46, y: 0, sub: true, cls: "coral" });
   const scr = Screen(root, "oneknock · the shared registry", SW, SH);
   const c1 = line(root, "One shared registry.", { size: HS, y: TY }), c2 = line(root, "Check it before you reach out.", { size: SS + 6, y: TY + HS + 14, sub: true });
+  const note = el("div", "sub abs brass", root); Object.assign(note.style, { left: 0, width: W + "px", textAlign: "center", top: (TY + HS + 14) + "px", fontSize: (SS + 6) + "px", fontWeight: 700, opacity: 0 });
+  // where each thing is in the photograph (1920 x 1200), and what it tells you
+  const TOUR = [[[119, 123, 321, 109], "Who is claimed."], [[463, 123, 322, 109], "Who was contacted."], [[808, 123, 322, 109], "Who said stop."], [[1152, 123, 649, 109], "By which teammate."],
+                [[119, 259, 450, 930], "Claim here, before you write."], [[596, 259, 1205, 848], "Everyone sees the same list."], [[623, 462, 1151, 82], "One line per person."], [[623, 462, 1151, 82], "One line per person."]];
   return (lb, t) => {
     const up = eio(p(lb, 2.7, 3.4)), drop = eo(p(lb, 0, 0.3)), my = lerp(lerp(-300, CY - (V ? 330 : 270), drop), -400, up);
     place(mark, CX - ms / 2, my); mark.style.transform = `rotate(${(Math.sin(lb * 7) * 14 * Math.exp(-lb * 1.2)).toFixed(2)}deg)`; mark.style.transformOrigin = "50% 8%"; mark.style.opacity = 1 - up;
     name.style.top = lerp(CY - (V ? 70 : 40), -300, up) + "px"; tag.style.top = lerp(CY + (V ? 150 : 210), -200, up) + "px";
     reveal(name, lb, 1, { gap: 0 }); reveal(tag, lb, 2, { gap: 0.05 }); name.style.opacity = tag.style.opacity = 1 - up;
-    const rise = eo(p(lb, 2.9, 4)), n = strikes(13.1, 16, t), push = Math.min(n, 7) * 0.035;
-    scr.draw("a000", mix(HOME, FORM, clamp(push * 2.2)));
-    scr.pose(SX, lerp(H + SH, SY, rise), { rx: lerp(52, 6, rise), ry: lerp(-18, -5, rise) + Math.sin(lb * 0.8) * 1.2, s: lerp(0.7, 1, rise) + push * 0.3, a: lb < 2.9 ? 0 : 1 });
+    const rise = eo(p(lb, 2.9, 4)), n = Math.min(strikes(13.1, 16, t), TOUR.length), last = lastStrike(13.1, 16, t), k = last == null ? 0 : Math.exp(-(t - last) * 5);
+    const stop = n ? TOUR[n - 1] : null, prev = n > 1 ? TOUR[n - 2] : null, f = last == null ? 0 : eo(p(t, last, last + 0.16));
+    const view = (st) => (V && st ? around(st[0], 1.5, ASP) : HOME);
+    scr.draw("a000", mix(view(prev), view(stop), f));
+    scr.ring(stop ? stop[0] : [0, 0, 0, 0], stop ? 0.45 + 0.55 * k : 0, "#F2B544");
+    scr.pose(SX, lerp(H + SH, SY, rise), { rx: lerp(52, 5, rise), ry: lerp(-18, -4, rise) + Math.sin(lb * 0.8) * 1.2, s: lerp(0.7, 1, rise), a: lb < 2.9 ? 0 : 1 });
+    scr.sweep(p(lb, 4, 4.8));
+    note.textContent = stop ? stop[1] : ""; note.style.opacity = stop ? 0.35 + 0.65 * Math.min(1, f * 2) : 0; note.style.transform = `translateY(${((1 - f) * 14).toFixed(1)}px)`;
+    c2.style.opacity = stop ? 0 : 1;
     reveal(c1, lb, 4); reveal(c2, lb, 5, { gap: 0.05 });
   };
 });
@@ -230,7 +243,8 @@ function claimScene(from, who, seq, typed, field, claimBox, resultBox, word, cls
       scr.ripple(tgt[0], tgt[1], lb >= 4 ? p(lb, 4, 4.5) : 0);
       scr.ring(BX[resultBox] || [0, 0, 0, 0], done ? Math.max(pop(lb, 4, 2.5), 0.25 * pop(lb, 5, 3), 0.25 * pop(lb, 7, 3)) : 0, color);
       const inn = eo(p(lb, 0, 0.45));
-      scr.pose(lerp(extra ? W + SW : SX, SX, inn), SY, { ry: lerp(extra ? 30 : -5, extra ? 4 : -4, inn) + Math.sin(lb * 0.7) * 0.8, rx: 4, s: 1 + 0.03 * pop(lb, 4, 3) + 0.012 * zoom });
+      scr.pose(lerp(extra ? W + SW : SX, SX, inn), SY, { ry: lerp(extra ? 30 : -5, extra ? 4 : -4, inn) + Math.sin(lb * 0.7) * 0.8, rx: 4, s: 1 + 0.012 * zoom });
+      scr.sweep(p(lb, 4, 4.8));
       if (other) { other.draw("a023", around(BX["a.result"] || [0, 0, 400, 240], V ? 1.25 : 2.3, ASP)); other.pose(lerp(SX, V ? SX - 330 : SX - 760, inn), lerp(SY, V ? SY - 330 : SY - 40, inn), { ry: lerp(-4, 34, inn), s: lerp(1, 0.5, inn), a: lerp(1, 0.55, inn), blur: 5 * inn, z: -200 * inn }); }
       place(chip, V ? CX - 170 : SX - SW / 2, V ? SY - SH / 2 - 92 : SY - SH / 2 - 78); chip.style.opacity = p(lb, 0.2, 0.5);
       reveal(lead, lb, 0.3, { gap: 0.06, out: 3.6 }); reveal(big, lb, 4, { gap: 0.05 }); reveal(small, lb, 5, { gap: 0.05 });
@@ -259,7 +273,7 @@ scene(32, 40, (root) => {
     if (lb >= 4) html += `\n\n<span style="color:#F2B544;font-weight:800">exit ${st.exit}</span>  <span style="color:rgba(255,246,233,.55)">the agent stops here</span>`;
     pre.innerHTML = html;
     const inn = eo(p(lb, 0, 0.45));
-    term.style.transform = `perspective(2200px) rotateY(${lerp(-24, 4, inn) + Math.sin(lb * 0.7)}deg) rotateX(4deg) translateX(${lerp(-W, 0, inn)}px) scale(${1 + 0.035 * pop(lb, 3, 3)})`;
+    term.style.transform = `perspective(2200px) rotateY(${lerp(-24, 4, inn) + Math.sin(lb * 0.7)}deg) rotateX(4deg) translateX(${lerp(-W, 0, inn)}px)`;
     term.style.boxShadow = `0 60px 140px rgba(0,0,0,.7), 0 0 0 ${lb >= 3 ? 3 : 1}px ${lb >= 3 ? `rgba(255,90,82,${0.35 + 0.65 * pop(lb, 3, 2)})` : "rgba(255,255,255,.14)"}, 0 0 120px rgba(255,75,43,.14)`;
     reveal(big, lb, 4); reveal(small, lb, 5, { gap: 0.04 });
   };
@@ -302,7 +316,8 @@ scene(48, 56, (root) => {
     scr.pointer(lerp(tgt[0] - 380, tgt[0], go), lerp(tgt[1] + 260, tgt[1], go), done ? 1 - p(lb, 3.3, 3.8) : p(lb, 0.8, 1.2)); scr.ripple(tgt[0], tgt[1], done ? p(lb, 3, 3.5) : 0);
     scr.ring(row, done ? Math.max(pop(lb, 3, 2.5), 0.3 * pop(lb, 4, 3), 0.25 * pop(lb, 5, 3)) : 0, "#2FD08A");
     const inn = eo(p(lb, 0, 0.45));
-    scr.pose(SX, lerp(H + SH, SY, inn), { ry: 5 + Math.sin(lb * 0.7) * 0.8, rx: lerp(40, 4, inn), s: 1 + 0.03 * pop(lb, 3, 3) });
+    scr.pose(SX, lerp(H + SH, SY, inn), { ry: 5 + Math.sin(lb * 0.7) * 0.8, rx: lerp(40, 4, inn) });
+    scr.sweep(p(lb, 3, 3.8));
     reveal(lead, lb, 0.3, { gap: 0.06, out: 3.6 }); reveal(big, lb, 4, { gap: 0.06 }); reveal(small, lb, 5, { gap: 0.04 });
   };
 });
@@ -344,8 +359,9 @@ scene(72, 76, (root) => {
   return (lb, t) => {
     const n = strikes(72, 76, t), last = lastStrike(72, 76, t), c = CUTS[n % CUTS.length], k = last == null ? pop(lb, 0, 5) : Math.exp(-(t - last) * 8);
     scr.draw(c[0], around(BX[c[1]] || [0, 0, 600, 400], c[2], ASP)); scr.ring(BX[c[1]] || [0, 0, 0, 0], 0.3 + 0.7 * k, c[4]);
-    scr.pose(SX, SY, { ry: (n % 2 ? 7 : -7) * (0.4 + 0.6 * k), rx: 4, s: 0.97 + 0.07 * k });
-    word.textContent = c[3]; word.style.color = c[4]; word.style.transform = `scale(${1 + 0.1 * k})`;
+    scr.pose(SX + (n % 2 ? 1 : -1) * 90 * k, SY, { ry: (n % 2 ? 9 : -9) * (0.3 + 0.7 * k), rx: 4 });      // each cut slides in from the other side
+    scr.sweep(1 - k);
+    word.textContent = c[3]; word.style.color = c[4]; word.style.transform = `translateY(${(-16 * k).toFixed(1)}px)`;
   };
 });
 
@@ -376,7 +392,7 @@ function frameAt(t0) {
     s.root.style.filter = tin < 1 || tout > 0 ? `blur(${((1 - tin) * 7 + tout * 16).toFixed(1)}px)` : "none";
     s.update(lb, t, b);
   }
-  cam.style.transform = `translate(${((hash(frame) - 0.5) * 16 * k).toFixed(2)}px, ${((hash(frame + 7) - 0.5) * 16 * k).toFixed(2)}px) scale(${(1 + 0.018 * k + 0.008 * bass).toFixed(5)})`;
+  cam.style.transform = `translate(${((hash(frame) - 0.5) * 5 * k).toFixed(2)}px, ${((hash(frame + 7) - 0.5) * 5 * k).toFixed(2)}px)`;      // a tremor on the hits; no zoom
   $("glow").style.background = `radial-gradient(ellipse at 50% 46%, rgba(255,75,43,${(0.13 + 0.1 * bass + 0.12 * k).toFixed(3)}) 0%, rgba(255,75,43,0.03) 45%, rgba(10,8,7,0) 72%)`;
   let dark = 0; for (const hb of IMPACT) if (b >= hb - 0.075 && b < hb) dark = 1;
   $("flash").style.opacity = (0.09 * k).toFixed(3);
