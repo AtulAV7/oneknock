@@ -134,4 +134,9 @@ Without Resolve, the same film is finished with ffmpeg: the silent master and th
     ffmpeg -t 60 -i video/assets/song.m4a -af afade=t=out:st=58.8:d=1.2 -c:a pcm_s24le video/resolve/song-60s.wav
     ffmpeg -i video/out/launch-master.mp4 -i video/resolve/song-60s.wav -map 0:v -map 1:a -c:v libx264 -crf 19 -c:a aac -b:a 320k video/out/oneknock-launch-final.mp4
 
-The Resolve script has not been run successfully yet: it parses, but Resolve gave no sign of running it from the menu.
+How the Resolve build really runs: the free version's Lua has no `io` library and no `dofile`, so the menu script
+(`make_resolve.py`, `build.template.lua`) fails silently there; it is kept for the Studio version. On the free
+version the film is built by typing the lines in `video/resolve/console.lua` into Workspace > Console. That was done on
+23 Dec 2026: Resolve cut the picture into 12 clips on the beats, laid the song under it, marked the scenes and rendered
+both shapes. Its renders match the picture masters frame for frame (PSNR above 47 dB on every frame), so no cut drifted.
+In Resolve, clip `endFrame` is exclusive: a clip from 0 to 99 lasts 99 frames.

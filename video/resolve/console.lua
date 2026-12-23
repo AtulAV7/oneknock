@@ -1,0 +1,14 @@
+-- The launch film in DaVinci Resolve (free version), as it was actually built on 23 Dec 2026.
+-- The free version's Lua has no io library and no dofile, so a script file cannot log or be loaded: these lines are
+-- typed into Workspace > Console (Lua), one at a time, with a project open. Paths are in ~/Movies because Resolve
+-- then needs no access to the Documents folder. C holds the scene cuts in frames, from make_resolve.py.
+P=resolve:GetProjectManager():GetCurrentProject(); MP=P:GetMediaPool(); print(P:SetSetting("timelineFrameRate","60"), P:SetSetting("timelinePlaybackFrameRate","60"), P:SetSetting("timelineResolutionWidth","1920"), P:SetSetting("timelineResolutionHeight","1080"))
+IT=MP:ImportMedia({"/Users/YOU/Movies/OneKnock/launch-master.mp4","/Users/YOU/Movies/OneKnock/song-60s.wav"}); for i,v in ipairs(IT) do if v:GetName():find("wav") then SONG=v else PIC=v end end
+TL=MP:CreateEmptyTimeline("OneKnock wide"); T0=TL:GetStartFrame(); C={0,329,647,963,1280,1597,1914,2228,2546,2858,3162,3314,3600}; K={}; for i=1,12 do K[i]={mediaPoolItem=PIC,startFrame=C[i],endFrame=C[i+1],mediaType=1,trackIndex=1,recordFrame=T0+C[i]} end; print(#MP:AppendToTimeline(K))
+A=MP:AppendToTimeline({{mediaPoolItem=SONG,startFrame=0,endFrame=3600,mediaType=2,trackIndex=1,recordFrame=T0}})
+N={"The count","One person. Eight knocks.","OneKnock","alice: Granted","bob: Taken","An agent asks first","76 claims, 1 grant","On the record","One record, one owner","One person. One knock.","Recap","The name"}; for i=1,12 do TL:AddMarker(C[i],"Red",N[i],"cut on the beat",1) end
+print(P:SetCurrentRenderFormatAndCodec("mp4","H264"), P:SetRenderSettings({SelectAllFrames=true,TargetDir="/Users/YOU/Movies/OneKnock",CustomName="oneknock-resolve-wide",FormatWidth=1920,FormatHeight=1080,FrameRate=60,ExportVideo=true,ExportAudio=true})); J=P:AddRenderJob(); print(P:StartRendering(J))
+-- the vertical cut: the same, on a 1080 x 1920 timeline
+IT2=MP:ImportMedia({"/Users/YOU/Movies/OneKnock/launch-master-vertical.mp4"}); PV=IT2[1]; TV=MP:CreateEmptyTimeline("OneKnock vertical"); print(TV:SetSetting("useCustomSettings","1"), TV:SetSetting("timelineResolutionWidth","1080"), TV:SetSetting("timelineResolutionHeight","1920"))
+T1=TV:GetStartFrame(); K={}; for i=1,12 do K[i]={mediaPoolItem=PV,startFrame=C[i],endFrame=C[i+1],mediaType=1,trackIndex=1,recordFrame=T1+C[i]} end; MP:AppendToTimeline(K); MP:AppendToTimeline({{mediaPoolItem=SONG,startFrame=0,endFrame=3600,mediaType=2,trackIndex=1,recordFrame=T1}}); for i=1,12 do TV:AddMarker(C[i],"Red",N[i],"cut on the beat",1) end
+print(P:SetCurrentTimeline(TV), P:SetRenderSettings({SelectAllFrames=true,TargetDir="/Users/YOU/Movies/OneKnock",CustomName="oneknock-resolve-vertical",FormatWidth=1080,FormatHeight=1920,FrameRate=60,ExportVideo=true,ExportAudio=true})); J2=P:AddRenderJob(); print(P:StartRendering(J2))
