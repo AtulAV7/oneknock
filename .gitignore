@@ -16,3 +16,7 @@ __pycache__/
 # the film: rendered video, stills and the composed soundtrack are built, not stored
 video/out/
 video/assets/*.wav
+
+# the beat map is read from whichever song the film is cut to
+video/beats.js
+video/assets/song.*

@@ -50,3 +50,24 @@ hits the band lands together, a red glow at the edges on two and four, and spark
 - The field of 420 people is an illustration. The film does not say duplicates become impossible: the last scene
   counts people "knocked on once", which is what happens when everyone claims first.
 - Nothing in it says OneKnock is deployed or in use by anyone.
+
+## The black cut (`black.html`)
+
+A second film, built from scratch for a song the team supplies. It shares nothing with `film.html`: a black screen,
+white condensed type (DIN Condensed), one yellow accent, and one word per chord.
+
+Nothing in it is timed in seconds. Every cut sits on a beat, and the beats are read from the song:
+
+    python3 video/beatmap.py path/to/song.m4a            # writes video/beats.js: tempo, every beat, every strike
+    python3 video/render.py --page black.html --audio path/to/song.m4a --out video/out/oneknock-black.mp4
+    python3 video/render.py --page black.html --vertical --audio path/to/song.m4a --out video/out/oneknock-black-vertical.mp4
+
+`beatmap.py` only reads the song. `render.py` lays an AAC file (`.m4a`) in exactly as it is, with no re-encode and no
+change of level. Without `beats.js` the film runs on a steady 92 bpm grid, which is a guess and is only good for
+looking at the picture. The song and `beats.js` stay out of git. Clearing the rights to publish a film with a
+commercial recording is the team's job, and platforms mute or remove uploads that have not cleared them.
+
+The film is ten two-bar scenes after an eight-click count: eight messages to one inbox; KNOCK. KNOCK. KNOCK.; a
+corridor of doors; one door and CLAIM.; two laptops racing (GRANTED, TAKEN); 76 requests and 1 grant; three aliases,
+one record; the agents asking first; CLI, dashboard, MCP; ONE PERSON. ONE KNOCK.; the name. It claims only what the
+tests show, as `film.html` does.
