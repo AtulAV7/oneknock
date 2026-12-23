@@ -211,12 +211,18 @@ The window chips say whose screen it is ("daniel's screen", "bob's screen · sam
 travels back to Daniel so that it lands on the words "Josh answers." The cut before this one is the tag
 `film-v3-safe`.
 
-This cut is finished with ffmpeg for now, by the two commands under "Without Resolve" above (the files are
-`oneknock-launch-v4-wide.mp4` and `oneknock-launch-v4-vertical.mp4`). Its Resolve build has not been done yet; the
-lines for it are at the end of `resolve/console.lua`, marked as not yet run.
+Both shapes were built in Resolve as "OneKnock wide v4" and "OneKnock vertical v4" from `launch4-master.mp4` and
+`launch4-master-vertical.mp4`, and each render matches its master frame for frame (PSNR above 46 dB on every frame of
+both). A pair finished with ffmpeg (`oneknock-launch-v4-wide.mp4`, `-vertical.mp4`) was made first, for review.
 
-A warning for whoever drives Resolve's Console with scripted keystrokes: check that the Console window is open and in
-front before every line. On 23 Dec 2026 a line was typed after the Console had been closed and Resolve had lost the
-front; the keystrokes went to Resolve's main window as shortcuts instead. As far as a picture of that window shows, the
-timeline "OneKnock vertical v3 safe" kept its clips and song and only its zoom and the render range setting
-changed; that has not been checked from the Console yet.
+Three warnings for whoever drives Resolve's Console with scripted keystrokes, each learnt the hard way on 23 Dec 2026:
+
+- Check that the Console window is open and Resolve is in front before every line, and stop if not. A line typed after
+  the Console had been closed went to Resolve's main window as shortcuts. Checked from the Console afterwards, the
+  timeline it landed on still had its 12 clips, its song and its 12 markers, with nothing disabled; only its zoom
+  and the render range setting had changed.
+- Send every key with no modifier, and never fake a Command-A to clear the input line. A synthetic Command-A left
+  Command held for about ten seconds, so the next line arrived as Command shortcuts; one of them pasted the clipboard
+  into the Console, where it only raised a syntax error.
+- Ask for the machine first. Opening Resolve pulls whoever is at the keyboard out of what they were doing, and
+  anything they type or click meanwhile lands in the wrong place.
