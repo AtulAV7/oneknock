@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
-from scipy.signal import find_peaks, stft
+from scipy.signal import butter, find_peaks, sosfilt, stft
 
 HERE = Path(__file__).resolve().parent
 SR, HOP = 22050, 256
@@ -48,22 +48,35 @@ def tempo(env: np.ndarray) -> float:
 
 
 def grid(env: np.ndarray, bpm: float, t0: float) -> list[float]:
-    """Beats from t0 on: step one beat at a time, nudging each onto the nearest strike so a band that drifts stays in step."""
-    period = 60 / bpm
-    phases = np.linspace(0, period, 64, endpoint=False)
-    n = np.arange(0, 16)
-    score = [env[np.clip(((t0 + ph + n * period) * FPS).astype(int), 0, len(env) - 1)].sum() for ph in phases - period / 2]
-    t = t0 + (phases - period / 2)[int(np.argmax(score))]
-    beats, end = [], len(env) / FPS
-    while t < end:
-        i = int(t * FPS)
-        w = int(0.045 * FPS)
-        seg = env[max(0, i - w): i + w + 1]
-        if len(seg) and seg.max() > 0.12:
-            t += 0.5 * ((max(0, i - w) + int(np.argmax(seg))) / FPS - t)
-        beats.append(round(float(t), 4))
-        t += period
-    return beats
+    """Beats from t0 on. Each beat is put where the band strikes, as long as that keeps it about one beat from the last
+    (Ellis's dynamic-programming tracker), so a band that pushes the tempo in a chorus is followed and not run over."""
+    period = 60 / bpm * FPS
+    e = env / (env.std() or 1)
+    e[int(round(t0 * FPS))] += 50      # the band coming in is a beat, whatever else is
+    best, prev = e.copy(), -np.ones(len(e), dtype=int)
+    lo, hi = int(period / 2), int(period * 2)
+    for t in range(lo + 1, len(e)):
+        k = np.arange(max(0, t - hi), t - lo)
+        score = best[k] - 100 * np.log((t - k) / period) ** 2
+        j = int(np.argmax(score))
+        if score[j] > 0:
+            best[t], prev[t] = e[t] + score[j], k[j]
+    t = len(e) - int(period) + int(np.argmax(best[-int(period):]))
+    path = []
+    while t >= 0:
+        path.append(t / FPS)
+        t = prev[t]
+    path = np.array(path[::-1])
+    return [round(float(v), 4) for v in path[int(np.argmin(abs(path - t0))):]]
+
+
+def curve(x: np.ndarray, sos, rate: int = 60) -> list[float]:
+    """The loudness of one band, `rate` times a second, between a floor (0) and a ceiling (1) so quiet passages sit still."""
+    y = sosfilt(sos, x) if sos is not None else x
+    n = SR // rate
+    rms = np.sqrt(np.convolve(y ** 2, np.ones(n * 3) / (n * 3), "same"))[::n]
+    lo, hi = np.percentile(rms, 20), np.percentile(rms, 98)
+    return [round(float(v), 3) for v in np.clip((rms - lo) / (hi - lo or 1), 0, 1)]
 
 
 def main() -> int:
@@ -82,10 +95,14 @@ def main() -> int:
         riff = float(np.argmax(rms > 0.33 * np.percentile(rms, 95))) / SR
     else:
         riff = a.riff
+    w = int(0.15 * FPS)      # the guess is near the first strike of the band: move it onto that strike
+    i = int(riff * FPS)
+    riff = (max(0, i - w) + int(np.argmax(env[max(0, i - w): i + w + 1]))) / FPS
     beats = grid(env, bpm, riff)
     peaks, props = find_peaks(env, height=0.25, distance=int(0.09 * FPS))
     hits = [[round(float(p / FPS), 3), round(float(h), 2)] for p, h in zip(peaks, props["peak_heights"])]
-    data = {"bpm": round(bpm, 2), "first": beats[0], "beats": beats, "hits": hits, "source": a.song.name, "start": a.start}
+    env = {"rate": 60, "bass": curve(x, butter(4, 140, "lowpass", fs=SR, output="sos")), "loud": curve(x, None)}
+    data = {"bpm": round(bpm, 2), "first": beats[0], "beats": beats, "hits": hits, "env": env, "source": a.song.name, "start": a.start}
     a.out.write_text("// written by beatmap.py from " + a.song.name + "; do not edit by hand\nwindow.BEATMAP = "
                      + json.dumps(data) + ";\n")
     print(f"{bpm:.2f} bpm, band in at {beats[0]:.2f} s, {len(beats)} beats, {len(hits)} strikes -> {a.out}")

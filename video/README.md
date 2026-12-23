@@ -76,3 +76,18 @@ The film is ten two-bar scenes after an eight-click count: eight messages to one
 corridor of doors; one door and CLAIM.; two laptops racing (GRANTED, TAKEN); 76 requests and 1 grant; three aliases,
 one record; the agents asking first; CLI, dashboard, MCP; ONE PERSON. ONE KNOCK.; the name. It claims only what the
 tests show, as `film.html` does.
+
+### How the black cut is fitted to the song
+
+- **Beats from the recording.** `beatmap.py` tracks beats with a dynamic-programming tracker, so each beat sits on a
+  strike the band actually plays. A fixed tempo is not enough: in the song this was built for, the band goes from
+  about 91 to 95 bpm in the chorus, and a steady grid ends up 185 ms late there.
+- **One frame of lead.** The picture runs one frame ahead of the sound, which reads as exactly on the beat.
+- **Two drivers.** The strikes are the sharp trigger (flash, shake, colour split). The bass level is the smooth one
+  (a slight breathing of the whole frame, and a ring behind the type once the singing starts).
+- **Cuts inside moves.** Scenes change every two bars. Each change is a camera move that is fastest at the cut, a push
+  through the frame or a whip sideways, drawn with motion blur, so the cut is hidden in the move.
+- **Impact frames.** Two black frames come before the biggest hits, and the frame flips to negative for an instant
+  on the first chord, the first sung line and the chorus.
+- **The guitar's answers.** Where the guitar plays alone, the picture steps on each note: the corridor lurches
+  forward note by note, and the chorus recap shows one word per note.
