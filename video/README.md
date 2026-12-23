@@ -164,19 +164,25 @@ claim and gets it; from then on Josh carries a label, "held by daniel", and bob'
 that goes out is the one Josh hears: the headphones come down, he reads it and he answers. On "One knock." their
 fists meet.
 
-They stand in the margins beside the windows in the wide cut and along the bottom in the tall one. A few things moved
+They stand in the margins beside the windows in the wide cut and under the window in the tall one. A few things moved
 to make room: the words sit higher in the type scenes, the window is shorter in the tall cut and the terminal
 narrower in the wide one, and the blurred second window in the "Taken" scene is gone, because Daniel stands where it
-was. `capture_motion.py` now also saves what an agent's refused claim prints, so the film needs only its
+was.
+
+The tall cut keeps everything that matters above y = 1500 (`SAFE` in `launch.html`). The apps that shape is made for
+lay their own captions and buttons over roughly the bottom fifth of the frame (guides put it at 300 to 420 pixels of
+1920), so both faces, the phone in Josh's hand, the label he carries and the fists that meet are all above that line,
+and only coats and a laptop lid are under it. To fit, the window is 770 high, the count scene puts the phone and Josh
+side by side with the words under them, and the closing name sits higher. `capture_motion.py` now also saves what an agent's refused claim prints, so the film needs only its
 photographs. The cut before this one is kept as the git tag `film-v2`.
 
 Both shapes were built in Resolve a third time, as "OneKnock wide v3" and "OneKnock vertical v3", from
 `launch3-master.mp4` and `launch3-master-vertical.mp4` (the lines are at the end of `resolve/console.lua`), and each
-render again matches its master frame for frame (PSNR above 46 dB on every frame of both).
+render again matches its master frame for frame (PSNR above 46 dB on every frame of both). The tall cut was then
+re-laid above the caption line and built once more, as "OneKnock vertical v3 safe" from
+`launch3-master-vertical-safe.mp4`; the tag `film-v3` is the cut before that.
 
-One thing learnt on the way: with Resolve open, `render.py` can stall. The vertical render stopped twice, its
-browsers gone without an error (all five the first time, while Resolve was itself rendering; one the second time),
-so the pieces they were drawing never finished and the render waited for ever. The same frames drew without trouble
-in a single browser. The vertical master was finished by rendering the one missing piece on its own and
-joining all fifteen, and the joins were checked against the page. Quit Resolve before a page render, or expect to
-have to do the same.
+One thing learnt on the way: with Resolve open, the vertical render stopped twice and waited for ever. Each time a
+piece had drawn all its frames and then hung closing its browser, before its file was finished. `render.py` now runs
+every piece in a process of its own, takes the piece as soon as its file is written, gives the process a few seconds
+to close and then stops it, and draws a piece again if it reports nothing in five minutes.

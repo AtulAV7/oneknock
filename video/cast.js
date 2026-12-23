@@ -21,6 +21,7 @@ const REST = {
   gx: 0, gy: 0, lid: 1, lidB: 1, shut: 1, eye: 1, brow: 0, browA: 0, smile: 0.15, open: 0, grim: 0, mw: 1,
   lx: -152, ly: 512, le: 1, lh: 0, lt: 0, rx: 152, ry: 512, re: 1, rh: 0, rt: 0, back: 0,      // each wrist, which way its elbow goes, the hand's shape, and (lt, rt) whether it is turned to point out to the side
   phone: 0, buzz: 0, hp: 0, notes: 0, laptop: 0, lapY: 300, pocket: 0, sweat: 0, mark: 0,
+  cut: 2000,      // how far below the head the figure ends, fading out: a bust, when it has to stand clear of what is under it
 };
 const KIND = { lh: 1, rh: 1, back: 1 };      // shapes, not amounts: they switch half-way through a blend
 const rest = (o) => Object.assign({}, REST, o || {});
@@ -277,6 +278,7 @@ function render(ctx, who, st, time) {
   gr = og.createLinearGradient(st.x + st.light * 110 * s, 0, st.x - st.light * 210 * s, 0); gr.addColorStop(0, "rgba(10,8,7,0)"); gr.addColorStop(1, "rgba(10,8,7,.45)"); og.fillStyle = gr; og.fillRect(bx, by, bw, bh);
   gr = og.createLinearGradient(0, st.y + 250 * s, 0, st.y + 780 * s); gr.addColorStop(0, "rgba(10,8,7,0)"); gr.addColorStop(1, "rgba(10,8,7,.66)"); og.fillStyle = gr; og.fillRect(bx, by, bw, bh);
   if (st.dim > 0.005) { og.fillStyle = `rgba(10,8,7,${st.dim.toFixed(3)})`; og.fillRect(bx, by, bw, bh); }
+  if (st.cut < 1500) { og.globalCompositeOperation = "destination-out"; gr = og.createLinearGradient(0, st.y + (st.cut - 150) * s, 0, st.y + st.cut * s); gr.addColorStop(0, "rgba(0,0,0,0)"); gr.addColorStop(1, "rgba(0,0,0,1)"); og.fillStyle = gr; og.fillRect(bx, by, bw, bh); }
   rg.setTransform(1, 0, 0, 1, 0, 0); rg.globalCompositeOperation = "source-over"; rg.clearRect(bx, by, bw, bh); rg.drawImage(oc, bx, by, bw, bh, bx, by, bw, bh);
   rg.globalCompositeOperation = "destination-out"; rg.drawImage(oc, bx, by, bw, bh, bx - st.light * 6.5 * s, by + 2.5 * s, bw, bh);
   rg.globalCompositeOperation = "source-in"; rg.fillStyle = "#FF6240"; rg.fillRect(bx, by, bw, bh);

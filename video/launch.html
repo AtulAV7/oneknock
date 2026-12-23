@@ -159,10 +159,13 @@ const mix = (a, b, f) => a.map((v, i) => lerp(v, b[i], f));
 const BX = MO.boxes, ctr = (b) => [b[0] + b[2] * 0.5, b[1] + b[3] * 0.55];
 const lastOf = (k) => ((MO.seqs[k] || []).slice(-1)[0] || "").replace(".jpg", ""), A_END = lastOf("a"), B_END = lastOf("b");      // the photographs of the two answers
 // layout: a strip for the words at the top, the window under it
-const SW = V ? 960 : 1310, SH = V ? 980 : 819, ASP = SW / SH, SX = CX, SY = V ? 1040 : 648, HS = V ? 92 : 84, SS = V ? 38 : 36, TY = V ? 190 : 62;
+// In the tall cut everything that matters stays above SAFE: the apps this shape is made for lay their captions and
+// buttons over the bottom fifth of the frame, so the window is short and the two people stand right under it.
+const SAFE = V ? 1500 : H;
+const SW = V ? 960 : 1310, SH = V ? 770 : 819, ASP = SW / SH, SX = CX, SY = V ? 867 : 648, HS = V ? 92 : 84, SS = V ? 38 : 36, TY = V ? 190 : 62;
 const HOME = V ? around([60, 130, 620, 775], 1, ASP) : [0, 0, MO.size[0], MO.size[1]];
 const FORM = V ? around(BX["a.card"] || [0, 0, 400, 500], 1.08, ASP) : around([60, 360, 1010, 640], 1, ASP);
-const LIST = V ? around([600, 380, 760, 950], 1, ASP) : around([560, 330, 1300, 812], 1, ASP);
+const LIST = V ? around([600, 380, 760, 620], 1, ASP) : around([560, 330, 1300, 812], 1, ASP);
 
 // ---- the scenes. from/to are beats; beat 0 is the band coming in.
 const SCENES = [];
@@ -173,14 +176,14 @@ const NOTES = [["Mail", "#3B82F6", "daniel", "Hi Josh, quick one about your pilo
                ["Mail", "#3B82F6", "agent-5", "Hi Josh, following up on my last note"], ["in", "#0A66C2", "agent-1", "Hi Josh, I'd love fifteen minutes"], ["X", "#111", "daniel", "Hi Josh, did you see my email?"],
                ["Mail", "#3B82F6", "bob", "Hi Josh, just bumping this up"], ["X", "#111", "agent-9", "Hi Josh, quick question for you"]];
 scene(-8, 0, (root) => {
-  const pw = 520, ph = V ? 960 : 990, px = V ? CX : 440, py = V ? 620 : CY + 10;
+  const pw = V ? 440 : 520, ph = V ? 860 : 990, px = V ? 290 : 440, py = V ? 620 : CY + 10;
   const ph_ = el("div", "phone", root); place(ph_, px - pw / 2, py - ph / 2, pw, ph);
-  const time = el("div", "time", ph_, "9:41"); time.style.top = (V ? 60 : 70) + "px"; time.style.fontSize = "104px";
-  const who = el("div", "who", ph_, "Josh's phone"); who.style.top = (V ? 180 : 190) + "px";
+  const time = el("div", "time", ph_, "9:41"); time.style.top = (V ? 56 : 70) + "px"; time.style.fontSize = (V ? 92 : 104) + "px";
+  const who = el("div", "who", ph_, "Josh's phone"); who.style.top = (V ? 164 : 190) + "px";
   const nts = NOTES.map((n) => el("div", "nt", ph_, `<div class="ic" style="background:${n[1]}">${n[0] === "Mail" ? "✉" : n[0]}</div><div><b>${n[2]}</b><span>${n[3]}</span></div>`));
-  const slot = V ? 86 : 90, top = V ? 252 : 262;
-  nts.forEach((n) => place(n, 16, 0, pw - 32, slot - 10));
-  const tx = V ? 0 : 800, tw = V ? W : 980, ty = V ? 1150 : 330, al = V ? "center" : "left";
+  const slot = V ? 74 : 90, top = V ? 228 : 262;
+  nts.forEach((n) => { place(n, 16, 0, pw - 32, slot - 10); if (V) n.style.padding = "6px 16px"; });
+  const tx = V ? 0 : 800, tw = V ? W : 980, ty = V ? 1100 : 330, al = V ? "center" : "left";
   const l1 = line(root, "Your team just", { size: V ? 96 : 104, x: tx, w: tw, y: ty, align: al }), l2 = line(root, "messaged Josh.", { size: V ? 96 : 104, x: tx, w: tw, y: ty + (V ? 104 : 112), align: al });
   const l3 = line(root, "All of them.", { size: V ? 96 : 104, x: tx, w: tw, y: ty + (V ? 250 : 260), align: al, cls: "coral" });
   return (lb) => {
@@ -221,7 +224,7 @@ scene(8, 16, (root) => {
     reveal(name, lb, 1, { gap: 0 }); reveal(tag, lb, 2, { gap: 0.05 }); name.style.opacity = tag.style.opacity = 1 - up;
     const rise = eo(p(lb, 2.9, 4)), n = Math.min(strikes(13.1, 16, t), TOUR.length), last = lastStrike(13.1, 16, t), k = last == null ? 0 : Math.exp(-(t - last) * 5);
     const stop = n ? TOUR[n - 1] : null, prev = n > 1 ? TOUR[n - 2] : null, f = last == null ? 0 : eo(p(t, last, last + 0.16));
-    const view = (st) => (V && st ? around(st[0], 1.5, ASP) : HOME);
+    const view = (st) => (V && st ? around(st[0], st[0][2] > 500 || st[0][3] > 500 ? 1.1 : 1.5, ASP) : HOME);
     scr.draw("a000", mix(view(prev), view(stop), f));
     scr.ring(stop ? stop[0] : [0, 0, 0, 0], stop ? 0.45 + 0.55 * k : 0, "#F2B544");
     scr.pose(SX, lerp(H + SH, SY, rise), { rx: lerp(52, 5, rise), ry: lerp(-18, -4, rise) + Math.sin(lb * 0.8) * 1.2, s: lerp(0.7, 1, rise), a: lb < 2.9 ? 0 : 1 });
@@ -260,7 +263,7 @@ claimScene(24, "bob", "b", "Bob only has his LinkedIn.", "b.linkedin", "b.claim"
 
 // The verse, scene 5: an agent asks first. The command and its output are the real ones.
 scene(32, 40, (root) => {
-  const tw = V ? 1000 : 1310, fs = V ? 33 : 38, cols = V ? 46 : 54, th = V ? 800 : 640, tx = CX - tw / 2, ty = V ? 540 : 300;
+  const tw = V ? 1000 : 1310, fs = V ? 33 : 38, cols = V ? 46 : 54, th = V ? 800 : 640, tx = CX - tw / 2, ty = V ? 460 : 300;
   const term = el("div", "term", root); place(term, tx, ty, tw, th);
   el("div", "bar scrbar", term, ""); const bar = term.firstChild; Object.assign(bar.style, { height: "44px", background: "#1B1512", display: "flex", alignItems: "center", gap: "9px", padding: "0 18px", font: "500 17px var(--mono)", color: "rgba(255,246,233,.55)" });
   bar.innerHTML = '<i style="width:13px;height:13px;border-radius:50%;background:#FF5F57"></i><i style="width:13px;height:13px;border-radius:50%;background:#FEBC2E"></i><i style="width:13px;height:13px;border-radius:50%;background:#28C840"></i><span style="margin-left:14px">an agent, about to send a message</span>';
@@ -287,11 +290,11 @@ scene(32, 40, (root) => {
 scene(40, 48, (root) => {
   const cv = el("canvas", "abs", root); cv.width = W; cv.height = H; const g = cv.getContext("2d");
   const n1 = line(root, "40 threads.", { size: V ? 76 : 80, y: TY + 10, x: V ? 0 : 0, w: V ? W : W / 3 }), n2 = line(root, "24 clients.", { size: V ? 76 : 80, y: TY + (V ? 100 : 10), x: V ? 0 : W / 3, w: V ? W : W / 3 }), n3 = line(root, "12 processes.", { size: V ? 76 : 80, y: TY + (V ? 190 : 10), x: V ? 0 : 2 * W / 3, w: V ? W : W / 3 });
-  const big = line(root, "1 grant.", { size: V ? 190 : 230, y: V ? H - 670 : H - 330, cls: "coral" }), small = line(root, "In every run we tested.", { size: SS + 8, y: V ? H - 450 : H - 92, sub: true });
+  const big = line(root, "1 grant.", { size: V ? 190 : 230, y: V ? H - 920 : H - 330, cls: "coral" }), small = line(root, "In every run we tested.", { size: SS + 8, y: V ? H - 720 : H - 92, sub: true });
   const D = Array.from({ length: 76 }, (_, i) => ({ a: hash(i * 5 + 1) * 6.283, r: 0.45 + hash(i * 5 + 2) * 0.55, sp: 0.3 + hash(i * 5 + 3) * 0.5, kind: i < 40 ? 0 : i < 64 ? 1 : 2 }));
   return (lb) => {
     g.clearRect(0, 0, W, H);
-    const cy = V ? CY - 130 : CY + 10, R = Math.min(W, H) * (V ? 0.46 : 0.4), shown = lb < 1 ? 40 : lb < 3 ? 64 : 76, inn = eio(p(lb, 3.3, 4)), out = eo(p(lb, 4, 5.4));
+    const cy = V ? CY - 250 : CY + 10, R = Math.min(W, H) * (V ? 0.46 : 0.4), shown = lb < 1 ? 40 : lb < 3 ? 64 : 76, inn = eio(p(lb, 3.3, 4)), out = eo(p(lb, 4, 5.4));
     // the door
     g.save(); g.strokeStyle = "#FFF6E9"; g.lineWidth = 12; g.globalAlpha = 0.9; g.beginPath(); g.arc(CX, cy, 46 + 10 * pop(lb, 4, 3), 0, 7); g.stroke(); g.restore();
     D.forEach((d, i) => {
@@ -332,7 +335,7 @@ scene(56, 64, (root) => {
   const rows = [["Email", "josh.hale@example.org"], ["LinkedIn", "linkedin.com/in/josh-hale"], ["X", "@joshhale"]].map((r) => { const e = el("div", "pill", root, `<b style="font-size:${fs}px;width:${V ? 210 : 280}px">${r[0]}</b><code style="font-size:${fs - 6}px">${r[1]}</code>`); e.style.width = pw + "px"; e.style.height = phh + "px"; return e; });
   const card = el("div", "card", root, `<div><div style="font:800 ${V ? 60 : 76}px var(--sans);letter-spacing:-.03em">Josh Hale</div><div style="font:500 ${V ? 25 : 36}px var(--mono);color:#5C514B;margin-top:8px;white-space:nowrap">j•••@example.org · in/jos••• · @jos•••</div></div><div style="font:700 ${V ? 30 : 40}px var(--sans);background:#FDE9C8;color:#7A4B00;padding:12px 24px;border-radius:999px;white-space:nowrap">held by daniel</div>`);
   card.style.width = pw + "px"; card.style.height = (V ? 210 : 230) + "px"; card.style.padding = V ? "0 40px" : "0 48px";
-  const lead = line(root, "However you find him,", { size: HS - 10, y: TY + 6 }), big = line(root, "One record. One owner.", { size: V ? HS - 4 : HS + 22, y: TY - 8, cls: "coral" }), small = line(root, "A matching name alone never merges. It goes to review.", { size: V ? 32 : SS + 2, y: V ? H - 410 : H - 110, sub: true });
+  const lead = line(root, "However you find him,", { size: HS - 10, y: TY + 6 }), big = line(root, "One record. One owner.", { size: V ? HS - 4 : HS + 22, y: TY - 8, cls: "coral" }), small = line(root, "A matching name alone never merges. It goes to review.", { size: V ? 32 : SS + 2, y: V ? H - 715 : H - 110, sub: true });
   return (lb) => {
     const join = eio(p(lb, 3.4, 4));
     rows.forEach((e, i) => { const q = eo(p(lb, [0, 1, 3][i], [0, 1, 3][i] + 0.3)), k = pop(lb, [0, 1, 3][i], 4);
@@ -372,11 +375,11 @@ scene(72, 76, (root) => {
 // The name.
 scene(76, 200, (root) => {
   const ms = V ? 230 : 210, mark = el("div", "abs", root, KNOCKER(ms));
-  const name = line(root, "OneKnock", { size: V ? 200 : 250, y: CY - (V ? 40 : 30) }), tag = line(root, "One person, one knock.", { size: V ? 48 : 52, y: CY + (V ? 210 : 260), sub: true, cls: "coral" });
-  const cta = line(root, "Claim before you reach out.", { size: V ? 34 : 34, y: CY + (V ? 300 : 345), sub: true });
+  const name = line(root, "OneKnock", { size: V ? 200 : 250, y: CY - (V ? 190 : 30) }), tag = line(root, "One person, one knock.", { size: V ? 48 : 52, y: CY + (V ? 60 : 260), sub: true, cls: "coral" });
+  const cta = line(root, "Claim before you reach out.", { size: V ? 34 : 34, y: CY + (V ? 150 : 345), sub: true });
   return (lb) => {
     const drop = eo(p(lb, 0, 0.3));
-    place(mark, CX - ms / 2, lerp(-300, CY - (V ? 340 : 310), drop)); mark.style.transformOrigin = "50% 8%"; mark.style.transform = `rotate(${(Math.sin(lb * 7) * 16 * Math.exp(-lb * 0.9)).toFixed(2)}deg)`;
+    place(mark, CX - ms / 2, lerp(-300, CY - (V ? 490 : 310), drop)); mark.style.transformOrigin = "50% 8%"; mark.style.transform = `rotate(${(Math.sin(lb * 7) * 16 * Math.exp(-lb * 0.9)).toFixed(2)}deg)`;
     reveal(name, lb, 1, { gap: 0 }); reveal(tag, lb, 3, { gap: 0.06 }); reveal(cta, lb, 4, { gap: 0.05 });
     root.style.transform = `scale(${(1 + 0.03 * p(lb, 0, 9)).toFixed(4)})`;
   };
@@ -410,16 +413,16 @@ const POCK = { lx: -80, ly: 528, rx: 80, ry: 528, pocket: 1 }, TUNED = { ...POCK
 const PUMP = { rx: 160, ry: 6, re: -0.5, rh: 1 }, THUMB = { rx: 120, ry: 110, re: -0.4, rh: 3 }, BEHIND = { lx: -52, ly: -30, le: -1, rx: 52, ry: -30, re: -1, back: 1 }, HEAD = { lx: -56, ly: -84, le: -1, rx: 56, ry: -84, re: -1 };
 // where each of them stands, scene by scene: the middle of the head, and the size
 const AT = V
-  ? { count: [650, 1668, 0.98], b1: [540, 1430, 1.3], b2: { J: [775, 1450, 1.25], D: [305, 1450, 1.25] }, logo: { J: [790, 1580, 1.15], D: [290, 1580, 1.15] }, win: { J: [838, 1722, 0.9], D: [242, 1722, 0.9] },
-      term: { J: [800, 1600, 1.1], D: [280, 1600, 1.1] }, dots: { J: [838, 1722, 0.9], D: [242, 1722, 0.9] }, chorus: { J: [830, 1470, 1.1], D: [250, 1470, 1.1] }, end: { J: [800, 1610, 1.2], D: [280, 1610, 1.2] } }
+  ? { count: [795, 640, 1.35], b1: [540, 1340, 1.3], b2: { J: [775, 1340, 1.25], D: [305, 1340, 1.25] }, logo: { J: [790, 1355, 1.15], D: [290, 1355, 1.15] }, win: { J: [838, 1408, 0.9], D: [242, 1408, 0.9] },
+      term: { J: [838, 1408, 0.9], D: [242, 1408, 0.9] }, dots: { J: [838, 1408, 0.9], D: [242, 1408, 0.9] }, chorus: { J: [830, 1150, 1.1], D: [250, 1150, 1.1] }, end: { J: [800, 1340, 1.2], D: [280, 1340, 1.2] } }
   : { count: [1740, 470, 1.2], b1: [960, 886, 1], b2: { J: [1370, 886, 1], D: [550, 886, 1] }, logo: { J: [1655, 740, 1], D: [265, 740, 1] }, win: { J: [1772, 566, 0.84], D: [148, 566, 0.84] },
       term: { J: [1772, 566, 0.84], D: [148, 566, 0.84] }, dots: { J: [1700, 846, 0.84], D: [220, 846, 0.84] }, chorus: { J: [1354, 880, 0.9], D: [566, 880, 0.9] }, end: { J: [1690, 800, 1], D: [230, 800, 1] } };
 const put = (st, pos) => { st.x = pos[0]; st.y = pos[1]; st.s = pos[2]; return st; };
 const mixp = (a, b, f) => [lerp(a[0], b[0], f), lerp(a[1], b[1], f), lerp(a[2], b[2], f)];
-const low = (pos) => (H - pos[1]) / pos[2] < 330;      // framed so close that a hand has to come up to be seen
-const lapOf = (pos) => clamp((H - pos[1]) / pos[2] - 115, 128, 330);      // how high the laptop's lid stands, so that its top is in the frame
+const low = (pos) => (SAFE - pos[1]) / pos[2] < 330;      // so little room under him that a hand has to come up to be seen
+const lapOf = (pos) => clamp((SAFE - pos[1]) / pos[2] - 115, 128, 330);      // how high the laptop's lid stands, so that its top can be seen
 const typing = (y) => ({ lx: -74, ly: y + 150, rx: 74, ry: y + 150, laptop: 1, lapY: y, glow: 0.8, gy: 0.8, pitch: 0.55 });
-const phoneOf = (pos) => (low(pos) ? { lx: -96, ly: 170, phone: 1, gx: -0.55, gy: 0.75, turn: -0.3, pitch: 0.5 } : { lx: -78, ly: 238, phone: 1, gx: -0.4, gy: 0.9, turn: -0.2, pitch: 0.7 });
+const phoneOf = (pos, up) => (up || low(pos) ? { lx: -96, ly: 170, phone: 1, gx: -0.55, gy: 0.75, turn: -0.3, pitch: 0.5 } : { lx: -78, ly: 238, phone: 1, gx: -0.4, gy: 0.9, turn: -0.2, pitch: 0.7 });
 const phoneAt = (st) => Cast.at(st, st.lx + 18, st.ly - 67);
 function look(st, x, y, k = 1) { const dx = clamp((x - st.x) / (300 * st.s), -1, 1), dy = clamp((y - st.y) / (260 * st.s), -1, 1); st.gx = lerp(st.gx, dx, k); st.gy = lerp(st.gy, dy, k); st.turn = lerp(st.turn, dx * 0.7, k); st.pitch = lerp(st.pitch, dy * 0.6, k); return st; }
 // what passes between them
@@ -446,7 +449,7 @@ function cross(g, x, y, sz, a, color) { if (a <= 0.01) return; g.save(); g.globa
 const SHOW = [], act = (from, to, fn) => SHOW.push({ from, to, fn });
 // The count: every message that lands on the big phone lands on the one in Josh's hand.
 act(-8, 0, (lb) => {
-  const pos = AT.count, ph = { ...phoneOf(pos), rx: 80, ry: 528, pocket: 1 }, q = lb - Math.floor(lb);
+  const pos = AT.count, ph = { ...phoneOf(pos, V), rx: 80, ry: 528, pocket: 1, cut: V ? 330 : 2000 }, q = lb - Math.floor(lb);      // in the tall cut he is a bust beside the phone, with the words under him
   const J = put(R(keys(lb, [[0, { ...ph, ...EX.calm }], [1, { ...ph, ...EX.wary }, 0.5], [3, { ...ph, ...EX.annoyed }, 0.6],
     [5, { ...ph, ...EX.fedup, tilt: 6, shy: -0.5, pitch: -0.6, gy: -0.5 }, 0.35], [6.9, { ...ph, ...EX.deadpan, gx: 0, gy: 0, turn: 0, pitch: 0 }, 0.35]])), pos);
   J.buzz = Math.exp(-q * 4);
@@ -504,12 +507,12 @@ act(24, 32, (lb) => {
 // The agents ask too, so Daniel can sit back.
 act(32, 40, (lb) => {
   const J = put(R(TUNED), AT.term.J), D = put(R(keys(lb, [[0, { ...BEHIND, ...EX.calm, smile: 0.4 }], [3, { ...BEHIND, ...EX.curious, open: 0 }, 0.2], [4, { ...BEHIND, ...EX.grin }, 0.2], [6.2, { ...BEHIND, ...EX.glad }, 0.5]])), AT.term.D);
-  look(D, CX, V ? 940 : 620, 0.85);
+  look(D, CX, V ? 860 : 620, 0.85);
   return { J, D };
 });
 // Seventy-six at once: Daniel holds his breath, and then there is one.
 act(40, 48, (lb) => {
-  const J = put(R(TUNED), AT.dots.J), D = put(R(keys(lb, [[0, { ...EX.uneasy }], [3.3, { ...EX.worry }, 0.3], [4.05, { ...PUMP, ...EX.happy }, 0.14], [5.7, { ...EX.glad }, 0.5]])), AT.dots.D), cy = V ? CY - 130 : CY + 10, on = lb < 4 ? 1 : 0;
+  const J = put(R(TUNED), AT.dots.J), D = put(R(keys(lb, [[0, { ...EX.uneasy }], [3.3, { ...EX.worry }, 0.3], [4.05, { ...PUMP, ...EX.happy }, 0.14], [5.7, { ...EX.glad }, 0.5]])), AT.dots.D), cy = V ? CY - 250 : CY + 10, on = lb < 4 ? 1 : 0;
   look(D, CX + Math.cos(lb * 1.3) * W * 0.22 * on, cy + Math.sin(lb * 1.7) * 160 * on, 0.9);
   return { J, D };
 });
@@ -557,7 +560,7 @@ act(76, 200, (lb) => {
   return { J, D };
 });
 
-const TIN = 0.5, TOUT = 0.32, CHIPAT = V ? { J: [-118, -30, 1], D: [0, -182, 0] } : { J: [0, -182, 0], D: [-118, -30, 1] }, TAGAT = V ? [-122, -24, 1] : [0, -200, 0];
+const TIN = 0.5, TOUT = 0.32, CHIPAT = V ? { J: [0, -182, 0], D: [0, -182, 0] } : { J: [0, -182, 0], D: [-118, -30, 1] }, TAGAT = V ? [-122, -24, 1] : [0, -200, 0];
 function label(n, st, off, a, extra = "") {      // off: where on the figure, and whether the label ends there (1) or is centred on it (0)
   if (!st || a <= 0.01) { n.style.opacity = 0; return; }
   const c = Cast.at(st, off[0], off[1]); Object.assign(n.style, { opacity: a, left: c[0] + "px", top: c[1] + "px", transform: `translate(${off[2] ? "-100%" : "-50%"}, -50%) ${extra}` });
