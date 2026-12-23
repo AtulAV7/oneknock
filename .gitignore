@@ -20,3 +20,4 @@ video/assets/*.wav
 # the beat map is read from whichever song the film is cut to
 video/beats.js
 video/assets/song.*
+.DS_Store
