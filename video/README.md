@@ -104,3 +104,27 @@ rendering; the photographs are built, not stored.
 Scenes now: the count; KNOCK. KNOCK. KNOCK.; the corridor of doors; one door and CLAIM.; 76 requests and 1 grant;
 then four product scenes (alice granted, bob taken, the terminal, marked sent); ONE PERSON. ONE KNOCK.; a recap of one
 word per note; the name.
+
+## The launch film (`launch.html`), assembled in DaVinci Resolve
+
+A third film, again from scratch, to the same supplied song and the same beat map. It is HTML laid out in three
+dimensions on a warm black: a phone filling with messages, then the real product in floating windows, with
+sentence-case type that rises into focus on the band's hits. It says what OneKnock is in the first ten seconds
+(the count-in: "Your team just messaged Asha. All of them.") and shows the product working for most of its length.
+
+    python3 video/capture_motion.py                        # the real dashboard, photographed keystroke by keystroke
+    python3 video/capture.py                               # the real command-line output (shots.js)
+    python3 video/beatmap.py video/assets/song.m4a         # the song's beats
+    python3 video/render.py --page launch.html --crf 14 --out video/out/launch-master.mp4          # silent picture
+    python3 video/render.py --page launch.html --vertical --crf 14 --out video/out/launch-master-vertical.mp4
+    python3 video/make_resolve.py                          # writes the Resolve build script into Resolve's Scripts menu
+
+Then, in DaVinci Resolve: Workspace > Scripts > OneKnock Build. The script makes a project, lays the picture on a
+60 fps timeline cut at every scene change (each on a beat), puts the song under it, adds a marker per scene and renders
+to `video/out/oneknock-resolve-wide.mp4` (and `-vertical`). It reports to `video/resolve/build.log`. The free version
+of Resolve does not accept scripts from outside the app, which is why this step is a menu click.
+
+Scenes: the count (eight messages on Asha's phone); One person. Eight knocks. Zero coordination.; the name and the
+registry; alice claims Asha, typed and clicked for real (Granted); bob has only her LinkedIn (Taken); an agent's
+claim is refused and the script stops; 76 claims at once, 1 grant; marked sent, on the record; one record, one
+owner; One person. One knock.; a recap cut on every note; the name.

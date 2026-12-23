@@ -22,3 +22,8 @@ video/beats.js
 video/assets/song.*
 .DS_Store
 video/assets/shots/
+video/assets/motion/
+video/resolve/*.wav
+video/resolve/*.log
+video/resolve/OneKnock Build.lua
+video/resolve/probe.txt
