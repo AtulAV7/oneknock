@@ -140,3 +140,9 @@ version the film is built by typing the lines in `video/resolve/console.lua` int
 23 Dec 2026: Resolve cut the picture into 12 clips on the beats, laid the song under it, marked the scenes and rendered
 both shapes. Its renders match the picture masters frame for frame (PSNR above 47 dB on every frame), so no cut drifted.
 In Resolve, clip `endFrame` is exclusive: a clip from 0 to 99 lasts 99 frames.
+
+The launch film was revised the same day: nothing zooms on the beat any more. Where the guitar answers in the
+registry scene, a highlight tours the dashboard, one stop per note, with a label for each ("Who is claimed.",
+"Who said stop.", "Claim here, before you write." and so on); on the big hits a band of light crosses the window.
+Both shapes were rebuilt in Resolve as "OneKnock wide v2" and "OneKnock vertical v2" and again match their masters
+frame for frame.
