@@ -14,10 +14,12 @@ from __future__ import annotations
 import argparse
 import base64
 import os
+import select
+import signal
 import subprocess
 import sys
 import tempfile
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -46,7 +48,7 @@ def _frame(page, cdp, t: float) -> bytes:
     return base64.b64decode(cdp.send("Page.captureScreenshot", {"format": "jpeg", "quality": 96})["data"])
 
 
-def _piece(job) -> int:
+def _piece(job, report: bool = False) -> int:
     start, end, fps, out, crf = job
     from playwright.sync_api import sync_playwright
     enc = subprocess.Popen(["ffmpeg", "-y", "-loglevel", "error", "-f", "image2pipe", "-framerate", str(fps), "-c:v", "mjpeg",
@@ -56,11 +58,36 @@ def _piece(job) -> int:
         b, page, cdp = _open(p)
         for i in range(start, end):
             enc.stdin.write(_frame(page, cdp, i / fps))
+        enc.stdin.close()
+        if enc.wait():
+            raise RuntimeError(f"ffmpeg failed on frames {start}-{end}")
+        if report:      # the piece is on disk: say so before closing the browser, which has been seen to hang for ever
+            print("done", end - start, flush=True)
         b.close()
-    enc.stdin.close()
-    if enc.wait():
-        raise RuntimeError(f"ffmpeg failed on frames {start}-{end}")
     return end - start
+
+
+def _spawn(job) -> int:
+    """Render one piece in a process of its own, and don't let it hold the film up.
+
+    Closing the browser sometimes never returns (seen with DaVinci Resolve open), and a browser can die mid-piece. So the
+    piece reports as soon as its file is written; after that it has a few seconds to close and is then stopped. A piece
+    that reports nothing in five minutes is stopped and drawn once more.
+    """
+    start, end, fps, out, crf = job
+    for _ in range(2):
+        proc = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "--piece", f"{start},{end},{fps},{crf},{out}"],
+                                stdout=subprocess.PIPE, text=True, start_new_session=True)
+        ready, _, _ = select.select([proc.stdout], [], [], 300)
+        line = proc.stdout.readline() if ready else ""
+        try:
+            proc.wait(timeout=20 if line.startswith("done") else 1)
+        except subprocess.TimeoutExpired:
+            os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait()
+        if line.startswith("done"):
+            return end - start
+    raise RuntimeError(f"frames {start}-{end} could not be rendered")
 
 
 def video(out: Path, fps: int, workers: int, audio: Path | None, crf: int, gain: float = 0.0, audio_start: float = 0.0, fade: float = 0.0) -> None:
@@ -73,9 +100,9 @@ def video(out: Path, fps: int, workers: int, audio: Path | None, crf: int, gain:
     step = -(-total // (workers * 3))
     with tempfile.TemporaryDirectory() as tmp:
         jobs = [(s, min(s + step, total), fps, f"{tmp}/piece{n:03d}.mp4", crf) for n, s in enumerate(range(0, total, step))]
-        with ProcessPoolExecutor(workers) as pool:
+        with ThreadPoolExecutor(workers) as pool:
             done = 0
-            for n in pool.map(_piece, jobs):
+            for n in pool.map(_spawn, jobs):
                 done += n
                 print(f"\r{done}/{total} frames", end="", flush=True)
         Path(tmp, "pieces.txt").write_text("".join(f"file '{j[3]}'\n" for j in jobs))
@@ -118,7 +145,12 @@ def main() -> None:
     ap.add_argument("--page", default="film.html", help="which film: film.html or black.html")
     ap.add_argument("--sheet", help="comma-separated seconds: stills in one contact sheet instead of a video")
     ap.add_argument("--cols", type=int, default=3)
+    ap.add_argument("--piece", help=argparse.SUPPRESS)      # start,end,fps,crf,out: one piece, for _spawn
     a = ap.parse_args()
+    if a.piece:
+        start, end, fps, crf, out = a.piece.split(",", 4)
+        _piece((int(start), int(end), int(fps), out, int(crf)), report=True)
+        return
     if (a.vertical and not VERTICAL) or os.environ.get("ONEKNOCK_PAGE", "film.html") != a.page:      # start again with the film and layout chosen before anything is forked
         os.environ["ONEKNOCK_PAGE"] = a.page
         if a.vertical:
