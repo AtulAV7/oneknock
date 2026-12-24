@@ -226,3 +226,14 @@ Three warnings for whoever drives Resolve's Console with scripted keystrokes, ea
   into the Console, where it only raised a syntax error.
 - Ask for the machine first. Opening Resolve pulls whoever is at the keyboard out of what they were doing, and
   anything they type or click meanwhile lands in the wrong place.
+
+`resolve/type_line.py` types one line into the Console with the first two of those checks built in: it looks before
+the click, between every 90 characters and before Return, and stops if Resolve is not in front, the Console is not
+open or a modifier key is down. `resolve/menu_click.py` opens the Console from the Workspace menu. They are the two
+scripts as they stood at the end of the fourth build, with both mistakes above already corrected, and were moved into
+the repository afterwards. Since the move only `--check`, which looks and types nothing, has been run. Both need
+macOS, a Python that has the Quartz module (pyobjc) and Accessibility permission for the program that runs them.
+
+    python3 video/resolve/menu_click.py Workspace Console                   # open the Console
+    python3 video/resolve/type_line.py --check                              # could a line be typed now? types nothing
+    python3 video/resolve/type_line.py 'print(resolve:GetVersionString())'  # then one line of console.lua at a time
