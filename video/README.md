@@ -237,3 +237,19 @@ macOS, a Python that has the Quartz module (pyobjc) and Accessibility permission
     python3 video/resolve/menu_click.py Workspace Console                   # open the Console
     python3 video/resolve/type_line.py --check                              # could a line be typed now? types nothing
     python3 video/resolve/type_line.py 'print(resolve:GetVersionString())'  # then one line of console.lua at a time
+
+### Sending and posting it
+
+`posting.md` has what goes under the tall cut on Instagram Reels (a caption) and on YouTube Shorts (a title and a
+description). Nothing has been posted.
+
+Resolve's renders are about 200 MB each, and the copies of them kept in `video/out/` about 25 MB. The tool used to
+attach the film to a chat on 24 Dec 2026 took no file over 10 MB, so a copy of 9.8 MB was made of each shape from
+Resolve's render, in two passes at a fixed bitrate with the sound copied untouched:
+
+    ffmpeg -y -i IN.mp4 -map 0:v:0 -an -c:v libx264 -preset veryslow -tune animation -b:v 960k -pass 1 -passlogfile pass -pix_fmt yuv420p -f mp4 /dev/null
+    ffmpeg -y -i IN.mp4 -map 0:v:0 -map 0:a:0 -c:v libx264 -preset veryslow -tune animation -b:v 960k -pass 2 -passlogfile pass -pix_fmt yuv420p -c:a copy -movflags +faststart OUT.mp4
+
+Measured frame by frame against Resolve's render, the small copies average 42.1 dB (wide) and 42.7 dB (tall), with a
+lowest frame of 36.2 and 37.5 dB, where the 25 MB copies average about 47 dB with a lowest frame of about 42: softer
+where the picture moves fast. They are for passing round, not for posting.
