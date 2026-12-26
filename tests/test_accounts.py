@@ -1,0 +1,258 @@
+"""Email sign-in, projects and agent tokens, over real HTTP. Nothing is sent: the mailer is a list."""
+import json
+import re
+import socket
+import subprocess
+import sys
+import threading
+from urllib.parse import urlparse
+
+import pytest
+
+from oneknock.accounts import Accounts
+from oneknock.client import Client, ClientError
+from oneknock.server import make_server
+from test_mcp_and_cli import SRC
+from test_server import _raw
+
+ALICE, BOB, EVE = "alice@example.org", "bob@example.org", "eve@example.org"
+WHO = {"email": "asha.rao@example.org", "linkedin": "in/asha-rao-12ab"}
+
+
+class Site:
+    def __init__(self, tmp_path, clock, **kw):
+        self.acc = Accounts(tmp_path / "data", clock=clock, **kw)
+        self.acc.add_user(ALICE)
+        self.mail = []
+        self.httpd = make_server(None, "127.0.0.1", 0, shared=True, accounts=self.acc,
+                                 mailer=lambda *m: self.mail.append(m), public_url="https://knock.example")
+        self.httpd.mail_in_background = False
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        self.base = f"http://127.0.0.1:{self.httpd.server_address[1]}"
+
+    def post(self, path, body=None, cookie=None, project=None, **headers):
+        h = {"Content-Type": "application/json", **({"Cookie": cookie} if cookie else {}),
+             **({"X-OneKnock-Project": project} if project else {}), **headers}
+        code, data, got = _raw(self.base, "POST", path, body or {}, h)
+        return code, json.loads(data or b"null"), got
+
+    def get(self, path, cookie=None, project=None):
+        h = {**({"Cookie": cookie} if cookie else {}), **({"X-OneKnock-Project": project} if project else {})}
+        code, data, _ = _raw(self.base, "GET", path, headers=h)
+        return code, json.loads(data or b"null")
+
+    def code_for(self, email):
+        assert self.post("/auth/code", {"email": email})[0] == 200
+        to, _, text = self.mail[-1]
+        assert to == email
+        return re.search(r"\b(\d{4} \d{4})\b", text).group(1)
+
+    def sign_in(self, email):
+        code, _, h = self.post("/auth/login", {"email": email, "code": self.code_for(email)})
+        assert code == 200
+        return h["Set-Cookie"].split(";")[0]
+
+    def project(self, cookie, name="Outreach"):
+        return self.post("/api/projects", {"name": name}, cookie)[1]["project"]["id"]
+
+
+@pytest.fixture
+def site(tmp_path, clock):
+    s = Site(tmp_path, clock)
+    yield s
+    s.httpd.shutdown()
+    s.httpd.server_close()
+
+
+# ---- signing in
+
+def test_sign_in_with_an_emailed_code(site):
+    assert _raw(site.base, "GET", "/api/health")[1].find(b'"auth": "email"') > 0
+    assert site.get("/api/me")[0] == 401
+    code = site.code_for(ALICE)
+    status, _, h = site.post("/auth/login", {"email": " Alice@Example.org ", "code": code.replace(" ", "")})
+    assert status == 200
+    for part in ("__Host-oneknock=", "HttpOnly", "Secure", "SameSite=Strict", "Path=/"):
+        assert part in h["Set-Cookie"]
+    cookie = h["Set-Cookie"].split(";")[0]
+    assert site.get("/api/me", cookie)[1] == {"operator": ALICE, "projects": [], "project": None}
+    assert site.post("/auth/login", {"email": ALICE, "code": code})[0] == 401          # a code works once
+    assert site.post("/auth/logout", cookie=cookie)[0] == 200
+    assert site.get("/api/me", cookie)[0] == 401
+
+
+def test_a_stranger_gets_the_same_answer_but_no_email(site):
+    known, unknown = site.post("/auth/code", {"email": ALICE}), site.post("/auth/code", {"email": EVE})
+    assert known[:2] == unknown[:2] and [m[0] for m in site.mail] == [ALICE]
+    assert site.post("/auth/code", {"email": "x@example.org\nBcc: all@example.org"})[0] == 400
+
+
+def test_open_signup_lets_anyone_in(tmp_path, clock):
+    s = Site(tmp_path, clock, signup="open")
+    assert s.get("/api/me", s.sign_in(EVE))[0] == 200
+    s.httpd.shutdown(), s.httpd.server_close()
+
+
+def test_codes_expire_and_cannot_be_guessed(site, clock):
+    good = site.code_for(ALICE)
+    clock.forward(0.2)                                                        # 12 minutes
+    assert site.post("/auth/login", {"email": ALICE, "code": good})[0] == 401
+    good = site.code_for(ALICE)
+    for _ in range(5):
+        assert site.post("/auth/login", {"email": ALICE, "code": "0000 0000"})[0] == 401
+    assert site.post("/auth/login", {"email": ALICE, "code": good})[0] == 401      # burnt after five wrong tries
+    for _ in range(3):
+        site.code_for(ALICE)
+    assert site.post("/auth/code", {"email": ALICE})[0] == 429
+    for i in range(5):                                                        # the limit doesn't reveal who is known
+        assert site.post("/auth/code", {"email": EVE})[0] == 200
+    assert site.post("/auth/code", {"email": EVE})[0] == 429
+
+
+def test_sessions_end_and_other_sites_cannot_use_them(site, clock):
+    cookie = site.sign_in(ALICE)
+    assert site.post("/api/projects", {"name": "x"}, cookie, Origin="https://evil.example")[0] == 403
+    clock.forward(24 * 31)
+    assert site.get("/api/me", cookie)[0] == 401
+
+
+# ---- projects
+
+def test_people_added_to_a_project_share_one_registry(site):
+    alice = site.sign_in(ALICE)
+    p = site.project(alice, "Launch")
+    assert site.post("/api/members", {"email": BOB}, alice, p)[1]["added"] is True
+    to, subject, text = site.mail[-1]
+    assert to == BOB and "Launch" in subject and ALICE in text and "https://knock.example" in text
+    bob = site.sign_in(BOB)                                                   # being added is the invitation
+    assert [(x["name"], x["role"]) for x in site.get("/api/me", bob)[1]["projects"]] == [("Launch", "member")]
+    got = site.post("/api/claim", {"identifiers": WHO, "channel": "email"}, alice, p)
+    assert got[0] == 200 and got[1]["person"]["owner"] == ALICE
+    assert site.post("/api/claim", {"identifiers": WHO, "channel": "x"}, bob, p)[1]["outcome"] == "taken"
+    assert {m["email"]: m["role"] for m in site.get("/api/members", bob, p)[1]["members"]} == {
+        ALICE: "owner", BOB: "member"}
+
+
+def test_projects_are_closed_to_everyone_else(site):
+    alice = site.sign_in(ALICE)
+    p, q = site.project(alice), site.project(alice, "Other")
+    site.post("/api/claim", {"identifiers": WHO, "channel": "email"}, alice, p)
+    assert site.post("/api/check", {"identifiers": WHO}, alice, q)[1]["verdict"] == "free"     # separate lists
+    site.acc.add_user(EVE)
+    eve = site.sign_in(EVE)
+    for path in ("/api/people", "/api/stats", "/api/events", "/api/members", "/api/tokens"):
+        assert site.get(path, eve, p)[0] == 404 and site.get(path, None, p)[0] == 401
+    for path, body in (("/api/claim", {"identifiers": WHO, "channel": "x"}), ("/api/members", {"email": EVE}),
+                       ("/api/tokens", {"label": "x"}), ("/api/import", {"rows": []})):
+        assert site.post(path, body, eve, p)[0] == 404
+    assert site.get("/api/people", alice)[0] == 400                           # no project named
+    assert site.get("/api/people", alice, "../accounts")[0] == 404
+
+
+def test_only_the_owner_manages_people_and_removal_is_immediate(site):
+    alice = site.sign_in(ALICE)
+    p = site.project(alice)
+    site.post("/api/members", {"email": BOB}, alice, p)
+    bob = site.sign_in(BOB)
+    token = site.post("/api/tokens", {"label": "laptop"}, bob, p)[1]["token"]
+    assert site.post("/api/members", {"email": EVE}, bob, p)[0] == 403
+    assert site.post("/api/members/remove", {"email": ALICE}, bob, p)[0] == 403
+    assert site.post("/api/members/remove", {"email": ALICE}, alice, p)[0] == 400       # never without an owner
+    assert Client(site.base, token=token).me()["operator"] == BOB
+    assert site.post("/api/members/remove", {"email": BOB}, alice, p)[0] == 200
+    assert site.get("/api/people", bob, p)[0] == 404
+    with pytest.raises(ClientError, match="token"):
+        Client(site.base, token=token).stats()
+    site.post("/api/members", {"email": BOB}, alice, p)                       # coming back doesn't revive old tokens
+    with pytest.raises(ClientError, match="token"):
+        Client(site.base, token=token).stats()
+    assert site.post("/api/members/remove", {"email": BOB}, bob, p)[0] == 200      # anyone may leave
+
+
+# ---- agents
+
+def test_an_agent_token_is_one_person_in_one_project(site):
+    alice = site.sign_in(ALICE)
+    p, q = site.project(alice), site.project(alice, "Other")
+    made = site.post("/api/tokens", {"label": "Claude on my laptop"}, alice, p)[1]
+    agent = Client(site.base, token=made["token"])
+    assert agent.claim(WHO, "email")["person"]["owner"] == ALICE
+    assert site.get("/api/stats", alice, p)[1]["people"] == 1 and site.get("/api/stats", alice, q)[1]["people"] == 0
+    h = {"Authorization": "Bearer " + made["token"]}
+    call = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": "oneknock_check", "arguments": {"email": WHO["email"]}}}
+    assert site.post("/mcp", call, **h)[1]["result"]["structuredContent"]["verdict"] == "yours"
+    assert site.post("/mcp", call, project=q, **h)[1]["result"]["structuredContent"]["verdict"] == "yours"
+    # a token does outreach; it can't add people, open projects or make more tokens
+    for path, body in (("/api/members", {"email": EVE}), ("/api/projects", {"name": "x"}), ("/api/tokens", {}),
+                       ("/api/members/remove", {"email": ALICE})):
+        assert site.post(path, body, project=p, **h)[0] == 403
+    listed = site.get("/api/tokens", alice, p)[1]["tokens"]
+    assert [t["label"] for t in listed] == ["Claude on my laptop"] and made["token"] not in json.dumps(listed)
+    assert site.post("/api/tokens/revoke", {"id": listed[0]["id"]}, alice, p)[0] == 200
+    with pytest.raises(ClientError, match="token"):
+        agent.stats()
+
+
+def test_you_can_only_see_and_revoke_your_own_tokens(site):
+    alice = site.sign_in(ALICE)
+    p = site.project(alice)
+    site.post("/api/members", {"email": BOB}, alice, p)
+    bob = site.sign_in(BOB)
+    token = site.post("/api/tokens", {}, alice, p)[1]
+    assert site.get("/api/tokens", bob, p)[1]["tokens"] == []
+    assert site.post("/api/tokens/revoke", {"id": token["id"]}, bob, p)[0] == 404
+    assert Client(site.base, token=token["token"]).stats()["people"] == 0
+
+
+def test_history_can_only_be_imported_as_yourself(site):
+    alice = site.sign_in(ALICE)
+    p = site.project(alice)
+    rows = [{"identifiers": WHO, "owner": BOB, "channel": "email"},
+            {"identifiers": {"x": "@gita_builds"}, "channel": "x"}]
+    out = site.post("/api/import", {"rows": rows, "apply": True}, alice, p)[1]
+    assert [r["outcome"] for r in out["rows"]] == ["invalid", "imported"]
+
+
+# ---- nothing readable at rest, nothing started unsafely
+
+def test_codes_sessions_and_tokens_are_not_stored(site, tmp_path):
+    code = site.code_for(ALICE)
+    _, _, h = site.post("/auth/login", {"email": ALICE, "code": code})
+    cookie = h["Set-Cookie"].split(";")[0]
+    token = site.post("/api/tokens", {}, cookie, site.project(cookie))[1]["token"]
+    code2 = site.code_for(ALICE)
+    raw = b"".join(f.read_bytes() for f in (tmp_path / "data").rglob("*") if f.is_file())
+    for secret in (cookie.split("=", 1)[1], token, code2, code2.replace(" ", "")):
+        assert secret.encode() not in raw
+
+
+def test_a_shared_email_server_needs_a_way_to_send_and_a_public_address(tmp_path):
+    acc = Accounts(tmp_path / "d")
+    with pytest.raises(SystemExit, match="ONEKNOCK_SMTP_URL"):
+        make_server(None, "127.0.0.1", 0, shared=True, accounts=acc, public_url="https://knock.example")
+    with pytest.raises(SystemExit, match="ONEKNOCK_PUBLIC_URL"):
+        make_server(None, "127.0.0.1", 0, shared=True, accounts=acc, mailer=print)
+
+
+def test_the_first_person_is_added_on_the_server(tmp_path):
+    def run(*a):
+        return subprocess.run([sys.executable, "-m", "oneknock.cli", "user", *a, "--accounts", str(tmp_path / "d")],
+                              env={"PYTHONPATH": SRC}, capture_output=True, text=True, timeout=30)
+    assert run("add", "Alice@example.org").returncode == 0
+    assert run("list").stdout.split() == [ALICE]
+    assert run("add", "nonsense").returncode == 1
+
+
+def test_an_unread_body_never_becomes_the_next_request(site):
+    """Behind a proxy that reuses connections, a refused request's leftover body must not be read as a request."""
+    u = urlparse(site.base)
+    inner = b"GET /api/health HTTP/1.1\r\nHost: x\r\n\r\n"
+    for framing in (b"Content-Length: %d\r\n\r\n" % len(inner) + inner,
+                    b"Transfer-Encoding: chunked\r\n\r\n%x\r\n" % len(inner) + inner + b"\r\n0\r\n\r\n"):
+        with socket.create_connection((u.hostname, u.port), timeout=5) as s:
+            s.sendall(b"POST /api/claim HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\n" + framing)
+            got = b""
+            while chunk := s.recv(65536):                                     # ends only if the server closes
+                got += chunk
+        assert got.count(b"HTTP/1.1 ") == 1 and b"401" in got.split(b"\r\n")[0]

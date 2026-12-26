@@ -1,5 +1,5 @@
 # The one shared registry. Exactly one machine may run this: two servers would be two registries.
-# /etc/oneknock.env (root, 600) sets ONEKNOCK_BIND (a private address) and ONEKNOCK_PEPPER. docs/shared-deployment.md
+# /etc/oneknock.env (root, 600) holds the settings listed in docs/shared-deployment.md.
 [Unit]
 Description=OneKnock registry
 Wants=network-online.target
@@ -13,7 +13,7 @@ StateDirectoryMode=0700
 UMask=0077
 EnvironmentFile=/etc/oneknock.env
 Environment=PYTHONPATH=/opt/oneknock/src PYTHONDONTWRITEBYTECODE=1
-ExecStart=/usr/bin/python3 -m oneknock.cli serve --shared --behind-tls --host ${ONEKNOCK_BIND} --port 8787 --db /var/lib/oneknock/registry.db
+ExecStart=/usr/bin/python3 -m oneknock.cli serve --shared --behind-tls --host ${ONEKNOCK_BIND} --port 8787 --accounts /var/lib/oneknock
 Restart=always
 RestartSec=3
 MemoryMax=256M
