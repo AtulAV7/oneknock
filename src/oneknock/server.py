@@ -65,6 +65,20 @@ def is_loopback(host: str) -> bool:
         return False
 
 
+def _host_of(origin: str) -> str:
+    try:
+        return urlparse(origin).hostname or ""
+    except ValueError:              # "http://[" and the like: not an origin we know, so not ours
+        return ""
+
+
+def _netloc_of(origin: str) -> str:
+    try:
+        return urlparse(origin).netloc.lower()
+    except ValueError:
+        return "\0"
+
+
 class Direct:
     """What the MCP tools need from a client, answered in this process for one authenticated operator."""
 
@@ -139,7 +153,7 @@ class Handler(BaseHTTPRequestHandler):
         if not is_loopback(host):
             raise Http(403, "this server only answers to localhost")
         origin = self.headers.get("Origin")
-        if origin and not is_loopback(urlparse(origin).hostname or ""):
+        if origin and not is_loopback(_host_of(origin)):
             raise Http(403, "cross-site requests are refused")
 
     def _operator(self) -> str:
@@ -177,7 +191,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _same_site(self):
         origin = self.headers.get("Origin")
-        if origin and urlparse(origin).netloc != self.headers.get("Host"):
+        if origin and _netloc_of(origin) != (self.headers.get("Host") or "").lower():
             raise Http(403, "cross-site requests are refused")
 
     def _ip(self) -> str:
@@ -208,18 +222,19 @@ class Handler(BaseHTTPRequestHandler):
         return me, acc.registry(project), project, False
 
     def _body(self, limit: int = MAX_BODY) -> dict:
-        if "json" not in (self.headers.get("Content-Type") or ""):
-            raise Http(415, "send JSON")
+        kind = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        if kind != "application/json" and not kind.endswith("+json"):
+            raise Http(415, "send JSON (Content-Type: application/json)")
         length = (self.headers.get("Content-Length") or "0").strip()
-        if "Transfer-Encoding" in self.headers or not length.isdecimal():
+        if "Transfer-Encoding" in self.headers or not length.isascii() or not length.isdecimal():
             raise Http(411, "send a Content-Length")
-        if int(length) > limit:
+        if len(length) > 12 or int(length) > limit:
             raise Http(413, "too large")
         raw = self.rfile.read(int(length))
         self._body_read = True
         try:
             data = json.loads(raw or b"{}")
-        except ValueError:
+        except (ValueError, RecursionError):        # not JSON, or brackets nested a hundred thousand deep
             raise Http(400, "not JSON") from None
         if not isinstance(data, dict):
             raise Http(400, "send a JSON object")
@@ -234,6 +249,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json(e.code, {"error": e.message})
         except Invalid as e:
             self._json(400, {"error": str(e)})
+        except (UnicodeEncodeError, OverflowError):      # half of a character pair, a number no column can hold
+            self._json(400, {"error": "that request has text or a number that can't be stored"})
         except Gone:
             if self.server.accounts:
                 self._json(404, {"error": "this project was deleted, or its list is missing on the server"})
@@ -290,11 +307,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {"operator": me})
         if u.path == "/api/people":
             return self._json(200, {"people": reg.people(q.get("state") or None, q.get("owner") or None,
-                                                         q.get("q") or None, int(q.get("limit") or 200))})
+                                                         q.get("q") or None, q.get("limit") or 200)})
         if u.path == "/api/stats":
             return self._json(200, reg.stats())
         if u.path == "/api/events":
-            return self._json(200, {"events": reg.events(int(q.get("limit") or 50))})
+            return self._json(200, {"events": reg.events(q.get("limit") or 50)})
         raise Http(404, "not found")
 
     def _post(self):
@@ -309,9 +326,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/check":
             return self._json(200, reg.check(b.get("identifiers") or {}, viewer=me))
         if path == "/api/claim":
-            out = reg.claim(me, b.get("identifiers") or {}, b.get("channel") or "", b.get("label"),
-                            bool(b.get("override_weak")), float(b.get("ttl_hours") or DEFAULT_TTL_HOURS),
-                            b.get("same_as"))
+            out = reg.claim(me, b.get("identifiers") or {}, b.get("channel"), b.get("label"), b.get("override_weak"),
+                            DEFAULT_TTL_HOURS if b.get("ttl_hours") is None else b["ttl_hours"], b.get("same_as"))
         elif path == "/api/sent":
             out = reg.sent(me, b.get("person_id"), b.get("identifiers"), b.get("channel"), b.get("note"))
         elif path == "/api/release":

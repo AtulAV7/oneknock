@@ -81,12 +81,18 @@ def _ids(args: dict) -> dict:
 
 
 def call_tool(client: Client, name: str, args: dict) -> dict:
+    known = _ARGS.get(name)
+    if known is None:
+        raise KeyError(name)
+    unknown = [str(k)[:40] for k in args if k not in known]
+    if unknown:         # "Email" or "twitter" used to be dropped, and the person claimed without it
+        raise ValueError(f"unknown argument {', '.join(map(repr, unknown))}; this tool takes {', '.join(sorted(known))}")
     ids = _ids(args)
     some = ids if any(ids.values()) else None
     if name == "oneknock_check":
         return client.check(ids)
     if name == "oneknock_claim":
-        return client.claim(ids, args.get("channel") or "", args.get("label"), bool(args.get("different_person")),
+        return client.claim(ids, args.get("channel"), args.get("label"), args.get("different_person") or False,
                             None, args.get("same_as"))
     if name == "oneknock_sent":
         return client.sent(args.get("person_id"), some, args.get("channel"), args.get("note"))
@@ -99,6 +105,11 @@ def call_tool(client: Client, name: str, args: dict) -> dict:
         return {"people": client.people(state=args.get("state"), owner=owner, q=args.get("q"))}
     raise KeyError(name)
 
+
+_ARGS = {t["name"]: set(t["inputSchema"]["properties"]) for t in TOOLS}
+
+_DOUBLE = ("NOTE: before the registry knew these identifiers were one person, a teammate had also been cleared to "
+           "contact them (see double_hold). Tell the user before sending anything.")
 
 _ADVICE = {
     "granted": "Granted: you may contact this person now. Call oneknock_sent as soon as the message is out.",
@@ -117,14 +128,20 @@ _ADVICE = {
 
 def handle(client_factory, msg: dict) -> dict | None:
     mid, method = msg.get("id"), msg.get("method")
-    if mid is None:                       # a notification: nothing to answer
-        return None
+    if mid is None or (method is None and ("result" in msg or "error" in msg)):
+        return None                       # a notification, or an answer to something: nothing to say back
 
     def ok(result):
         return {"jsonrpc": "2.0", "id": mid, "result": result}
 
+    def bad(message):
+        return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": message}}
+
+    params = msg.get("params")
+    if params is not None and not isinstance(params, dict):
+        return bad("params must be an object")
     if method == "initialize":
-        asked = (msg.get("params") or {}).get("protocolVersion")
+        asked = (params or {}).get("protocolVersion")
         return ok({"protocolVersion": asked if asked in PROTOCOLS else PROTOCOLS[0],
                    "capabilities": {"tools": {}},
                    "serverInfo": {"name": "oneknock", "version": __version__},
@@ -136,18 +153,28 @@ def handle(client_factory, msg: dict) -> dict | None:
     if method == "tools/list":
         return ok({"tools": TOOLS})
     if method == "tools/call":
-        p = msg.get("params") or {}
+        p = params or {}
         args = p.get("arguments") or {}
         if not isinstance(args, dict):
-            return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": "arguments must be an object"}}
+            return bad("arguments must be an object")
+        if not isinstance(p.get("name"), str) or p["name"] not in _ARGS:
+            return bad("unknown tool")
         try:
-            out = call_tool(client_factory(), p.get("name"), args)
-        except KeyError:
-            return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": "unknown tool"}}
-        except (ClientError, ValueError, TypeError) as e:
-            return ok({"content": [{"type": "text", "text": f"OneKnock error: {e}"}], "isError": True})
+            out = call_tool(client_factory(), p["name"], args)
+            if not isinstance(out, dict):
+                raise ClientError("the registry gave an answer that isn't one")
+        except (ClientError, ValueError) as e:
+            return ok({"content": [{"type": "text", "text": f"OneKnock error: {e}. Nothing was claimed or recorded, "
+                                                            "so contact nobody on the strength of this call."}],
+                       "isError": True})
+        except Exception as e:   # noqa: BLE001  whatever went wrong, the agent must hear "no", not silence
+            sys.stderr.write(f"oneknock: tool {p['name']}: {type(e).__name__}: {e}\n")
+            return ok({"content": [{"type": "text", "text": "OneKnock error: something went wrong inside the "
+                                                            "registry. Contact nobody on the strength of this call."}],
+                       "isError": True})
         word = out.get("outcome") or out.get("verdict") or ""
-        text = (_ADVICE.get(word, "") + "\n" + json.dumps(out, indent=2)).strip()
+        text = "\n".join(x for x in (_ADVICE.get(word, "") if isinstance(word, str) else "",
+                                      _DOUBLE if out.get("double_hold") else "", json.dumps(out, indent=2)) if x)
         return ok({"content": [{"type": "text", "text": text}], "structuredContent": out,
                    "isError": False})
     return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": f"method not found: {method}"}}
@@ -163,7 +190,12 @@ def main() -> int:
         except ValueError:
             reply = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse error"}}
         else:
-            reply = handle(Client, msg) if isinstance(msg, dict) else None
+            try:
+                reply = handle(Client, msg) if isinstance(msg, dict) else None
+            except Exception as e:   # noqa: BLE001  one odd message must not end the session
+                sys.stderr.write(f"oneknock: {type(e).__name__}: {e}\n")
+                reply = {"jsonrpc": "2.0", "id": msg.get("id") if isinstance(msg, dict) else None,
+                         "error": {"code": -32603, "message": "internal error"}}
         if reply is not None:
             sys.stdout.write(json.dumps(reply) + "\n")
             sys.stdout.flush()

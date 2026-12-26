@@ -35,7 +35,14 @@ MAX_TEXT = 500      # no real identifier is longer, and matching a very long one
 _EMAIL = re.compile(r"^[a-z0-9._%+'-]+@[a-z0-9-]+(\.[a-z0-9-]+)+$")
 _X_HANDLE = re.compile(r"^[a-z0-9_]{1,15}$")
 _X_NOT_PEOPLE = {"home", "i", "search", "intent", "share", "hashtag", "explore", "settings", "messages",
-                 "notifications", "compose", "login", "signup", "tos", "privacy"}
+                 "notifications", "compose", "login", "signup", "tos", "privacy", "about", "jobs", "help", "logout",
+                 "account", "download", "following", "followers", "bookmarks", "communities", "lists", "premium",
+                 "en", "status", "statuses", "who_to_follow", "topics", "support", "verified"}
+# What people type into a cell when there is nothing to put there. Never an identifier: taken for one, every row
+# that says "none" becomes the same person.
+PLACEHOLDERS = {"none", "null", "nil", "na", "n/a", "nan", "unknown", "tbd", "tbc", "todo", "yes", "no", "true",
+                "false", "same", "ditto", "test", "pending", "missing", "blank", "empty", "linkedin", "twitter",
+                "x", "xx", "xxx", "0", "1", "-", "--", "?", "none yet", "not found", "not available"}
 _LINKEDIN_SLUG = re.compile(r"^[\w%-]{3,100}$", re.UNICODE)
 _GOOGLE = {"gmail.com", "googlemail.com"}
 _TITLES = {"dr", "prof", "professor", "mr", "mrs", "ms", "miss", "mx", "sir", "md", "phd", "mbbs", "ms", "jr", "sr"}
@@ -60,7 +67,7 @@ def norm_email(raw: str) -> str | None:
         s = s[7:]
     m = re.search(r"<([^>]+)>", s)          # "Name <a@example.org>"
     if m:
-        s = m.group(1).strip(_AROUND)
+        s = m.group(1).strip(_AROUND).removeprefix("mailto:")
     s = s.split("?")[0]
     # What a spreadsheet cell or a pasted sentence leaves around an address is not part of it: a comma, a full stop,
     # a bracket, a pair of quotes. None of these can end a domain or (for the opening ones) start a mailbox name.
@@ -92,13 +99,20 @@ def norm_linkedin(raw: str) -> str | None:
     if "linkedin.com" in s.lower():
         if "//" not in s:
             s = "https://" + s
-        parts = [p for p in urlparse(s).path.split("/") if p]
+        try:
+            parts = [p for p in urlparse(s).path.split("/") if p]
+        except ValueError:                                  # brackets, full-width slashes: not a link we can read
+            return None
+        if parts[:1] and parts[0].lower() in ("mwlite", "comm"):       # the mobile and the email-link forms
+            parts = parts[1:]
         if len(parts) < 2 or parts[0].lower() != "in":     # company pages, search links, old /pub/ URLs
             return None
         slug = parts[1]
     else:
         slug = s.removeprefix("in/").strip("/")
     slug = unquote(slug).lower()
+    if slug in PLACEHOLDERS or slug.isdigit():
+        return None
     return slug if _LINKEDIN_SLUG.match(slug) and "/" not in slug and " " not in slug else None
 
 
@@ -108,8 +122,11 @@ def norm_x(raw: str) -> str | None:
     if "twitter.com" in low or "x.com" in low:
         if "//" not in s:
             s = "https://" + s
-        u = urlparse(s)
-        host = (u.hostname or "").removeprefix("www.").removeprefix("mobile.")
+        try:
+            u = urlparse(s)
+            host = (u.hostname or "").removeprefix("www.").removeprefix("mobile.").removeprefix("m.")
+        except ValueError:
+            return None
         if host not in ("x.com", "twitter.com"):
             return None
         parts = [p for p in u.path.split("/") if p]
@@ -117,7 +134,7 @@ def norm_x(raw: str) -> str | None:
             return None
         s = parts[0]
     s = s.lstrip("@").lower()
-    return s if _X_HANDLE.match(s) and s not in _X_NOT_PEOPLE else None
+    return s if _X_HANDLE.match(s) and s not in _X_NOT_PEOPLE and s not in PLACEHOLDERS else None
 
 
 def _words(raw: str) -> list[str]:
@@ -143,11 +160,14 @@ def identify(raw: dict) -> tuple[list[Alias], list[str]]:
     out: list[Alias] = []
     if not isinstance(raw, dict):               # a list or a string where the identifiers belong: nothing usable
         raw = {}
-    ignored: list[str] = [k for k in FIELDS if isinstance(raw.get(k), str) and len(raw[k]) > MAX_TEXT]
+    # too long to be an identifier, or not text at all: reported, never worked on
+    ignored: list[str] = [k for k in FIELDS if raw.get(k) is not None
+                          and (not isinstance(raw[k], str) or len(raw[k]) > MAX_TEXT)]
 
     def text(key: str) -> str:
         v = raw.get(key)
-        return v.strip() if isinstance(v, str) and key not in ignored else ""
+        v = v.strip() if isinstance(v, str) and key not in ignored else ""
+        return "" if v.lower() in PLACEHOLDERS else v           # "none" in a cell means the cell is empty
 
     if text("email"):
         v = norm_email(text("email"))
@@ -174,7 +194,8 @@ def identify(raw: dict) -> tuple[list[Alias], list[str]]:
         v = norm_name_org(text("name"), text("org"))
         if v:
             initials = "".join(w[:1].upper() for w in _words(text("name")) if w not in _TITLES)[:3]
-            out.append(Alias("name_org", v, False, f"{initials} at {text('org')[:24]}"))
+            org = " ".join("".join(ch if ch.isprintable() else " " for ch in text("org")).split())[:24]
+            out.append(Alias("name_org", v, False, f"{initials} at {org}"))
         else:
             ignored.append("name+org")       # a name without an organisation is too common to match on
     return out, ignored

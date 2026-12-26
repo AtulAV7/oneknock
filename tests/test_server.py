@@ -256,7 +256,9 @@ def _csv(base, text, who="alice", encoding="utf-8", **body):
 
 def test_the_dashboard_imports_a_file_the_way_the_command_line_does(served):
     base, reg = served
-    Client(base, operator="bob").claim({"email": "ben.okoro@example.org"}, "linkedin")
+    bob = Client(base, operator="bob")
+    bob.claim({"email": "ben.okoro@example.org"}, "linkedin")
+    bob.sent(identifiers={"email": "ben.okoro@example.org"})
     text = ("E-mail;Full Name;Company;Status;Date\r\n"
             "zoe.mueller@example.org;Zoë Müller;Beispiel GmbH;sent;21/12/2026\r\n"
             "ben.okoro@example.org;Ben Okoro;Sample Clinic;emailed;03/04/2026\r\n"
@@ -264,11 +266,11 @@ def test_the_dashboard_imports_a_file_the_way_the_command_line_does(served):
             "not-an-address;;;sent;\r\n"
             "jo.lee@example.org,;Jo Lee;Demo Labs;sent;2999-12-05\r\n")
     code, out = _csv(base, text, encoding="cp1252")
-    assert code == 200 and out["applied"] is False and reg.stats()["states"]["sent"] == 0
+    assert code == 200 and out["applied"] is False and reg.stats()["states"]["sent"] == 1       # bob's, nothing new
     assert out["summary"] == {"imported": 2, "conflict": 1, "invalid": 1}
     assert [(r["line"], r["outcome"]) for r in out["rows"]] == [(2, "imported"), (3, "conflict"), (5, "invalid"),
                                                                  (6, "imported")]
-    assert "bob already claimed" in out["rows"][1]["reason"] and "future" in out["rows"][3]["notes"][0]
+    assert "bob already contacted" in out["rows"][1]["reason"] and "future" in out["rows"][3]["notes"][0]
     assert "email address" in out["rows"][2]["reason"]
     assert [s["line"] for s in out["skipped"]] == [4]
     code, done = _csv(base, text, encoding="cp1252", apply=True)
@@ -312,3 +314,67 @@ def test_a_registry_file_removed_under_a_running_server_is_not_replaced_by_an_em
     with pytest.raises(ClientError, match="missing"):
         Client(base, operator="bob").claim({"email": "asha.rao@example.org"}, "email")
     assert not os.path.exists(reg.path)
+
+
+# ---- a value of the wrong kind is refused with a reason, never acted on as something else
+
+def _post(base, path, body, who="alice"):
+    code, data, _ = _raw(base, "POST", path, body, {"Content-Type": "application/json", "X-OneKnock-Operator": who})
+    return code, json.loads(data or b"{}")
+
+
+def test_a_value_of_the_wrong_kind_is_never_acted_on_as_something_else(served):
+    """The text "false" was read as true, `true` as record 1 and 2.9 as record 2: a claim was granted past a
+    look-alike, and somebody else's record was marked do not contact."""
+    base, reg = served
+    name = {"name": "Asha Rao", "org": "Example Health"}
+    one = _post(base, "/api/claim", {"identifiers": {"email": "asha.rao@example.org", **name}, "channel": "email"})
+    assert one[0] == 200 and one[1]["person"]["person_id"] == 1
+    look = {"identifiers": {"email": "a.rao@example.org", **name}, "channel": "email"}
+    assert _post(base, "/api/claim", look, "bob")[1]["outcome"] == "possible_match"
+    for wrong in ("false", "true", 1, 0, "no", []):
+        code, out = _post(base, "/api/claim", {**look, "override_weak": wrong}, "bob")
+        assert code == 400 and "true or false" in out["error"], wrong
+    for path in ("/api/suppress", "/api/sent", "/api/release"):
+        for wrong in (True, 1.0, 2.9, "1", "abc", [1], -1, 0, 10 ** 30, {"id": 1}):
+            code, out = _post(base, path, {"person_id": wrong}, "bob")
+            assert code == 400 and "record number" in out["error"], (path, wrong)
+    for wrong in (True, "1", 1.5):
+        assert _post(base, "/api/claim", {**look, "same_as": wrong}, "bob")[0] == 400
+    assert reg.people()[0]["state"] == "claimed" and reg.stats()["people"] == 1
+    # an identifier under a name the registry doesn't know was dropped, and the claim made without it
+    code, out = _post(base, "/api/claim", {"identifiers": {"linkedin": "in/gita-menon", "Email": "gita.menon@example.org",
+                                                           "twitter": "@gita"}, "channel": "linkedin"})
+    assert code == 400 and "'Email'" in out["error"] and "'twitter'" in out["error"] and reg.stats()["people"] == 1
+    for body, word in (({"ttl_hours": 0}, "ttl_hours"), ({"ttl_hours": "abc"}, "ttl_hours"), ({"ttl_hours": -5}, "ttl_hours"),
+                       ({"ttl_hours": True}, "ttl_hours"), ({"label": 7}, "label"), ({"channel": ["email"]}, "channel"),
+                       ({"channel": None}, "channel")):
+        code, out = _post(base, "/api/claim", {"identifiers": {"email": "new@example.org"}, "channel": "email", **body})
+        assert code == 400 and word in out["error"], body
+    assert _post(base, "/api/sent", {"person_id": 1, "note": 7})[0] == 400
+    for bad in ('{"a":' * 50000, "[" * 100000):
+        code, _, _ = _raw_bytes(base, "POST", "/api/check", bad.encode(), {"Content-Type": "application/json",
+                                                                          "X-OneKnock-Operator": "alice"})
+        assert code == 400
+    assert _post(base, "/api/claim", {"identifiers": {"email": "ok@example.org"}, "channel": "email",
+                                      "label": "broken \ud83d half"})[1]["person"]["label"] == "broken half"
+    h = {"X-OneKnock-Operator": "alice"}
+    for query, word in (("limit=abc", "limit"), ("limit=-1", "limit"), ("state=contacted", "state"), ("q=" + "x" * 60000, "shorter")):
+        code, data, _ = _raw(base, "GET", "/api/people?" + query, headers=h)
+        assert code == 400 and word in json.loads(data)["error"], query[:20]
+    assert _raw(base, "GET", "/api/events?limit=abc", headers=h)[0] == 400
+    for kind in ("text/plain;json", "text/json-ish", ""):
+        assert _raw(base, "POST", "/api/check", {"identifiers": {"x": "@a_b"}}, {**h, "Content-Type": kind})[0] == 415
+    code, data, _ = _raw(base, "POST", "/api/check", {"identifiers": {"x": "@a_b"}},
+                         {**h, "Content-Type": "application/json", "Origin": "http://["})
+    assert code == 403
+
+
+def _raw_bytes(base, method, path, body, headers):
+    u = urlparse(base)
+    c = http.client.HTTPConnection(u.hostname, u.port, timeout=10)
+    c.request(method, path, body=body, headers=headers)
+    r = c.getresponse()
+    data = r.read()
+    c.close()
+    return r.status, data, dict(r.getheaders())

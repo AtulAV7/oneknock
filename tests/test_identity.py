@@ -100,3 +100,32 @@ def test_what_a_spreadsheet_cell_leaves_around_an_address_is_not_part_of_it():
         assert norm_email(other) != plain, other
     for junk in ("asha.rao at example.org", "asha.rao@", "@example.org", "asha rao@example.org", ",", ""):
         assert norm_email(junk) is None, junk
+
+
+def test_a_word_that_stands_for_no_profile_is_never_an_identifier():
+    """"none" in a LinkedIn or X cell once made every such row the same person."""
+    for word in ("none", "None", "NULL", "n/a", "unknown", "tbd", "yes", "pending", "linkedin", "test", "123", "-"):
+        assert norm_linkedin(word) is None, word
+    for word in ("none", "na", "no", "x", "twitter", "0", "1", "true", "false", "https://x.com/about",
+                 "https://x.com/jobs", "https://x.com/help", "https://x.com/en/tos", "x.com/followers"):
+        assert norm_x(word) is None, word
+    # in a claim or a row such a cell is simply empty: not an identifier and not an error either
+    aliases, ignored = identify({"email": "asha.rao@example.org", "linkedin": "unknown", "x": "none", "org": "N/A"})
+    assert [a.kind for a in aliases] == ["email", "email_loose"] and ignored == []
+    assert norm_linkedin("asha-rao-12ab") == "asha-rao-12ab" and norm_x("@nonesuch") == "nonesuch"
+
+
+def test_links_as_phones_and_emails_write_them_are_the_same_account():
+    li = norm_linkedin("https://www.linkedin.com/in/asha-rao-12ab")
+    for written in ("https://www.linkedin.com/mwlite/in/asha-rao-12ab", "linkedin.com/comm/in/Asha-Rao-12ab/",
+                    "https://in.linkedin.com/in/asha-rao-12ab/en?utm_source=share"):
+        assert norm_linkedin(written) == li, written
+    assert norm_x("https://m.twitter.com/Example_Asha") == norm_x("@example_asha")
+    assert norm_email("<mailto:Asha.Rao@example.org>") == norm_email("asha.rao@example.org")
+
+
+def test_text_no_link_parser_can_read_is_reported_not_raised():
+    for raw in ({"x": "[x.com/example_asha]"}, {"linkedin": "https://www.linkedin.com\uff0fin\uff0fasha-rao-12ab"},
+                {"x": "https://[x.com/example_asha"}, {"linkedin": "http://[linkedin.com/in/x"}):
+        aliases, ignored = identify({"email": "asha.rao@example.org", **raw})
+        assert ignored == list(raw), raw

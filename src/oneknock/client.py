@@ -73,7 +73,7 @@ class Client:
               ttl_hours: float | None = None, same_as: int | None = None) -> dict:
         body = {"identifiers": identifiers, "channel": channel, "label": label, "override_weak": override_weak,
                 "same_as": same_as}
-        if ttl_hours:
+        if ttl_hours is not None:
             body["ttl_hours"] = ttl_hours
         return self._call("POST", "/api/claim", body)
 

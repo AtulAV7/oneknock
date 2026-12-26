@@ -160,3 +160,45 @@ def test_a_script_that_runs_twice_is_not_told_to_go_ahead_twice(served):
     assert _cli(base, "alice", "sent", *who).returncode == 0
     assert _cli(base, "alice", "claim", *who, "--channel", "email").returncode == 2        # already contacted
     assert _cli(base, "alice", "check", "--email", "nobody.yet@example.org").returncode == 0
+
+
+def test_the_tools_refuse_what_they_cannot_read_and_keep_running(served):
+    """`different_person: "false"` was read as true; an argument under an unknown name was dropped; five odd
+    messages ended the stdio server."""
+    base, reg = served
+    name = {"name": "Asha Rao", "org": "Example Health"}
+    out = _mcp(base, "alice", INIT, READY,
+               _call(2, "oneknock_claim", channel="email", email="asha.rao@example.org", **name),
+               {"jsonrpc": "2.0", "id": 3, "method": "initialize", "params": ["2025-06-18"]},
+               {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": "oneknock_claim"},
+               {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": ["x"], "arguments": {}}},
+               {"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "oneknock_sent", "arguments": [1]}},
+               {"jsonrpc": "2.0", "id": 7, "result": {"ok": True}},
+               {"jsonrpc": "2.0", "method": "notifications/cancelled", "params": [1]},
+               {"jsonrpc": "2.0", "id": 8, "method": "ping"})
+    by_id = {r["id"]: r for r in out}
+    assert by_id[2]["result"]["structuredContent"]["outcome"] == "granted"
+    assert all(by_id[i]["error"]["code"] == -32602 for i in (3, 4, 5, 6)) and 7 not in by_id
+    assert by_id[8]["result"] == {}                                           # still answering after all of that
+    bob = _mcp(base, "bob", INIT, READY,
+               _call(2, "oneknock_claim", channel="email", email="a.rao@example.org", **name),
+               _call(3, "oneknock_claim", channel="email", email="a.rao@example.org", different_person="false", **name),
+               _call(4, "oneknock_claim", channel="email", Email="a.rao@example.org", linkedin="in/a-rao-77"),
+               _call(5, "oneknock_stop", person_id=True),
+               _call(6, "oneknock_list", state="contacted"))
+    by_id = {r["id"]: r["result"] for r in bob}
+    assert by_id[2]["structuredContent"]["outcome"] == "possible_match"
+    for i, word in ((3, "true or false"), (4, "'Email'"), (5, "record number"), (6, "state must be")):
+        assert by_id[i]["isError"] is True and word in by_id[i]["content"][0]["text"], i
+        assert "contact nobody" in by_id[i]["content"][0]["text"]
+    assert reg.stats()["people"] == 1 and reg.people()[0]["state"] == "claimed"
+
+
+def test_the_tools_say_so_when_a_claim_uncovers_a_teammate_cleared_for_the_same_person(served):
+    base, _ = served
+    _mcp(base, "alice", INIT, READY, _call(2, "oneknock_claim", channel="email", email="asha.rao@example.org"))
+    _mcp(base, "bob", INIT, READY, _call(2, "oneknock_claim", channel="x", x="@example_asha"))
+    both = _mcp(base, "alice", INIT, READY, _call(2, "oneknock_claim", channel="email", email="asha.rao@example.org",
+                                                  x="@example_asha"))[1]["result"]
+    assert both["structuredContent"]["double_hold"][0]["lost"] == "bob"
+    assert "Tell the user before sending anything" in both["content"][0]["text"]

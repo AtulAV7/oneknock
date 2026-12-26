@@ -273,3 +273,29 @@ def test_an_opt_out_in_the_file_becomes_do_not_contact(reg):
         assert reg.claim("bob", {"email": f"{who}@example.org"}, "email")["outcome"] == "do_not_contact"
     assert reg.stats()["states"] == {"claimed": 0, "sent": 0, "do_not_contact": 3, "free": 0}
     assert all(p["label"] is None for p in reg.people())
+
+
+def test_a_row_that_meets_a_stop_or_somebody_elses_contact_still_teaches_its_other_identifiers(reg):
+    """A claim does; an import used to stop short, and the person was granted by the identifier it had dropped."""
+    reg.suppress("alice", raw={"email": "asha.rao@example.org"})
+    reg.claim("alice", {"email": "ben.okoro@example.org"}, "email")
+    reg.sent("alice", raw={"email": "ben.okoro@example.org"})
+    rows = [{"identifiers": {"email": "asha.rao@example.org", "linkedin": "in/asha-rao-12ab"}, "owner": "bob", "channel": "email"},
+            {"identifiers": {"email": "ben.okoro@example.org", "x": "@example_ben"}, "owner": "bob", "channel": "email"}]
+    assert [r["outcome"] for r in reg.import_rows("bob", rows, apply=True)["rows"]] == ["do_not_contact", "conflict"]
+    assert reg.claim("carol", {"linkedin": "in/asha-rao-12ab"}, "linkedin")["outcome"] == "do_not_contact"
+    assert reg.claim("carol", {"x": "@example_ben"}, "x")["outcome"] == "taken"
+    assert all(k["hint"] is None for p in reg.people(state="do_not_contact") for k in p["known_by"])
+
+
+def test_a_message_that_went_out_outranks_somebody_elses_unused_claim(reg):
+    """The import used to call it a conflict and leave the claim: the claimer then sent a second message."""
+    reg.claim("alice", {"email": "asha.rao@example.org"}, "email")
+    rows = [{"identifiers": {"email": "asha.rao@example.org"}, "owner": "bob", "channel": "email", "sent_at": "2026-11-01"}]
+    preview = reg.import_rows("bob", rows)
+    assert preview["rows"][0]["outcome"] == "imported" and "alice held an unused claim" in preview["rows"][0]["notes"][0]
+    assert reg.claim("alice", {"email": "asha.rao@example.org"}, "email")["outcome"] == "already_yours"      # a preview
+    reg.import_rows("bob", rows, apply=True)
+    assert reg.claim("alice", {"email": "asha.rao@example.org"}, "email")["outcome"] == "taken"
+    assert reg.sent("alice", raw={"email": "asha.rao@example.org"})["outcome"] == "not_yours"
+    assert reg.stats()["double_holds"] == 1 and reg.stats()["owners"]["bob"] == {"claimed": 0, "sent": 1}

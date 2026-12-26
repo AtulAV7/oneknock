@@ -22,10 +22,13 @@ import time
 from datetime import datetime, timezone
 from urllib.parse import quote
 
-from .identity import CHANNELS, Alias, fingerprint, identify
+from .identity import CHANNELS, FIELDS, Alias, fingerprint, identify
 
 DEFAULT_TTL_HOURS = 72
 _FIELD = {"email": "email address", "linkedin": "LinkedIn profile", "x": "X handle"}
+# A look-alike in one of these states is a question for a person. An expired claim counts: its holder can still record
+# a message, so a second operator must not be waved through without the question.
+_RISKY = ("claimed", "sent", "do_not_contact", "expired")
 MAX_LOOKALIKES = 50     # each one is compared with the others, so a crowd of them would stall the server
 _CROWD = "too many people here share this name and organisation to compare; leave out the name"
 _OWNER = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9 ._-]{0,39}|[A-Za-z0-9._%+'-]*@[A-Za-z0-9.-]{1,190})$")
@@ -111,11 +114,62 @@ def seal(c, pepper: str | None):
 
 
 def _iso(t: float | None) -> str | None:
-    return datetime.fromtimestamp(t, timezone.utc).isoformat(timespec="seconds") if t else None
+    try:
+        return datetime.fromtimestamp(t, timezone.utc).isoformat(timespec="seconds") if t else None
+    except (ValueError, OverflowError, OSError):      # a time no calendar has: never let it break a whole list
+        return None
+
+
+def _flag(value, what: str) -> bool:
+    """Only a real true or false. The text "false" is not false, and was once read as true."""
+    if value is None:
+        return False
+    if not isinstance(value, bool):
+        raise Invalid(f"{what} must be true or false")
+    return value
+
+
+def _record(value, what: str = "person_id") -> int | None:
+    """A record number, or None. `true` is not record 1 and 2.9 is not record 2."""
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or not 0 < value < 2 ** 62:
+        raise Invalid(f"{what} must be a record number")
+    return value
+
+
+def _line(value, what: str, limit: int) -> str | None:
+    """Optional free text as one clean line: no control characters, which a terminal would act on."""
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise Invalid(f"{what} must be text")
+    return " ".join("".join(ch if ch.isprintable() else " " for ch in value).split())[:limit].strip() or None
+
+
+def _count(value, what: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        try:
+            value = int(str(value).strip())
+        except ValueError:
+            raise Invalid(f"{what} must be a whole number") from None
+    if not 0 < value < 10 ** 9:
+        raise Invalid(f"{what} must be a whole number above 0")
+    return value
+
+
+def _channel(value, optional: bool = False):
+    if value is None and optional:
+        return None
+    if not isinstance(value, str) or value not in CHANNELS:
+        raise Invalid(f"channel must be one of {', '.join(CHANNELS)}")
+    return value
 
 
 def clean_owner(name: str) -> str:
     name = name.strip() if isinstance(name, str) else ""
+    if "@" in name:                 # an address is one mailbox however it is capitalised: one owner, not two
+        name = name.lower()
     if not _OWNER.match(name):
         raise Invalid("operator name must be 1 to 40 letters, digits, spaces, dots, dashes or underscores, or an email address")
     return name
@@ -235,6 +289,10 @@ class Registry(Store):
         """`strict` is for asking and claiming: an address or profile that was given but can't be used is an error
         there, not something to leave out. Left out, the claim would rest on whatever else was typed (a name, say),
         the person would be told "granted", and a teammate asking by the right address would be told "free"."""
+        unknown = [str(k)[:40] for k in raw if k not in FIELDS] if isinstance(raw, dict) else []
+        if unknown and strict:              # "Email" or "twitter" used to be dropped, and the claim made without it
+            raise Invalid(f"unknown identifier {', '.join(map(repr, unknown))}: the fields are email, linkedin, x, "
+                          "name and org")
         aliases, ignored = identify(raw or {})
         bad = [_FIELD[k] for k in ignored if k in _FIELD] if strict else []
         if bad:
@@ -289,8 +347,9 @@ class Registry(Store):
             c.execute("INSERT OR IGNORE INTO aliases(person_id, kind, fp, strong, hint, created_at) VALUES (?,?,?,?,?,?)",
                       (pid, a.kind, fp, int(a.strong), a.hint, now))
 
-    def _merge(self, c, pids: list[int], actor: str, now: float) -> int:
-        """Two records turned out to be one person (a claim named identifiers of both). The oldest record survives."""
+    def _merge(self, c, pids: list[int], actor: str, now: float, doubles: list | None = None) -> int:
+        """Two records turned out to be one person (a claim named identifiers of both). The oldest record survives.
+        `doubles` collects each case where two operators had both been cleared, for the caller to say so."""
         target = pids[0]
         for other in pids[1:]:
             c.execute("UPDATE OR IGNORE aliases SET person_id = ? WHERE person_id = ?", (target, other))
@@ -311,20 +370,28 @@ class Registry(Store):
                     # both people had already been given a go-ahead before anyone knew they were one person
                     self._event(c, now, actor, "double_hold", target, kept=keep["owner"], lost=lose["owner"],
                                 lost_state=lose["state"], lost_channel=lose["channel"])
+                    if doubles is not None:
+                        doubles.append({"kept": keep["owner"], "lost": lose["owner"], "lost_state": lose["state"],
+                                        "lost_channel": lose["channel"]})
+                expires = keep["expires_at"]
+                if lose and lose["owner"] == keep["owner"] and keep["state"] == lose["state"] == "claimed":
+                    expires = max(expires, lose["expires_at"])     # the holder was promised the later of the two
                 c.execute("DELETE FROM holds WHERE person_id IN (?, ?)", (target, other))
                 c.execute("INSERT INTO holds(person_id, owner, channel, state, claimed_at, expires_at, sent_at) "
                           "VALUES (?,?,?,?,?,?,?)", (target, keep["owner"], keep["channel"], keep["state"],
-                                                     keep["claimed_at"], keep["expires_at"], keep["sent_at"]))
+                                                     keep["claimed_at"], expires, keep["sent_at"]))
             c.execute("UPDATE touches SET person_id = ? WHERE person_id = ?", (target, other))
             c.execute("DELETE FROM distinct_pairs WHERE a = ? OR b = ?", (other, other))
             o = c.execute("SELECT label, dnc FROM persons WHERE id = ?", (other,)).fetchone()
             c.execute("UPDATE persons SET dnc = MAX(dnc, ?), label = COALESCE(label, ?) WHERE id = ?",
                       (o["dnc"], o["label"], target))
             c.execute("UPDATE persons SET merged_into = ?, label = NULL WHERE id = ?", (target, other))
-            self._event(c, now, actor, "merge", target, absorbed=other)
+            c.execute("UPDATE persons SET merged_into = ? WHERE merged_into = ?", (target, other))   # every old number
+            self._event(c, now, actor, "merge", target, absorbed=other)                               # stays one hop away
         if c.execute("SELECT dnc FROM persons WHERE id = ?", (target,)).fetchone()["dnc"]:
             c.execute("DELETE FROM holds WHERE person_id = ? AND state = 'claimed'", (target,))
             c.execute("UPDATE persons SET label = NULL WHERE id = ?", (target,))
+            c.execute("UPDATE aliases SET hint = NULL WHERE person_id = ?", (target,))
         return target
 
     def _lookalikes(self, c, pid: int | None, weak: set[int], now: float) -> list[dict]:
@@ -344,15 +411,22 @@ class Registry(Store):
         """A request that carries nothing but a name and organisation, meeting a record that holds nothing but that
         same name and organisation, is that record again, as long as it is the asker's own or nobody's. (Held by
         somebody else it stays a question: two people can share a name and an employer.)"""
-        if pid is not None or len(lookalikes) != 1 or any(a.strong for a, _ in fps):
+        if pid is not None or not lookalikes or any(a.strong for a, _ in fps):
             return None
-        v = lookalikes[0]
-        if v["state"] == "do_not_contact" or (v["state"] in ("claimed", "sent") and v["owner"] != owner):
+
+        def usable(v):
+            if v["state"] == "do_not_contact" or (v["state"] in ("claimed", "sent") and v["owner"] != owner):
+                return False
+            return not c.execute("SELECT 1 FROM aliases WHERE person_id = ? AND strong = 1", (v["person_id"],)).fetchone()
+        mine = [v["person_id"] for v in lookalikes if usable(v)]
+        if len(mine) != 1:
             return None
-        other = v["person_id"]
-        if c.execute("SELECT 1 FROM aliases WHERE person_id = ? AND strong = 1", (other,)).fetchone():
-            return None
-        return other
+        for v in lookalikes:        # every other look-alike must already have been ruled a different person
+            o = v["person_id"]
+            if o != mine[0] and not c.execute("SELECT 1 FROM distinct_pairs WHERE a = ? AND b = ?",
+                                              (min(o, mine[0]), max(o, mine[0]))).fetchone():
+                return None
+        return mine[0]
 
     @staticmethod
     def _resolve(c, pid: int) -> int | None:
@@ -367,9 +441,14 @@ class Registry(Store):
 
     def _locate(self, c, person_id, raw, owner: str) -> int | None:
         if person_id is not None:
-            return self._resolve(c, int(person_id))
+            return self._resolve(c, _record(person_id))
         fps, _ = self._aliases(raw)
         strong, weak = self._matches(c, fps)
+        if len(strong) > 1:         # identifiers of two records: the one on do-not-contact first, then the caller's own
+            dnc = [p for p in strong if c.execute("SELECT dnc FROM persons WHERE id = ?", (p,)).fetchone()["dnc"]]
+            mine = [p for p in strong if (c.execute("SELECT owner FROM holds WHERE person_id = ?", (p,)).fetchone()
+                                          or {"owner": None})["owner"] == owner]
+            return min(dnc or mine or strong)
         if strong:
             return min(strong)
         # a record known only by name and organisation can be found again by exactly that, by its holder
@@ -386,8 +465,9 @@ class Registry(Store):
             sv = [dict(self._view(c, p, now), match="strong") for p in sorted(strong)]
             pid = next(iter(strong)) if len(strong) == 1 else None
             wv = [dict(v, match="weak") for v in self._lookalikes(c, pid, weak, now)]
-            if self._same_record(c, pid, fps, wv, viewer) is not None:      # a name-only record asked about by name only
-                sv, wv = [dict(wv[0], match="strong")], []
+            same = self._same_record(c, pid, fps, wv, viewer)                # a name-only record asked about by name only
+            if same is not None:
+                sv, wv = [dict(v, match="strong") for v in wv if v["person_id"] == same], []
         if any(v["state"] == "do_not_contact" for v in sv):
             verdict = "do_not_contact"
         elif any(self._blocked(v, viewer) for v in sv):
@@ -396,7 +476,7 @@ class Registry(Store):
             verdict = "already_contacted"
         elif any(v["state"] == "claimed" for v in sv):
             verdict = "yours"
-        elif any(v["state"] in ("claimed", "sent", "do_not_contact") for v in wv):
+        elif any(v["state"] in _RISKY for v in wv):
             verdict = "possible_match"
         else:
             verdict = "free"
@@ -422,48 +502,56 @@ class Registry(Store):
         giving two strong identifiers in one claim). A name never links anything.
         """
         owner = clean_owner(owner)
-        if channel not in CHANNELS:
-            raise Invalid(f"channel must be one of {', '.join(CHANNELS)}")
-        if not 0 < float(ttl_hours) <= 24 * 30:
-            raise Invalid("ttl_hours must be between 0 and 720")
+        channel = _channel(channel)
+        override_weak, same_as = _flag(override_weak, "override_weak"), _record(same_as, "same_as")
+        if isinstance(ttl_hours, bool) or not isinstance(ttl_hours, (int, float)) or not 0.1 <= ttl_hours <= 24 * 30:
+            raise Invalid("ttl_hours must be a number of hours, from 0.1 to 720")          # NaN fails this too
         self._room()
-        label = (label.strip()[:120] or None) if isinstance(label, str) else None
+        label = _line(label, "label", 120)
         fps, ignored = self._aliases(raw, strict=True)
+        doubles: list[dict] = []
         with self._tx() as c:
             now = self.clock()
             strong, weak = self._matches(c, fps)
             if len(strong) > 1:
-                self._merge(c, sorted(strong), owner, now)
+                self._merge(c, sorted(strong), owner, now, doubles)
                 strong, weak = self._matches(c, fps)
             pid = next(iter(strong)) if strong else None
             lookalikes = self._lookalikes(c, pid, weak, now)
             if same_as is not None:
-                target = self._resolve(c, int(same_as))
+                target = self._resolve(c, same_as)
                 if target is None:
                     raise Invalid("same_as names a record that doesn't exist")
+                if target != pid and target not in weak:
+                    # only a look-alike that was offered: a wrong number would join two unrelated people for good
+                    raise Invalid(f"record {target} is not a look-alike of this person, so nothing was linked; "
+                                  "check the number")
                 if pid is not None and pid != target:
-                    pid = self._merge(c, sorted([pid, target]), owner, now)
+                    pid = self._merge(c, sorted([pid, target]), owner, now, doubles)
                 else:
                     pid = target
                 self._event(c, now, owner, "link", pid)
-            elif not override_weak and lookalikes:
+            elif lookalikes:
                 same_record = self._same_record(c, pid, fps, lookalikes, owner)
-                if same_record is not None:
-                    pid = same_record
-                else:
-                    risky = [dict(v, match="weak") for v in lookalikes
-                             if v["state"] in ("claimed", "sent", "do_not_contact")]
+                held_by_me = same_record is not None and any(
+                    v["person_id"] == same_record and v["owner"] == owner and v["state"] != "free" for v in lookalikes)
+                if same_record is not None and (not override_weak or held_by_me):
+                    pid = same_record        # their own name-only record again, however the question was answered
+                elif not override_weak:
+                    risky = [dict(v, match="weak") for v in lookalikes if v["state"] in _RISKY]
                     if risky:
                         return {"outcome": "possible_match", "person": None, "matches": risky, "ignored": ignored}
             if pid is None:
                 pid = c.execute("INSERT INTO persons(label, created_at) VALUES (?, ?)", (label, now)).lastrowid
             if override_weak:
                 for v in lookalikes:
-                    c.execute("INSERT OR IGNORE INTO distinct_pairs(a, b) VALUES (?, ?)",
-                              (min(pid, v["person_id"]), max(pid, v["person_id"])))
+                    if v["person_id"] != pid:
+                        c.execute("INSERT OR IGNORE INTO distinct_pairs(a, b) VALUES (?, ?)",
+                                  (min(pid, v["person_id"]), max(pid, v["person_id"])))
             v = self._view(c, pid, now)
             self._attach(c, pid, fps, now)   # even a refused claim teaches the registry another name for them
             if v["state"] == "do_not_contact":
+                c.execute("UPDATE aliases SET hint = NULL WHERE person_id = ?", (pid,))      # and no hint of them
                 outcome = "do_not_contact"
             elif v["state"] in ("claimed", "sent"):
                 if v["owner"] != owner:
@@ -471,8 +559,9 @@ class Registry(Store):
                 elif v["state"] == "sent":
                     outcome = "already_contacted"
                 else:
-                    outcome = "already_yours"
-                    c.execute("UPDATE holds SET expires_at = ? WHERE person_id = ?", (now + ttl_hours * 3600, pid))
+                    outcome = "already_yours"     # refreshed, never shortened
+                    c.execute("UPDATE holds SET expires_at = MAX(expires_at, ?) WHERE person_id = ?",
+                              (now + ttl_hours * 3600, pid))
             else:
                 c.execute("DELETE FROM holds WHERE person_id = ?", (pid,))      # an expired claim, if any
                 c.execute("INSERT INTO holds(person_id, owner, channel, state, claimed_at, expires_at) "
@@ -481,14 +570,16 @@ class Registry(Store):
             if label and outcome in ("granted", "already_yours", "already_contacted"):
                 c.execute("UPDATE persons SET label = COALESCE(label, ?) WHERE id = ?", (label, pid))
             self._event(c, now, owner, "claim:" + outcome, pid, channel=channel)
-            return {"outcome": outcome, "person": self._view(c, pid, now), "matches": [], "ignored": ignored}
+            out = {"outcome": outcome, "person": self._view(c, pid, now), "matches": [], "ignored": ignored}
+            if doubles:         # this claim is what showed two operators had both been cleared for one person
+                out["double_hold"] = doubles
+            return out
 
     def sent(self, owner: str, person_id: int | None = None, raw: dict | None = None, channel: str | None = None,
              note: str | None = None) -> dict:
         """Record that the message went out. Only the holder can; there is no sending without a claim."""
         owner = clean_owner(owner)
-        if channel is not None and channel not in CHANNELS:
-            raise Invalid(f"channel must be one of {', '.join(CHANNELS)}")
+        channel, note, person_id = _channel(channel, optional=True), _line(note, "note", 200), _record(person_id)
         self._room()
         with self._tx() as c:
             now = self.clock()
@@ -501,10 +592,14 @@ class Registry(Store):
             if v["owner"] != owner or v["state"] == "free":
                 return {"outcome": "not_yours", "person": v}
             ch = channel or v["channel"]
-            c.execute("UPDATE holds SET state = 'sent', sent_at = COALESCE(sent_at, ?), expires_at = NULL "
-                      "WHERE person_id = ?", (now, pid))
+            if raw:                 # the holder may name another identifier of theirs while recording
+                with contextlib.suppress(Invalid):
+                    self._attach(c, pid, self._aliases(raw)[0], now)
+            first = v["state"] != "sent"        # the record shows the channel the first message went out on
+            c.execute("UPDATE holds SET state = 'sent', sent_at = COALESCE(sent_at, ?), expires_at = NULL, "
+                      "channel = CASE WHEN ? THEN ? ELSE channel END WHERE person_id = ?", (now, first, ch, pid))
             c.execute("INSERT INTO touches(person_id, owner, channel, note, at) VALUES (?,?,?,?,?)",
-                      (pid, owner, ch, (note or "").strip()[:200] or None, now))
+                      (pid, owner, ch, note, now))
             self._event(c, now, owner, "sent", pid, channel=ch)
             return {"outcome": "recorded", "person": self._view(c, pid, now)}
 
@@ -531,7 +626,7 @@ class Registry(Store):
         with self._tx() as c:
             now = self.clock()
             if person_id is not None:
-                pid = self._resolve(c, int(person_id))
+                pid = self._resolve(c, _record(person_id))
                 if pid is None:
                     return {"outcome": "not_found", "person": None}
             else:
@@ -541,9 +636,16 @@ class Registry(Store):
                     pid = self._merge(c, sorted(strong), actor, now)
                 elif strong:
                     pid = next(iter(strong))
-                else:
-                    pid = c.execute("INSERT INTO persons(created_at) VALUES (?)", (now,)).lastrowid
-                self._attach(c, pid, [(a, fp) for a, fp in fps if a.strong] or fps, now)
+                else:       # the caller's own name-only record, if that is what the name finds; else a new record
+                    if len(_weak) > MAX_LOOKALIKES:
+                        pid = None
+                    else:
+                        pid = self._same_record(c, None, fps, self._lookalikes(c, None, _weak, now), actor)
+                    if pid is None:
+                        pid = c.execute("INSERT INTO persons(created_at) VALUES (?)", (now,)).lastrowid
+                # every key, the look-alike ones too: the +tag address and the name of somebody who said stop must
+                # raise the question for the next person who claims them
+                self._attach(c, pid, fps, now)
             self._stop(c, actor, pid, now)
             out = {"outcome": "suppressed", "person": self._view(c, pid, now)}
         self._settle()
@@ -625,19 +727,23 @@ class Registry(Store):
             return {"outcome": "do_not_contact", "person_id": pid, "recorded": new}
         try:
             owner = clean_owner(row.get("owner") or "")
-            channel = row.get("channel")
-            if not isinstance(channel, str) or channel not in CHANNELS:
-                raise Invalid(f"channel must be one of {', '.join(CHANNELS)}")
+            channel = _channel(row.get("channel"))
             fps, ignored = self._aliases(row.get("identifiers") or {}, strict=True)
             if ignored:                # only a name without an organisation gets this far
                 notes.append("not usable and left out: " + ", ".join(ignored))
             at = now
             if row.get("sent_at"):
-                d = datetime.fromisoformat(str(row["sent_at"]).strip())
-                at = (d if d.tzinfo else d.replace(tzinfo=timezone.utc)).timestamp()
+                try:
+                    d = datetime.fromisoformat(str(row["sent_at"]).strip())
+                    at = (d if d.tzinfo else d.replace(tzinfo=timezone.utc)).timestamp()
+                except (OverflowError, OSError):        # the last day of year 9999 in a time zone behind UTC
+                    at = -1
                 if at > now + 86400:   # tomorrow can be a time zone; next year is a typing mistake
                     at = now
                     notes.append("the date is in the future; today's date is recorded instead")
+                elif at <= 0:          # 0001-01-01 stands for "no date" in many exports, and no list could show it
+                    at = now
+                    notes.append("the date is not a believable one; today's date is recorded instead")
         except (Invalid, ValueError, TypeError, AttributeError, OverflowError, OSError) as e:
             reason = row.get("_reason") if isinstance(row.get("_reason"), str) else None
             return {"outcome": "invalid", "reason": reason or (str(e) if isinstance(e, (Invalid, ValueError))
@@ -658,36 +764,51 @@ class Registry(Store):
                 target = None
             if target is None:
                 return {"outcome": "invalid", "reason": "same_as names a record that doesn't exist"}
+            if target != pid and target not in weak:
+                return {"outcome": "invalid", "reason": f"same_as: record {target} is not a look-alike of this row, "
+                                                        "so nothing was linked; check the number"}
             if pid is not None and pid != target:
                 return {"outcome": "review", "matches": [self._view(c, pid, now), self._view(c, target, now)],
                         "reason": "same_as points at one record but an identifier here belongs to another; "
                                   "an import never merges records"}
             pid = target
-        elif lookalikes and not distinct:
+        elif lookalikes:
             same_record = self._same_record(c, pid, fps, lookalikes, owner)
-            if same_record is not None:
+            held_by_me = same_record is not None and any(
+                v["person_id"] == same_record and v["owner"] == owner and v["state"] != "free" for v in lookalikes)
+            if same_record is not None and (not distinct or held_by_me):
                 pid = same_record
-            else:
-                risky = [v for v in lookalikes if v["state"] in ("claimed", "sent", "do_not_contact")]
+            elif not distinct:
+                risky = [v for v in lookalikes if v["state"] in _RISKY]
                 if risky:
                     return {"outcome": "review", "matches": risky,
                             "reason": "looks like an existing record (same name and organisation, or the same "
                                       "address apart from a +tag) but nothing proves it. Add a same_as column "
                                       "with that record's number, or distinct=yes, and import again"}
-        label = (row.get("label") or "").strip()[:120] or None
+        label = _line(row.get("label"), "label", 120) if isinstance(row.get("label"), str) else None
         if pid is None:
             pid = c.execute("INSERT INTO persons(label, created_at) VALUES (?, ?)", (label, at)).lastrowid
         if distinct:
             for v in lookalikes:
-                c.execute("INSERT OR IGNORE INTO distinct_pairs(a, b) VALUES (?, ?)",
-                          (min(pid, v["person_id"]), max(pid, v["person_id"])))
+                if v["person_id"] != pid:
+                    c.execute("INSERT OR IGNORE INTO distinct_pairs(a, b) VALUES (?, ?)",
+                              (min(pid, v["person_id"]), max(pid, v["person_id"])))
         v = self._view(c, pid, now)
         if v["state"] == "do_not_contact":
+            self._attach(c, pid, fps, now)       # the block now covers this row's other identifiers too
+            c.execute("UPDATE aliases SET hint = NULL WHERE person_id = ?", (pid,))
             return {"outcome": "do_not_contact", "person_id": pid}
-        if v["state"] in ("claimed", "sent") and v["owner"] != owner:
+        if v["state"] == "sent" and v["owner"] != owner:
+            self._attach(c, pid, fps, now)       # as a refused claim does: a later claim by any of them is refused too
             return {"outcome": "conflict", "person_id": pid, "matches": [v],
-                    "reason": f"{v['owner']} already {'contacted' if v['state'] == 'sent' else 'claimed'} "
-                              f"this person on {v['channel']}"}
+                    "reason": f"{v['owner']} already contacted this person on {v['channel']}"}
+        if v["state"] == "claimed" and v["owner"] != owner:
+            # A message that went out outranks a claim that hasn't been used. The history takes the hold, and the
+            # claimer is on record as the losing side of a double hold: their next claim or send is refused.
+            self._event(c, now, actor, "double_hold", pid, kept=owner, lost=v["owner"], lost_state="claimed",
+                        lost_channel=v["channel"])
+            notes.append(f"{v['owner']} held an unused claim on this person; your earlier message takes it")
+            v = dict(v, state="free")
         before = c.execute("SELECT COUNT(*) n FROM aliases WHERE person_id = ?", (pid,)).fetchone()["n"]
         self._attach(c, pid, fps, now)
         grew = c.execute("SELECT COUNT(*) n FROM aliases WHERE person_id = ?", (pid,)).fetchone()["n"] > before
@@ -707,10 +828,14 @@ class Registry(Store):
 
     def people(self, state: str | None = None, owner: str | None = None, q: str | None = None,
                limit: int = 200) -> list[dict]:
-        q = (q or "").strip()
-        if state and state not in _STATE_SQL:
-            return []
-        where, args = ["p.merged_into IS NULL"], {"limit": max(1, min(int(limit), 1000))}
+        q = _line(q, "q", 2000) or ""
+        if len(q) > 200:
+            raise Invalid("search for something shorter than 200 characters")
+        if state is not None and state not in _STATE_SQL:
+            raise Invalid("state must be one of " + ", ".join(_STATE_SQL))      # "contacted" is not one: "sent" is
+        if owner is not None and not isinstance(owner, str):
+            raise Invalid("owner must be a name")
+        where, args = ["p.merged_into IS NULL"], {"limit": max(1, min(_count(limit, "limit"), 1000))}
         if state:
             where.append(_STATE_SQL[state])
         if owner:
@@ -761,6 +886,7 @@ class Registry(Store):
                     "double_holds": double}
 
     def events(self, limit: int = 50) -> list[dict]:
+        limit = _count(limit, "limit")
         with self._tx(write=False) as c:
             return [{"at": _iso(r["at"]), "actor": r["actor"], "action": r["action"], "person_id": r["person_id"],
                      "detail": json.loads(r["detail"]) if r["detail"] else None}

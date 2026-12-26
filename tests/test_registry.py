@@ -333,7 +333,9 @@ def test_the_list_and_the_totals_filtered_in_sql_say_what_the_records_say(reg, c
             reg.suppress(me, raw=ids)                       # contacted, then said stop: the hold stays, hidden
         clock.forward(rnd.choice([0, 1, 30]))               # some claims end up expired, some still live
     reg.claim("alice", {"email": "p1@example.org", "linkedin": "in/person-3-x"}, "email")      # merges two records
-    for state in (None, "claimed", "sent", "expired", "free", "do_not_contact", "nonsense"):
+    with pytest.raises(Invalid, match="state must be one of"):
+        reg.people("contacted")                             # the dashboard's word for it; the state is "sent"
+    for state in (None, "claimed", "sent", "expired", "free", "do_not_contact"):
         for owner in (None, *who, "nobody"):
             for q in (None, "Person 1", "100%_", "Org\\", "p3@example.org", "https://linkedin.com/in/person-3-x",
                       "@p_5", "zzz"):
@@ -452,3 +454,139 @@ def test_a_note_about_a_person_goes_when_their_label_goes(reg, clock):
     clock.forward(48)
     reg.scrub(1)
     assert notes() == [None, "imported by alice", None]
+
+
+# ---- rules found by an independent review: each of these once gave a wrong answer
+
+NAME = {"name": "Asha Rao", "org": "Example Health"}
+
+
+def test_three_people_whose_handle_cell_says_none_stay_three_people(reg):
+    assert reg.claim("alice", {"email": "asha.rao@example.org", "x": "none"}, "email")["outcome"] == "granted"
+    assert reg.claim("bob", {"email": "ben.okoro@example.org"}, "email")["outcome"] == "granted"
+    assert reg.claim("alice", {"email": "ben.okoro@example.org", "x": "None"}, "email")["outcome"] == "taken"
+    assert reg.claim("carol", {"email": "chen.wei@example.org", "linkedin": "unknown", "x": "none"},
+                     "email")["outcome"] == "granted"
+    assert reg.stats()["people"] == 3 and reg.stats()["double_holds"] == 0
+
+
+def test_someone_who_said_stop_raises_the_question_for_their_other_address_and_their_name(reg):
+    reg.suppress("alice", raw={"email": "asha.rao@example.org", **NAME})         # not in the registry before
+    assert reg.claim("bob", {"email": "asha.rao+news@example.org"}, "email")["outcome"] == "possible_match"
+    assert reg.claim("carol", {"linkedin": "in/asha-rao-12ab", **NAME}, "linkedin")["outcome"] == "possible_match"
+    assert reg.check({"email": "asha.rao+news@example.org"}, viewer="bob")["verdict"] == "possible_match"
+    assert all(k["hint"] is None for p in reg.people() for k in p["known_by"])
+
+
+def test_stop_by_name_reaches_the_callers_own_record_known_by_name(reg):
+    one = reg.claim("alice", NAME, "linkedin", label="Asha Rao")["person"]["person_id"]
+    assert reg.suppress("alice", raw=NAME)["person"]["person_id"] == one
+    assert reg.stats()["people"] == 1 and reg.people()[0]["state"] == "do_not_contact"
+    assert reg.sent("alice", one)["outcome"] == "do_not_contact"
+
+
+def test_an_expired_claim_still_raises_the_question(reg, clock):
+    """Its holder can still record a message, so a second operator must not be waved through unasked."""
+    reg.claim("alice", {"email": "asha.rao@example.org", **NAME}, "email")
+    clock.forward(73)
+    assert reg.check({"email": "a.rao@example.org", **NAME}, viewer="bob")["verdict"] == "possible_match"
+    assert reg.claim("bob", {"email": "a.rao@example.org", **NAME}, "email")["outcome"] == "possible_match"
+    assert reg.sent("alice", raw={"email": "asha.rao@example.org"})["outcome"] == "recorded"
+
+
+def test_a_merge_never_cuts_a_holders_own_claim_short(reg, clock):
+    reg.claim("bob", {"email": "asha.rao@example.org"}, "email", ttl_hours=24)
+    clock.forward(1)
+    late = reg.claim("bob", {"x": "@example_asha"}, "x")["person"]["expires_at"]
+    assert reg.claim("alice", {"email": "asha.rao@example.org", "x": "@example_asha"}, "email")["outcome"] == "taken"
+    assert reg.check({"x": "@example_asha"}, viewer="bob")["matches"][0]["expires_at"] == late
+    clock.forward(30)
+    assert reg.claim("carol", {"x": "@example_asha"}, "x")["outcome"] == "taken"
+    assert reg.sent("bob", raw={"x": "@example_asha"})["outcome"] == "recorded"
+
+
+def test_claiming_again_never_shortens_and_the_record_shows_the_channel_the_message_went_out_on(reg, clock):
+    until = reg.claim("alice", ASHA_EMAIL, "email", ttl_hours=300)["person"]["expires_at"]
+    clock.forward(2)
+    assert reg.claim("alice", ASHA_EMAIL, "email")["person"]["expires_at"] == until
+    assert reg.sent("alice", raw=ASHA_EMAIL, channel="x")["person"]["channel"] == "x"
+    assert reg.stats()["sent_by_channel"] == {"x": 1}
+    assert reg.sent("alice", raw=ASHA_EMAIL, channel="linkedin", note="follow-up")["person"]["channel"] == "x"
+
+
+def test_sent_with_identifiers_of_two_records_never_overlooks_a_stop_or_the_callers_own(reg):
+    reg.claim("alice", ASHA_EMAIL, "email")
+    reg.suppress("bob", raw=ASHA_X)
+    assert reg.sent("alice", raw={**ASHA_EMAIL, **ASHA_X})["outcome"] == "do_not_contact"
+    reg.claim("bob", {"email": "ben.okoro@example.org"}, "email")
+    reg.claim("alice", {"x": "@example_ben"}, "x")
+    assert reg.sent("alice", raw={"email": "ben.okoro@example.org", "x": "@example_ben"})["outcome"] == "recorded"
+    # an identifier the holder names while recording is kept, so a teammate asking by it is refused
+    reg.claim("alice", {"email": "chen.wei@example.org"}, "email")
+    reg.sent("alice", raw={"email": "chen.wei@example.org", "linkedin": "in/chen-wei-77aa"}, channel="linkedin")
+    assert reg.claim("bob", {"linkedin": "in/chen-wei-77aa"}, "linkedin")["outcome"] == "taken"
+
+
+def test_the_claim_that_uncovers_a_double_hold_says_so(reg):
+    reg.claim("alice", ASHA_EMAIL, "email")
+    reg.claim("bob", ASHA_X, "x")
+    got = reg.claim("alice", {**ASHA_EMAIL, **ASHA_X}, "email")
+    assert got["outcome"] == "already_yours"
+    assert got["double_hold"] == [{"kept": "alice", "lost": "bob", "lost_state": "claimed", "lost_channel": "x"}]
+    assert "double_hold" not in reg.claim("alice", ASHA_EMAIL, "email")
+
+
+def test_a_record_number_from_long_ago_still_finds_the_person_after_many_merges(reg):
+    first = reg.claim("alice", {"email": "p0@example.org"}, "email")["person"]["person_id"]
+    for i in range(1, 62):
+        reg.claim("alice", {"email": f"p{i}@example.org"}, "email")
+        reg.claim("alice", {"email": f"p{i - 1}@example.org", "x": f"@p_{i}"}, "email")
+        reg.claim("alice", {"x": f"@p_{i}", "email": f"p{i}@example.org"}, "email")
+    assert reg.stats()["people"] == 1
+    for old in (first, 5, 60, 62):
+        assert reg.sent("alice", old)["outcome"] == "recorded", old
+
+
+def test_no_hint_of_a_person_comes_back_after_they_said_stop(reg):
+    reg.suppress("alice", raw=ASHA_EMAIL)
+    assert reg.claim("bob", {**ASHA_EMAIL, **ASHA_LI, **ASHA_NAME}, "linkedin")["outcome"] == "do_not_contact"
+    reg.claim("carol", ASHA_X, "x", label="Asha Rao")
+    assert reg.claim("carol", {**ASHA_EMAIL, **ASHA_X}, "x")["outcome"] == "do_not_contact"     # a merge with the stop
+    assert [(p["label"], {k["hint"] for k in p["known_by"]}) for p in reg.people()] == [(None, {None})]
+
+
+def test_same_as_only_takes_a_look_alike_that_was_offered(reg):
+    """Any record number used to be accepted: a wrong one joined two unrelated people for good."""
+    asha = reg.claim("alice", {**ASHA_EMAIL, **ASHA_NAME}, "email")["person"]["person_id"]
+    reg.claim("bob", {"email": "ben.okoro@example.org"}, "email")
+    with pytest.raises(Invalid, match="not a look-alike"):
+        reg.claim("carol", {"email": "ben.okoro@example.org"}, "email", same_as=asha)
+    assert reg.stats()["people"] == 2 and reg.sent("bob", raw={"email": "ben.okoro@example.org"})["outcome"] == "recorded"
+    offered = reg.claim("carol", {"email": "a.rao@example.org", **ASHA_NAME}, "email")
+    assert offered["outcome"] == "possible_match" and offered["matches"][0]["person_id"] == asha
+    assert reg.claim("carol", {"email": "a.rao@example.org", **ASHA_NAME}, "email", same_as=asha)["outcome"] == "taken"
+    rows = [{"identifiers": {"email": "chen.wei@example.org"}, "owner": "carol", "channel": "email", "same_as": asha}]
+    assert "not a look-alike" in reg.import_rows("carol", rows)["rows"][0]["reason"]
+
+
+def test_a_different_person_answer_about_a_name_is_remembered(reg):
+    reg.claim("alice", NAME, "linkedin", label="Asha Rao")
+    assert reg.claim("bob", NAME, "linkedin")["outcome"] == "possible_match"
+    two = reg.claim("bob", NAME, "linkedin", override_weak=True)
+    assert two["outcome"] == "granted"
+    for _ in range(3):                           # asked again, it is bob's own record, not a new one each time
+        assert reg.claim("bob", NAME, "linkedin", override_weak=True)["person"]["person_id"] == two["person"]["person_id"]
+        assert reg.claim("bob", NAME, "linkedin")["outcome"] == "already_yours"
+    assert reg.stats()["people"] == 2
+    assert reg.claim("alice", NAME, "linkedin")["outcome"] == "already_yours"
+    assert reg.sent("bob", raw=NAME)["outcome"] == "recorded" and reg.sent("alice", raw=NAME)["outcome"] == "recorded"
+    row = [{"identifiers": dict(NAME), "owner": "carol", "channel": "linkedin", "distinct": "yes"}]
+    assert [reg.import_rows("carol", row, apply=True)["summary"] for _ in range(3)] == [{"imported": 1}, {"unchanged": 1},
+                                                                                           {"unchanged": 1}]
+
+
+def test_one_mailbox_is_one_owner_however_it_is_capitalised(reg):
+    assert reg.claim("alice@example.org", ASHA_EMAIL, "email")["outcome"] == "granted"
+    assert reg.claim("Alice@Example.org", ASHA_EMAIL, "email")["outcome"] == "already_yours"
+    assert reg.sent(" ALICE@example.org ", raw=ASHA_EMAIL)["outcome"] == "recorded"
+    assert len(reg.people(owner="alice@example.org")) == 1 and list(reg.stats()["owners"]) == ["alice@example.org"]
