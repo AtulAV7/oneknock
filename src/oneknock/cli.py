@@ -11,7 +11,7 @@
   oneknock operator add NAME | remove NAME | list                  (on the server's machine)
 
 Everything except `serve`, `operator` and `scrub` talks to the server at ONEKNOCK_URL; see client.py.
-Exit status: 0 go ahead, 2 don't contact (taken, possible match, do not contact), 1 something is wrong.
+Exit status: 0 go ahead, 2 don't contact (taken, already contacted, possible match, do not contact), 1 something is wrong.
 """
 from __future__ import annotations
 

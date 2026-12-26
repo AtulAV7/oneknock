@@ -217,3 +217,14 @@ def test_a_name_only_record_can_be_marked_sent_by_name_by_its_holder_only(reg):
     reg.claim("alice", ASHA_NAME, "linkedin")
     assert reg.sent("bob", raw=ASHA_NAME)["outcome"] == "not_found"
     assert reg.sent("alice", raw={"name": "Asha Rao", "org": "Example Health"})["outcome"] == "recorded"
+
+
+def test_claiming_someone_you_already_contacted_is_not_a_go_ahead(reg):
+    """Two sessions of one operator are one owner: the second must be told the message already went out."""
+    pid = reg.claim("alice", ASHA_EMAIL, "email")["person"]["person_id"]
+    assert reg.check(ASHA_EMAIL, viewer="alice")["verdict"] == "yours"
+    reg.sent("alice", pid)
+    again = reg.claim("alice", ASHA_EMAIL, "linkedin")
+    assert again["outcome"] == "already_contacted" and again["person"]["channel"] == "email"
+    assert reg.check(ASHA_EMAIL, viewer="alice")["verdict"] == "already_contacted"
+    assert reg.sent("alice", pid, note="follow-up")["outcome"] == "recorded"      # a follow-up can still be recorded

@@ -266,7 +266,9 @@ class Registry:
             verdict = "do_not_contact"
         elif any(self._blocked(v, viewer) for v in sv):
             verdict = "taken"
-        elif any(v["state"] in ("claimed", "sent") for v in sv):
+        elif any(v["state"] == "sent" for v in sv):
+            verdict = "already_contacted"
+        elif any(v["state"] == "claimed" for v in sv):
             verdict = "yours"
         elif any(v["state"] in ("claimed", "sent", "do_not_contact") for v in wv):
             verdict = "possible_match"
@@ -281,7 +283,9 @@ class Registry:
 
         outcome is one of
           granted          you hold the person for `ttl_hours`; contact them, then call `sent`
-          already_yours    you held them already (the claim is refreshed)
+          already_yours    you held them already and haven't recorded a message (the claim is refreshed)
+          already_contacted  you, or another session of yours, already messaged them: not a go-ahead. A follow-up
+                           the operator asks for needs no new claim; record it with `sent`
           taken            somebody else holds them or has contacted them: do not contact
           possible_match   a look-alike (same name and organisation, or the same address apart from a +tag) is
                            already held or on do-not-contact; nothing was reserved. A person looks at `matches`
@@ -335,19 +339,19 @@ class Registry:
             if v["state"] == "do_not_contact":
                 outcome = "do_not_contact"
             elif v["state"] in ("claimed", "sent"):
-                if v["owner"] == owner:
-                    outcome = "already_yours"
-                    if v["state"] == "claimed":
-                        c.execute("UPDATE holds SET expires_at = ? WHERE person_id = ?",
-                                  (now + ttl_hours * 3600, pid))
-                else:
+                if v["owner"] != owner:
                     outcome = "taken"
+                elif v["state"] == "sent":
+                    outcome = "already_contacted"
+                else:
+                    outcome = "already_yours"
+                    c.execute("UPDATE holds SET expires_at = ? WHERE person_id = ?", (now + ttl_hours * 3600, pid))
             else:
                 c.execute("DELETE FROM holds WHERE person_id = ?", (pid,))      # an expired claim, if any
                 c.execute("INSERT INTO holds(person_id, owner, channel, state, claimed_at, expires_at) "
                           "VALUES (?,?,?,?,?,?)", (pid, owner, channel, "claimed", now, now + ttl_hours * 3600))
                 outcome = "granted"
-            if label and outcome in ("granted", "already_yours"):
+            if label and outcome in ("granted", "already_yours", "already_contacted"):
                 c.execute("UPDATE persons SET label = COALESCE(label, ?) WHERE id = ?", (label, pid))
             self._event(c, now, owner, "claim:" + outcome, pid, channel=channel)
             return {"outcome": outcome, "person": self._view(c, pid, now), "matches": [], "ignored": ignored}

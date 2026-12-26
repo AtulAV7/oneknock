@@ -119,3 +119,30 @@ def test_cli_import_previews_then_applies(served):
               "--owner", "bob")
     assert "REVIEW" in li.stdout and "by alice on email" in li.stdout
     assert reg.stats()["states"]["sent"] == 3
+
+
+def test_a_second_session_of_the_same_operator_is_told_not_to_send_again(served):
+    base, _ = served
+    ids = {"email": "asha.rao@example.org"}
+    first = _mcp(base, "alice", INIT, READY, _call(2, "oneknock_claim", channel="email", **ids),
+                 _call(3, "oneknock_claim", channel="email", **ids), _call(4, "oneknock_sent", **ids))
+    assert "another of your sessions" in first[2]["result"]["content"][0]["text"]      # held, not yet sent
+    r = _mcp(base, "alice", INIT, READY, _call(2, "oneknock_claim", channel="linkedin", **ids))[1]["result"]
+    assert r["structuredContent"]["outcome"] == "already_contacted"
+    assert r["content"][0]["text"].startswith("ALREADY CONTACTED")
+    assert _cli(base, "alice", "claim", "--email", ids["email"], "--channel", "email").returncode == 2
+
+
+def test_only_protocol_versions_we_speak_are_agreed_to(served):
+    base, _ = served
+    future = {**INIT, "params": {**INIT["params"], "protocolVersion": "2099-01-01"}}
+    assert _mcp(base, "alice", future)[0]["result"]["protocolVersion"] != "2099-01-01"
+    assert _mcp(base, "alice", INIT)[0]["result"]["protocolVersion"] == "2025-06-18"
+
+
+def test_tools_say_which_ones_only_read_and_which_cannot_be_undone(served):
+    base, _ = served
+    tools = _mcp(base, "alice", {"jsonrpc": "2.0", "id": 1, "method": "tools/list"})[0]["result"]["tools"]
+    hints = {t["name"]: t["annotations"] for t in tools}
+    assert {n for n, h in hints.items() if h["readOnlyHint"]} == {"oneknock_check", "oneknock_list"}
+    assert {n for n, h in hints.items() if h["destructiveHint"]} == {"oneknock_stop"}

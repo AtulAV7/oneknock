@@ -172,9 +172,10 @@
     try {
       const out = await api("/api/claim", { ...form(), ...(extra || {}) });
       const p = out.person;
-      if (out.outcome === "granted" || out.outcome === "already_yours") for (const k of ["email", "linkedin", "x", "name", "org", "label"]) $("knock").elements[k].value = "";
+      if (["granted", "already_yours", "already_contacted"].includes(out.outcome)) for (const k of ["email", "linkedin", "x", "name", "org", "label"]) $("knock").elements[k].value = "";
       if (out.outcome === "granted") show("go", "Granted. They're yours.", `Go ahead on ${CHANNEL[p.channel]}, then press Mark sent in the list. Unused, the claim frees itself ${when(p, true).replace("until ", "on ")}.` + ignored(out));
-      else if (out.outcome === "already_yours") show("go", "Already yours", (p.state === "sent" ? "You've contacted this person." : "You hold this claim; it has been refreshed.") + ignored(out));
+      else if (out.outcome === "already_yours") show("go", "Already yours", "You hold this claim; it has been refreshed." + ignored(out));
+      else if (out.outcome === "already_contacted") show("stop", "You've already contacted them", `You messaged this person on ${CHANNEL[p.channel] || p.channel} (${when(p, true)}). Don't send a first message again.`);
       else if (out.outcome === "taken") show("stop", "Taken. Don't contact them.", `${p.owner} ${p.state === "sent" ? "contacted" : "claimed"} this person on ${CHANNEL[p.channel] || p.channel}${p.state === "sent" ? " (" + when(p, true) + ")" : ""}.`);
       else if (out.outcome === "do_not_contact") show("stop", "Do not contact", "This person asked not to be contacted.");
       else if (out.outcome === "possible_match") {
@@ -195,7 +196,8 @@
       const list = lines.length ? [el("ul", {}, ...lines)] : [];
       const note = " Checking reserves nothing: press Claim before you contact them." + ignored(out);
       if (out.verdict === "free") show("note", "Free", "Nobody has claimed or contacted this person." + note);
-      else if (out.verdict === "yours") show("go", "Yours", "You already hold or have contacted this person.", list);
+      else if (out.verdict === "yours") show("go", "Yours", "You already hold this person.", list);
+      else if (out.verdict === "already_contacted") show("stop", "Already contacted", "You've already messaged this person.", list);
       else if (out.verdict === "taken") show("stop", "Taken", "A teammate holds or has contacted this person.", list);
       else if (out.verdict === "do_not_contact") show("stop", "Do not contact", "This person asked not to be contacted.");
       else show("ask", "Possible match", "Someone who looks like this person is in the registry, but nothing proves it's them." + note, list);

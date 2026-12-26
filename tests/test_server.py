@@ -198,3 +198,47 @@ def test_open_mode_refuses_anything_that_came_through_a_proxy(served):
         code, data, _ = _raw(base, "POST", "/api/claim", {"identifiers": {"x": "@a_b"}, "channel": "x"}, {**h, **fwd})
         assert code == 403 and "proxy" in json.loads(data)["error"]
     assert reg.stats()["people"] == 0
+
+
+def _rpc(base, method, params=None, token=None, id_=1):
+    msg = {"jsonrpc": "2.0", "method": method, "params": params or {}, **({"id": id_} if id_ else {})}
+    h = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream",
+         **({"Authorization": "Bearer " + token} if token else {})}
+    code, data, _ = _raw(base, "POST", "/mcp", msg, h)
+    return code, json.loads(data) if data else None
+
+
+def test_agents_can_use_the_server_directly_over_http_mcp(token_server):
+    """No local install: a URL and a token. The token decides the operator, as everywhere else."""
+    base, tokens = token_server
+    assert _rpc(base, "initialize", {"protocolVersion": "2025-06-18"})[0] == 401
+    assert _rpc(base, "tools/list", token="ok_guess")[0] == 401
+    code, init = _rpc(base, "initialize", {"protocolVersion": "2025-06-18"}, tokens["alice"])
+    assert code == 200 and init["result"]["serverInfo"]["name"] == "oneknock"
+    assert _rpc(base, "notifications/initialized", token=tokens["alice"], id_=None) == (202, None)
+    assert len(_rpc(base, "tools/list", token=tokens["alice"])[1]["result"]["tools"]) == 6
+
+    def call(who, tool, **args):
+        return _rpc(base, "tools/call", {"name": tool, "arguments": args}, tokens[who])[1]["result"]
+    who = {"linkedin": "in/asha-rao-12ab", "email": "asha.rao@example.org"}
+    got = call("alice", "oneknock_claim", channel="email", label="Asha Rao", **who)
+    pid = got["structuredContent"]["person"]["person_id"]
+    assert got["structuredContent"]["outcome"] == "granted"
+    assert call("bob", "oneknock_check", linkedin="in/asha-rao-12ab")["structuredContent"]["verdict"] == "taken"
+    assert call("bob", "oneknock_claim", channel="x", **who)["structuredContent"]["outcome"] == "taken"
+    assert call("bob", "oneknock_release", person_id=pid)["structuredContent"]["outcome"] == "not_yours"
+    assert call("alice", "oneknock_sent", person_id=pid, note="b1")["structuredContent"]["outcome"] == "recorded"
+    mine = call("alice", "oneknock_list", mine=True)["structuredContent"]["people"]
+    assert [p["person_id"] for p in mine] == [pid]
+    assert call("bob", "oneknock_list", mine=True)["structuredContent"]["people"] == []
+    assert call("bob", "oneknock_stop", person_id=pid)["structuredContent"]["outcome"] == "suppressed"
+
+
+def test_http_mcp_reports_bad_calls_and_offers_no_stream(token_server):
+    base, tokens = token_server
+    for args in ({"channel": "email"}, {"channel": "pigeon", "x": "@asha"}, {"channel": "x", "x": "@asha", "same_as": [1]}):
+        code, r = _rpc(base, "tools/call", {"name": "oneknock_claim", "arguments": args}, tokens["alice"])
+        assert code == 200 and r["result"]["isError"] is True
+    code, r = _rpc(base, "tools/call", {"name": "oneknock_claim", "arguments": "x"}, tokens["alice"])
+    assert code == 200 and r["error"]["code"] == -32602
+    assert _raw(base, "GET", "/mcp", headers={"Authorization": "Bearer " + tokens["alice"]})[0] == 405
