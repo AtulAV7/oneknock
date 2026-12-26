@@ -463,3 +463,20 @@ def test_a_file_that_only_reads_cleanly_with_its_own_separator_is_still_read():
     import csv as csvlib
     with pytest.raises(csvlib.Error):
         _parse("email\n\"" + "x" * 140000 + "\n", default_channel="email")       # one cell too long in every reading
+
+
+def test_a_date_that_can_only_be_read_one_way_is_read_that_way_whatever_the_rest_of_the_file_does():
+    """One row written 21/12/2026 and another 12/21/2026 used to cancel each other out: both lost their dates."""
+    rows, _, _ = _parse("email,date\na@example.org,21/12/2026\nb@example.org,12/21/2026\nc@example.org,03/04/2026\n"
+                        "d@example.org,46377\ne@example.org,46377.75\nf@example.org,12345\ng@example.org,31/02/2026\n",
+                        default_channel="email")
+    assert [r["sent_at"] for r in rows] == ["2026-12-21", "2026-12-21", None, "2026-12-21", "2026-12-21", None, None]
+    assert "warnings" not in rows[0] and "warnings" not in rows[1]
+    assert "two ways" in rows[2]["warnings"][0] and "day number, read as 2026-12-21" in rows[3]["warnings"][0]
+    assert "two ways or not at all" in rows[5]["warnings"][0] and "two ways or not at all" in rows[6]["warnings"][0]
+    # a file whose rows agree still settles the ones that could be read either way
+    rows, _, _ = _parse("email,date\na@example.org,21/12/2026\nb@example.org,03/04/2026\n", default_channel="email")
+    assert [r["sent_at"] for r in rows] == ["2026-12-21", "2026-04-03"]
+    # a number in a column of yes and no is not a day number
+    rows, skipped, _ = _parse("email,sent\na@example.org,1\nb@example.org,0\n", default_channel="email")
+    assert len(rows) == 1 and rows[0]["sent_at"] is None and len(skipped) == 1

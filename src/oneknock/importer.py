@@ -39,7 +39,7 @@ from __future__ import annotations
 import csv
 import io
 import re
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from .identity import CHANNELS
 
@@ -81,6 +81,7 @@ _SENT = re.compile(r"\b(?:" + _VERB[3:-1] + r"|resent|re-sent|replied|responded|
                    r"awaiting (?:reply|response))\b", re.I)
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?(?: ?(?:Z|[+-]\d{2}:?\d{2}))?)?")
 _ZONE = re.compile(r" ?([+-]\d{2}):?(\d{2})$")
+_SERIAL = re.compile(r"\d{5}(?:\.\d+)?")        # a date as a spreadsheet counts it: days since the end of 1899
 _X_LINK = re.compile(r"(?:^|[/.@])(?:x|twitter)\.com/", re.I)
 
 
@@ -157,7 +158,8 @@ def _iso(y: int, m: int, d: int) -> str | None:
 
 def _day_first(samples: list[str]) -> bool | None:
     """In 21/12/2026 the day is first; in 12/21/2026 the month is. True, False, or None when no row in the file
-    settles it (every date is like 03/04/2026) or the rows disagree."""
+    settles it (every date is like 03/04/2026) or the rows disagree. It is the answer for a date that could be read
+    either way; one that can only be read one way is read that way."""
     first = any(int(m.group(1)) > 12 for s in samples for m in [_NUMERIC.search(s)] if m)
     second = any(int(m.group(2)) > 12 for s in samples for m in [_NUMERIC.search(s)] if m)
     return None if first == second else first
@@ -188,10 +190,12 @@ def _date(text: str, day_first: bool | None) -> tuple[str | None, bool]:
         got = _iso(int(m.group(3)), _MONTHS[m.group(1)[:3].lower()], int(m.group(2)))
         return got, got is not None
     m = _NUMERIC.search(text)
-    if m and day_first is not None:
-        d, mo = (int(m.group(1)), int(m.group(2))) if day_first else (int(m.group(2)), int(m.group(1)))
-        got = _iso(int(m.group(3)), mo, d)
-        return got, got is not None
+    if m:       # 21/12/2026 can only be the 21st and 12/21/2026 only December, whatever the rest of the file does
+        one, two = int(m.group(1)), int(m.group(2))
+        first = True if one > 12 >= two else False if two > 12 >= one else day_first
+        if first is not None:
+            got = _iso(int(m.group(3)), two if first else one, one if first else two)
+            return got, got is not None
     return None, not re.search(r"\d", text)        # words with no number in them never were a date
 
 
@@ -262,6 +266,11 @@ def parse_csv(data: bytes, default_channel: str | None = None, default_owner: st
                 skipped.append({"line": line, "reason": f"status {status[:30]!r} is not a sent message"})
                 continue
         when, understood = (None, True) if flagged else _date(get(r, "sent_at"), day_first)
+        counted = None
+        if not flagged and _SERIAL.fullmatch(get(r, "sent_at")) and 25569 <= float(get(r, "sent_at")) <= 73050:
+            # a cell saved without its date format: 46377 is 21 December 2026
+            when = (date(1899, 12, 30) + timedelta(days=int(float(get(r, "sent_at"))))).isoformat()
+            understood, counted = True, f"the date {get(r, 'sent_at')!r} is a spreadsheet's day number, read as {when}"
         if not when and understood:
             when, understood = _date(status, day_first)
             understood = understood or not get(r, "sent_at")
@@ -287,6 +296,8 @@ def parse_csv(data: bytes, default_channel: str | None = None, default_owner: st
         }
         if stop:
             row["stop"] = True          # they asked not to be contacted: carried over, whoever wrote to them
+        elif counted:
+            row["warnings"] = [counted]
         elif not understood:
             row["warnings"] = [f"the date {(get(r, 'sent_at') or status)[:30]!r} could be read two ways or not at all; "
                                "today's date is recorded instead"]

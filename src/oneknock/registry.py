@@ -65,8 +65,9 @@ CREATE TABLE IF NOT EXISTS touches(
   note TEXT, at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS events(
   id INTEGER PRIMARY KEY, at REAL NOT NULL, actor TEXT, action TEXT NOT NULL, person_id INTEGER, detail TEXT);
-CREATE TABLE IF NOT EXISTS distinct_pairs(         -- a person decided these two look-alikes are different people
-  a INTEGER NOT NULL, b INTEGER NOT NULL, PRIMARY KEY (a, b));
+CREATE TABLE IF NOT EXISTS distinct_pairs(         -- a person decided these two look-alikes are different people,
+  a INTEGER NOT NULL, b INTEGER NOT NULL,          -- going by `kinds` of likeness ('*': any, from before kinds were kept)
+  kinds TEXT NOT NULL DEFAULT '*', PRIMARY KEY (a, b));
 CREATE TABLE IF NOT EXISTS operators(
   name TEXT PRIMARY KEY, token_sha256 TEXT NOT NULL UNIQUE, created_at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -267,6 +268,8 @@ class Store:
 
 
 class Registry(Store):
+    COLUMNS = (("distinct_pairs", "kinds", "ALTER TABLE distinct_pairs ADD COLUMN kinds TEXT NOT NULL DEFAULT '*'"),)
+
     def __init__(self, path, pepper: str | None = None, clock=time.time, max_bytes: int | None = None,
                  check_pepper: bool = True, create: bool = True):
         """`check_pepper=False` is for upkeep that never reads or writes a fingerprint (erasing old labels)."""
@@ -305,12 +308,29 @@ class Registry(Store):
         return [(a, fingerprint(a, self.pepper)) for a in aliases], ignored
 
     @staticmethod
-    def _matches(c, fps) -> tuple[set[int], set[int]]:
-        strong, weak = set(), set()
+    def _matches(c, fps) -> tuple[set[int], dict[int, set[str]]]:
+        """(records that share a strong identifier with this request, records that share only a weak key with it).
+        The second says for each record in what way it looks alike: by name and organisation, by an address apart
+        from its +tag, or both."""
+        strong, weak = set(), {}
         for a, fp in fps:
             for r in c.execute("SELECT person_id FROM aliases WHERE fp = ? AND strong = ?", (fp, int(a.strong))):
-                (strong if a.strong else weak).add(r["person_id"])
-        return strong, weak - strong
+                if a.strong:
+                    strong.add(r["person_id"])
+                else:
+                    weak.setdefault(r["person_id"], set()).add(a.kind)
+        return strong, {p: kinds for p, kinds in weak.items() if p not in strong}
+
+    @staticmethod
+    def _distinct(c, a: int, b: int, kinds: set[str]) -> None:
+        """A person said these two records are different people, having been shown that they look alike by `kinds`.
+        Only that is settled: a likeness of another kind that turns up later is asked about again."""
+        pair = (min(a, b), max(a, b))
+        r = c.execute("SELECT kinds FROM distinct_pairs WHERE a = ? AND b = ?", pair).fetchone()
+        had = set(r["kinds"].split(",")) if r else set()
+        if "*" not in had:
+            c.execute("INSERT OR REPLACE INTO distinct_pairs(a, b, kinds) VALUES (?, ?, ?)",
+                      (*pair, ",".join(sorted(had | set(kinds)))))
 
     @staticmethod
     def _event(c, now, actor, action, pid, **detail):
@@ -408,15 +428,18 @@ class Registry(Store):
             c.execute("UPDATE aliases SET hint = NULL WHERE person_id = ?", (target,))
         return target
 
-    def _lookalikes(self, c, pid: int | None, weak: set[int], now: float) -> list[dict]:
-        """Records that share only a weak key with this request, minus those a person already ruled out."""
+    def _lookalikes(self, c, pid: int | None, weak: dict[int, set[str]], now: float) -> list[dict]:
+        """Records that share only a weak key with this request, minus those a person already ruled out. Ruled out
+        for the way they look alike now: "a different Asha Rao" does not answer for an address that later turns out
+        to be the other record's but for a +tag."""
         if len(weak) > MAX_LOOKALIKES:
             raise Invalid(_CROWD)
         out = []
-        for w in sorted(weak - {pid}):
-            if pid is not None and c.execute("SELECT 1 FROM distinct_pairs WHERE a = ? AND b = ?",
-                                             (min(pid, w), max(pid, w))).fetchone():
-                continue
+        for w in sorted(set(weak) - {pid}):
+            if pid is not None:
+                r = c.execute("SELECT kinds FROM distinct_pairs WHERE a = ? AND b = ?", (min(pid, w), max(pid, w))).fetchone()
+                if r and (r["kinds"] == "*" or weak[w] <= set(r["kinds"].split(","))):
+                    continue
             out.append(self._view(c, w, now))
         return out
 
@@ -560,8 +583,7 @@ class Registry(Store):
             if override_weak:
                 for v in lookalikes:
                     if v["person_id"] != pid:
-                        c.execute("INSERT OR IGNORE INTO distinct_pairs(a, b) VALUES (?, ?)",
-                                  (min(pid, v["person_id"]), max(pid, v["person_id"])))
+                        self._distinct(c, pid, v["person_id"], weak[v["person_id"]])
             v = self._view(c, pid, now)
             self._attach(c, pid, fps, now)   # even a refused claim teaches the registry another name for them
             if v["state"] == "do_not_contact":
@@ -862,8 +884,7 @@ class Registry(Store):
         if distinct:
             for v in lookalikes:
                 if v["person_id"] != pid:
-                    c.execute("INSERT OR IGNORE INTO distinct_pairs(a, b) VALUES (?, ?)",
-                              (min(pid, v["person_id"]), max(pid, v["person_id"])))
+                    self._distinct(c, pid, v["person_id"], weak[v["person_id"]])
         v = self._view(c, pid, now)
         if v["state"] == "do_not_contact":
             self._attach(c, pid, fps, now)       # the block now covers this row's other identifiers too

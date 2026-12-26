@@ -686,3 +686,43 @@ def test_the_export_holds_what_the_list_holds_and_no_address(reg, clock):
     reg.sent("alice", 1, {"email": "a.second@example.org"})                # a second address, masked like the first
     assert reg.export()[1][2].split(" | ").count("a•••@example.org") == 1 and "in/" in reg.export()[1][2]
     assert len(rows) == 5 == reg.stats()["people"] + 1
+
+
+def test_a_different_person_answer_covers_only_the_likeness_it_was_given_for(reg):
+    """Alice emailed asha.rao@example.org. Bob claimed a LinkedIn profile of the same name and said "a different Asha
+    Rao". When he later gave that profile the address asha.rao+news@example.org, the earlier answer silenced the
+    question, although the address is new evidence that the two records are one person: Bob stayed cleared, and
+    Carol asking by that address was told Bob held somebody Alice had already written to."""
+    name = {"name": "Asha Rao", "org": "Example Health"}
+    reg.claim("alice", {"email": "asha.rao@example.org", **name}, "email")
+    reg.sent("alice", 1)
+    profile = {"linkedin": "in/asha-rao-99zz", **name}
+    assert reg.claim("bob", profile, "linkedin")["outcome"] == "possible_match"
+    assert reg.claim("bob", profile, "linkedin", override_weak=True)["outcome"] == "granted"
+    assert reg.claim("bob", profile, "linkedin")["outcome"] == "already_yours"            # the name is settled
+    tagged = {**profile, "email": "asha.rao+news@example.org"}
+    asked = reg.claim("bob", tagged, "linkedin")
+    assert asked["outcome"] == "possible_match" and asked["matches"][0]["owner"] == "alice"
+    assert reg.check({"email": "asha.rao+news@example.org"}, viewer="carol")["verdict"] == "possible_match"
+    # answered once more, for this likeness too, and then it is settled
+    assert reg.claim("bob", tagged, "linkedin", override_weak=True)["outcome"] == "already_yours"
+    assert reg.claim("bob", tagged, "linkedin")["outcome"] == "already_yours"
+    with reg._tx(write=False) as c:
+        assert [tuple(r) for r in c.execute("SELECT a, b, kinds FROM distinct_pairs")] == [(1, 2, "email_loose,name_org")]
+
+
+def test_an_answer_from_before_likenesses_were_kept_still_stands_for_all_of_them(tmp_path, clock):
+    import sqlite3
+    from oneknock.registry import Registry
+    path = tmp_path / "old.db"
+    old = Registry(path, clock=clock)
+    name = {"name": "Asha Rao", "org": "Example Health"}
+    old.claim("alice", {"email": "asha.rao@example.org", **name}, "email")
+    old.claim("bob", {"linkedin": "in/asha-rao-99zz", **name}, "linkedin", override_weak=True)
+    c = sqlite3.connect(path)                       # as an earlier version left the table: no `kinds` column
+    c.executescript("ALTER TABLE distinct_pairs RENAME TO was; CREATE TABLE distinct_pairs(a INTEGER NOT NULL, "
+                    "b INTEGER NOT NULL, PRIMARY KEY (a, b)); INSERT INTO distinct_pairs SELECT a, b FROM was; DROP TABLE was;")
+    c.commit(), c.close()
+    reg = Registry(path, clock=clock)
+    tagged = {"linkedin": "in/asha-rao-99zz", "email": "asha.rao+news@example.org", **name}
+    assert reg.claim("bob", tagged, "linkedin")["outcome"] == "already_yours"     # nobody is asked again after an upgrade
