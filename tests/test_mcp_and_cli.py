@@ -320,6 +320,15 @@ def test_a_wrong_token_is_explained_in_the_words_of_the_command_line(tmp_path):
         with pytest.raises(ClientError, match="needs a token: set ONEKNOCK_TOKEN"):
             Client(base, operator="alice").me()
         assert Client(base, token=token).people(state="sent", q="nobody") == []
+        from oneknock.accounts import Accounts
+        acc = Accounts(tmp_path / "data")
+        signin = make_server(None, "127.0.0.1", 0, accounts=acc)
+        threading.Thread(target=signin.serve_forever, daemon=True).start()
+        there = f"http://127.0.0.1:{signin.server_address[1]}"
+        for kw in ({}, {"operator": "alice"}):              # what somebody coming from the one-machine trial has set
+            with pytest.raises(ClientError, match="People and agents, create a token, and set ONEKNOCK_TOKEN"):
+                Client(there, **kw).me()
+        signin.shutdown(), signin.server_close()
         with pytest.raises(ClientError, match="state must be one of"):
             Client(base, token=token).people(state="contacted")
     finally:

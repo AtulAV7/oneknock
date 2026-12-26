@@ -140,6 +140,7 @@ class Handler(BaseHTTPRequestHandler):
     server_version = "OneKnock/" + __version__
     protocol_version = "HTTP/1.1"
     timeout = 150           # drop a stalled connection; longer than a proxy keeps an idle one (Caddy: two minutes)
+    _body_read = _unsure = False
 
     def version_string(self):               # what we are, not which Python runs us
         return self.server_version
@@ -169,7 +170,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         for k, v in (extra or {}).items():
             self.send_header(k, v)
-        if self._unread() and not self._drain():
+        if self._unsure or (self._unread() and not self._drain()):
             # a leftover body must never be taken for the next request on the connection
             self.close_connection = True
             self.send_header("Connection", "close")
@@ -331,9 +332,14 @@ class Handler(BaseHTTPRequestHandler):
         return data
 
     def _run(self, fn):
-        self._body_read = False
+        self._body_read = self._unsure = False
         try:
             try:
+                if len(self.headers.get_all("Content-Length") or []) > 1:
+                    # Two lengths: whoever sent this and a proxy in front may each believe a different one, and what
+                    # one of them takes for the body the other takes for the next request. Nothing more is read.
+                    self._unsure = True
+                    raise Http(400, "more than one Content-Length")
                 self._guard()
                 fn()
             except Http as e:
@@ -634,6 +640,11 @@ class Server(ThreadingHTTPServer):
             super().process_request_thread(request, client_address)
         finally:
             self.slots.release()
+
+    def handle_error(self, request, client_address):
+        """A client that hangs up or goes quiet is not an error of ours: no traceback in the log for each one."""
+        if not isinstance(sys.exc_info()[1], (ConnectionError, TimeoutError)):
+            super().handle_error(request, client_address)
 
     def mail(self, to: str, subject: str, text: str):
         """Sent off to the side, so how long an answer takes doesn't tell anyone which addresses are known."""

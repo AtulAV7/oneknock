@@ -107,8 +107,10 @@ class Client:
         if isinstance(out.get("outcome"), str):     # "granted" under a 404: no registry says that
             raise strange
         said = out.get("error") if isinstance(out.get("error"), str) else f"the registry answered {status}"
-        if status == 401:
+        if status == 401:           # said in the words of whoever set this up: which variable, and where its value comes from
             said += (". The token in ONEKNOCK_TOKEN was refused: it is wrong, or it was revoked" if self.token else
+                     ". This registry has sign-in: on its dashboard open People and agents, create a token, and set "
+                     "ONEKNOCK_TOKEN to it" if said.startswith("sign in") else
                      ". This registry needs a token: set ONEKNOCK_TOKEN" if "token" in said else
                      ". Set ONEKNOCK_OPERATOR to your name")
         e = ClientError(said)

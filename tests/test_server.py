@@ -533,3 +533,44 @@ def test_undo_renew_and_export_over_http(served):
     assert rows[1][1].startswith("'=HYPERLINK") and rows[1][3] == "claimed" and rows[1][4] == "alice"
     assert _raw(base, "GET", "/api/export")[0] == 401
     assert Client(base, operator="alice").export().splitlines()[0].startswith("record,label,")
+
+
+def test_a_request_with_two_lengths_is_refused_and_nothing_after_it_is_read(served):
+    """A bare carriage return inside a header value is a line break to Python's header parser, so a client could
+    smuggle a second Content-Length in. Believing the first, the server left the body on the connection, and a
+    proxy that reuses connections would have had it answered as the next person's request."""
+    import socket
+    base, reg = served
+    u = urlparse(base)
+    inner = b"POST /api/suppress HTTP/1.1\r\nHost: " + u.netloc.encode() + b"\r\nX-OneKnock-Operator: mallory\r\n" \
+            b"Content-Type: application/json\r\nContent-Length: 2\r\n\r\n{}"
+    head = b"POST /api/check HTTP/1.1\r\nHost: " + u.netloc.encode() + b"\r\nX-OneKnock-Operator: alice\r\n" \
+           b"Content-Type: application/json\r\n"
+    for lengths in (b"User-Agent: a\rContent-Length: 0\r\nContent-Length: %d\r\n" % len(inner),
+                    b"Content-Length: 0\r\nContent-Length: %d\r\n" % len(inner),
+                    b"Content-Length: %d\r\nContent-Length: %d\r\n" % (len(inner), len(inner))):
+        with socket.create_connection((u.hostname, u.port), timeout=5) as s:
+            s.sendall(head + lengths + b"\r\n" + inner)
+            got = b""
+            while chunk := s.recv(65536):               # ends because the server closes the connection
+                got += chunk
+        assert got.count(b"HTTP/1.1 ") == 1 and got.startswith(b"HTTP/1.1 400") and b"Connection: close" in got, lengths
+        assert b"more than one Content-Length" in got
+    assert reg.stats()["people"] == 0 and _raw(base, "GET", "/api/health")[0] == 200
+
+
+def test_a_client_that_hangs_up_leaves_no_traceback_in_the_log(served, capsys):
+    import socket
+    import struct
+    import time
+    base, _ = served
+    u = urlparse(base)
+    for _ in range(5):
+        s = socket.create_connection((u.hostname, u.port), timeout=5)
+        s.sendall(b"GET /api/health HTTP/1.1\r\nHost: " + u.netloc.encode() + b"\r\n\r\n")
+        assert b" 200 " in s.recv(65536)
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))     # close with a reset
+        s.close()
+    time.sleep(0.5)
+    assert _raw(base, "GET", "/api/health")[0] == 200
+    assert "Traceback" not in capsys.readouterr().err
