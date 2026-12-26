@@ -1,6 +1,6 @@
-# TLS for the registry. Every proxy that can receive this name sends it to the one machine that runs OneKnock.
+# TLS for the registry. Change the name, and the address if the proxy runs on another machine.
 knock.example.com {
 	encode gzip
 	header Strict-Transport-Security "max-age=31536000"
-	reverse_proxy 10.0.0.4:8787
+	reverse_proxy 127.0.0.1:8787
 }

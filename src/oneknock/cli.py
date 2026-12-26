@@ -1,10 +1,10 @@
 """oneknock: the command line.
 
   oneknock serve                              run the registry server (the one source of truth)
-  oneknock check --email a@b.org              is this person free?
-  oneknock claim --email a@b.org --channel email [--label "..."]
-  oneknock sent 12            |  oneknock sent --email a@b.org
-  oneknock release 12         |  oneknock stop --email a@b.org     (do not contact)
+  oneknock check --email a@example.org              is this person free?
+  oneknock claim --email a@example.org --channel email [--label "..."]
+  oneknock sent 12            |  oneknock sent --email a@example.org
+  oneknock release 12         |  oneknock stop --email a@example.org     (do not contact)
   oneknock list [--mine] [--state sent] [--q text]
   oneknock stats
   oneknock import history.csv --channel email --owner alice         (a preview; add --apply to write)
@@ -83,7 +83,8 @@ def _serve(a) -> int:
     else:
         reg = Registry(a.db, pepper=env("ONEKNOCK_PEPPER"))
     httpd = make_server(reg, a.host, a.port, behind_tls=a.behind_tls, verbose=a.verbose, shared=a.shared,
-                        accounts=acc, mailer=mailer, public_url=env("ONEKNOCK_PUBLIC_URL"))
+                        accounts=acc, mailer=mailer, public_url=env("ONEKNOCK_PUBLIC_URL"), hosted=bool(env("ONEKNOCK_HOSTED")),
+                        checkout=env("ONEKNOCK_CHECKOUT_URL"), repo=env("ONEKNOCK_REPO_URL"))
     mode = ("email sign-in" + ("" if mailer else ", codes are printed here") if acc else
             "shared: tokens required, always" if httpd.shared else
             "tokens required" if reg.operators() else "open mode: this machine only, no tokens")
@@ -100,11 +101,19 @@ def _serve(a) -> int:
 def _accounts(a):
     from .accounts import Accounts
     return Accounts(a.accounts, pepper=os.environ.get("ONEKNOCK_PEPPER"),
-                    signup=os.environ.get("ONEKNOCK_SIGNUP") or "invite")
+                    signup=os.environ.get("ONEKNOCK_SIGNUP") or "invite", plans=bool(os.environ.get("ONEKNOCK_HOSTED")))
 
 
 def _user(a) -> int:
     acc = _accounts(a)
+    if a.action == "plan":
+        acc.set_plan(a.email or "", a.plan)
+        print(f"{a.email} is on the {a.plan} plan")
+        return 0
+    if a.action == "remove":
+        acc.remove_user(a.email or "")
+        print(f"{a.email} is gone, with the projects they owned")
+        return 0
     print(f"{acc.add_user(a.email or '')} can sign in" if a.action == "add" else "\n".join(acc.users()) or "(nobody yet)")
     return 0
 
@@ -169,8 +178,9 @@ def main(argv: list[str] | None = None) -> int:
     o.add_argument("--db", default="oneknock.db")
 
     us = sub.add_parser("user", help="who may sign in to a server with email sign-in")
-    us.add_argument("action", choices=["add", "list"])
+    us.add_argument("action", choices=["add", "list", "plan", "remove"])
     us.add_argument("email", nargs="?")
+    us.add_argument("plan", nargs="?", default="", help="free or team, for `plan`")
     us.add_argument("--accounts", metavar="DIR", required=True)
 
     sc = sub.add_parser("scrub", help="erase labels and hints older than N days (fingerprints stay)")

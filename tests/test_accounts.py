@@ -11,21 +11,23 @@ import pytest
 
 from oneknock.accounts import Accounts
 from oneknock.client import Client, ClientError
+from oneknock.registry import Invalid
 from oneknock.server import make_server
 from test_mcp_and_cli import SRC
 from test_server import _raw
 
 ALICE, BOB, EVE = "alice@example.org", "bob@example.org", "eve@example.org"
-WHO = {"email": "asha.rao@example.org", "linkedin": "in/asha-rao-12ab"}
+WHO = {"email": "asha.rao@example.org", "linkedin": "in/asha-rao-example"}
 
 
 class Site:
-    def __init__(self, tmp_path, clock, **kw):
+    def __init__(self, tmp_path, clock, hosted=False, **kw):
         self.acc = Accounts(tmp_path / "data", clock=clock, **kw)
         self.acc.add_user(ALICE)
         self.mail = []
         self.httpd = make_server(None, "127.0.0.1", 0, shared=True, accounts=self.acc,
-                                 mailer=lambda *m: self.mail.append(m), public_url="https://knock.example")
+                                 mailer=lambda *m: self.mail.append(m), public_url="https://knock.example", hosted=hosted,
+                                 checkout="https://pay.example/team" if hosted else None)
         self.httpd.mail_in_background = False
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
         self.base = f"http://127.0.0.1:{self.httpd.server_address[1]}"
@@ -123,7 +125,7 @@ def test_people_added_to_a_project_share_one_registry(site):
     p = site.project(alice, "Launch")
     assert site.post("/api/members", {"email": BOB}, alice, p)[1]["added"] is True
     to, subject, text = site.mail[-1]
-    assert to == BOB and "Launch" in subject and ALICE in text and "https://knock.example" in text
+    assert to == BOB and ALICE in text and "Launch" not in subject + text and "https://knock.example" in text
     bob = site.sign_in(BOB)                                                   # being added is the invitation
     assert [(x["name"], x["role"]) for x in site.get("/api/me", bob)[1]["projects"]] == [("Launch", "member")]
     got = site.post("/api/claim", {"identifiers": WHO, "channel": "email"}, alice, p)
@@ -209,7 +211,7 @@ def test_history_can_only_be_imported_as_yourself(site):
     alice = site.sign_in(ALICE)
     p = site.project(alice)
     rows = [{"identifiers": WHO, "owner": BOB, "channel": "email"},
-            {"identifiers": {"x": "@gita_builds"}, "channel": "x"}]
+            {"identifiers": {"x": "@example_gita"}, "channel": "x"}]
     out = site.post("/api/import", {"rows": rows, "apply": True}, alice, p)[1]
     assert [r["outcome"] for r in out["rows"]] == ["invalid", "imported"]
 
@@ -256,3 +258,90 @@ def test_an_unread_body_never_becomes_the_next_request(site):
             while chunk := s.recv(65536):                                     # ends only if the server closes
                 got += chunk
         assert got.count(b"HTTP/1.1 ") == 1 and b"401" in got.split(b"\r\n")[0]
+
+
+# ---- the hosted service: a public site, plans, and leaving
+
+@pytest.fixture
+def hosted(tmp_path, clock):
+    s = Site(tmp_path, clock, hosted=True, signup="open", plans=True)
+    yield s
+    s.httpd.shutdown()
+    s.httpd.server_close()
+
+
+def test_a_hosted_server_has_a_front_page_and_the_dashboard_behind_it(hosted, site):
+    def page(s, path):
+        return _raw(s.base, "GET", path)
+    assert b"Start free" in page(hosted, "/")[1] and b'id="signin"' in page(hosted, "/app")[1]
+    for path in ("/privacy", "/terms", "/home.css", "/home.js"):
+        assert page(hosted, path)[0] == 200
+        assert page(site, path)[0] == 404                 # somebody else's server doesn't show our site or our terms
+    assert b'id="signin"' in page(site, "/")[1]
+    health = json.loads(page(hosted, "/api/health")[1])
+    assert health["signup"] == "open" and health["checkout"] == "https://pay.example/team"
+    assert "checkout" not in json.loads(page(site, "/api/health")[1])
+    hosted.post("/auth/code", {"email": EVE})
+    assert "https://knock.example/app" in hosted.mail[-1][2]
+
+
+def test_the_free_plan_has_limits_and_team_lifts_them(hosted):
+    alice = hosted.sign_in(ALICE)
+    p = hosted.project(alice)
+    status, body, _ = hosted.post("/api/projects", {"name": "Second"}, alice)
+    assert status == 402 and "Team" in body["error"]
+    for i in range(2):
+        assert hosted.post("/api/members", {"email": f"p{i}@example.org"}, alice, p)[0] == 200
+    assert hosted.post("/api/members", {"email": BOB}, alice, p)[0] == 402
+    assert hosted.get("/api/me", alice)[1]["plan"] == "free"
+    hosted.acc.set_plan(ALICE, "team")
+    assert hosted.get("/api/me", alice)[1]["plan"] == "team"
+    assert hosted.post("/api/members", {"email": BOB}, alice, p)[0] == 200
+    assert hosted.post("/api/projects", {"name": "Second"}, alice)[0] == 200
+    with pytest.raises(Invalid):
+        hosted.acc.set_plan(ALICE, "gold")
+    with pytest.raises(Invalid):
+        hosted.acc.set_plan("nobody@example.org", "team")
+
+
+def test_your_own_server_has_no_plans(site):
+    alice = site.sign_in(ALICE)
+    site.project(alice), site.project(alice, "Second")
+    assert "plan" not in site.get("/api/me", alice)[1]
+
+
+def test_deleting_a_project_removes_its_list(site, tmp_path):
+    alice = site.sign_in(ALICE)
+    p, keep = site.project(alice, "Launch"), site.project(alice, "Keep")
+    site.post("/api/members", {"email": BOB}, alice, p)
+    bob = site.sign_in(BOB)
+    token = site.post("/api/tokens", {}, alice, p)[1]["token"]
+    site.post("/api/claim", {"identifiers": WHO, "channel": "email"}, alice, p)
+    assert site.post("/api/projects/delete", {"name": "Launch"}, bob, p)[0] == 403
+    assert site.post("/api/projects/delete", {"name": "Lunch"}, alice, p)[0] == 400        # typed to confirm
+    assert site.post("/api/projects/delete", {"name": "Launch"}, project=p, Authorization="Bearer " + token)[0] == 403
+    assert site.post("/api/projects/delete", {"name": "Launch"}, alice, p)[0] == 200
+    assert [f.name for f in (tmp_path / "data/projects").iterdir() if p in f.name] == []
+    assert site.get("/api/people", alice, p)[0] == 404 and site.get("/api/people", bob, p)[0] == 404
+    assert [x["id"] for x in site.get("/api/me", alice)[1]["projects"]] == [keep]
+    with pytest.raises(ClientError, match="token"):
+        Client(site.base, token=token).stats()
+
+
+def test_a_person_can_be_removed_entirely(site):
+    alice = site.sign_in(ALICE)
+    mine = site.project(alice, "Mine")
+    site.acc.add_user(BOB)
+    bob = site.sign_in(BOB)
+    theirs = site.project(bob, "Bob's")
+    site.post("/api/members", {"email": ALICE}, bob, theirs)
+    site.acc.remove_user(ALICE)
+    assert site.get("/api/me", alice)[0] == 401 and site.acc.users() == [BOB]
+    assert [m["email"] for m in site.get("/api/members", bob, theirs)[1]["members"]] == [BOB]
+    assert not (site.acc.folder / "projects" / f"{mine}.db").exists()
+
+
+def test_the_whole_server_sends_only_so_many_codes(hosted, monkeypatch):
+    monkeypatch.setattr("oneknock.accounts.CODES_IN_ALL", 3)
+    got = [hosted.post("/auth/code", {"email": f"p{i}@example.org"})[0] for i in range(4)]
+    assert got == [200, 200, 200, 429]

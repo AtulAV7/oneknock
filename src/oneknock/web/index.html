@@ -33,11 +33,12 @@
     <h2 id="h-signin">Sign in</h2>
     <form id="f-email">
       <p class="sub">We'll email you a code. There's no password.</p>
-      <label>Email <input name="email" type="email" autocomplete="email" required maxlength="200" placeholder="name@company.org"></label>
+      <label>Email <input name="email" type="email" autocomplete="email" required maxlength="200" placeholder="name@example.org"></label>
       <button class="primary" type="submit">Email me a code</button>
+      <p class="fine" id="agree" hidden>By signing in you agree to the <a href="/terms">terms</a> and the <a href="/privacy">privacy page</a>.</p>
     </form>
     <form id="f-code" hidden>
-      <p class="sub">If <b id="sent-to"></b> has been added to OneKnock, a code is on its way. It works for 10 minutes. Check spam too.</p>
+      <p class="sub"><span id="sent-a">If </span><b id="sent-to"></b><span id="sent-b"> has been added to OneKnock, a code is on its way.</span> It works for 10 minutes. Check spam too.</p>
       <label>Code <input name="code" type="text" inputmode="numeric" autocomplete="one-time-code" required maxlength="12" placeholder="1234 5678"></label>
       <button class="primary" type="submit">Sign in</button>
       <button id="btn-back" class="quiet" type="button">Use another email or get a new code</button>
@@ -66,7 +67,7 @@
         <p class="sub">Enter everything you know about the person. Claim them, and contact them only if the claim is granted.</p>
         <div id="result" class="result" role="status" tabindex="-1" hidden></div>
         <form id="knock" autocomplete="off">
-          <label>Email <input name="email" type="text" inputmode="email" placeholder="name@company.org" spellcheck="false"></label>
+          <label>Email <input name="email" type="text" inputmode="email" placeholder="name@example.org" spellcheck="false"></label>
           <label>LinkedIn <input name="linkedin" type="text" placeholder="linkedin.com/in/…" spellcheck="false"></label>
           <label>X <input name="x" type="text" placeholder="@handle" spellcheck="false"></label>
           <div class="pair">
@@ -125,12 +126,13 @@
 
   <dialog id="d-team" aria-labelledby="h-team">
     <div class="dhead"><h2 id="h-team">People and agents</h2><button class="quiet" type="button" data-close>Close</button></div>
+    <p id="plan" class="sub" hidden></p>
     <p id="team-msg" class="msg" role="alert" hidden></p>
     <h3>People</h3>
     <ul id="members" class="plain"></ul>
     <form id="f-member" class="inline">
       <label class="sr" for="member-email">Email of the person to add</label>
-      <input id="member-email" name="email" type="email" required maxlength="200" placeholder="teammate@company.org">
+      <input id="member-email" name="email" type="email" required maxlength="200" placeholder="teammate@example.org">
       <button class="primary" type="submit">Add</button>
     </form>
     <h3>Your agents</h3>
@@ -148,6 +150,15 @@
       <div class="row"><button id="copy-cmd" class="ghost" type="button">Copy command</button><button id="copy-token" class="ghost" type="button">Copy token only</button></div>
       <p>Anyone with this token can act as you in this project.</p>
     </div>
+    <details id="danger">
+      <summary>Delete this project</summary>
+      <p class="sub">This deletes the list, the agents' tokens and everyone's access. It can't be undone.</p>
+      <form id="f-delete" class="inline">
+        <label class="sr" for="delete-name">Type the project's name to confirm</label>
+        <input id="delete-name" name="name" type="text" required maxlength="60" autocomplete="off" placeholder="Type the project's name">
+        <button class="ghost" type="submit">Delete for good</button>
+      </form>
+    </details>
   </dialog>
   <script src="/app.js"></script>
 </body>

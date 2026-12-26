@@ -1,0 +1,13 @@
+# the film: rendered video, stills and the composed soundtrack are built, not stored
+out/
+assets/*.wav
+
+# the beat map is read from whichever song the film is cut to
+beats.js
+assets/song.*
+assets/shots/
+assets/motion/
+resolve/*.wav
+resolve/*.log
+resolve/OneKnock Build.lua
+resolve/probe.txt

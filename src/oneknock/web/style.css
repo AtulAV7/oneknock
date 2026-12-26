@@ -57,6 +57,10 @@ dialog .sub { margin-top: 0; }
 .plain li { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 42px; border-bottom: 1px solid #efe7da; font-size: 14.5px; }
 .plain li span { overflow-wrap: anywhere; min-width: 0; }
 .plain small, .plain .none { color: var(--ink-2); }
+.fine { margin: 0; font-size: 13px; color: var(--ink-2); }
+#danger { margin-top: 24px; border-top: 1px solid var(--line); padding-top: 14px; }
+#danger summary { cursor: pointer; color: var(--stop); font-weight: 700; font-size: 14px; }
+#danger .sub { margin: 8px 0 0; }
 .inline { display: flex; gap: 8px; margin-top: 12px; }
 .inline input { flex: 1; }
 .inline button { white-space: nowrap; }

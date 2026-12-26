@@ -54,7 +54,7 @@ def norm_email(raw: str) -> str | None:
     s = raw.strip().lower()
     if s.startswith("mailto:"):
         s = s[7:]
-    m = re.search(r"<([^>]+)>", s)          # "Name <a@b.org>"
+    m = re.search(r"<([^>]+)>", s)          # "Name <a@example.org>"
     if m:
         s = m.group(1).strip()
     s = s.split("?")[0]

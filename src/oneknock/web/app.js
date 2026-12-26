@@ -43,9 +43,13 @@
     const input = $("who-input");
     try {
       const h = await (await fetch("/api/health")).json();
-      state.auth = h.auth;
+      state.auth = h.auth; state.health = h;
     } catch { conn("Can't reach the registry", "bad"); return; }
-    if (state.auth === "email") return enter();
+    if (state.auth === "email") {
+      if (state.health.signup === "open") { $("sent-a").textContent = "We sent a code to "; $("sent-b").textContent = "."; }
+      $("agree").hidden = !state.health.hosted;
+      return enter();
+    }
     $("who").hidden = false; $("main").hidden = false;
     if (state.auth === "token") {
       $("who-label").textContent = "Your token";
@@ -79,7 +83,7 @@
       if (e.status === 401) { screen("signin"); for (const d of document.querySelectorAll("dialog[open]")) d.close(); }
       return;
     }
-    state.me = me.operator; state.projects = me.projects;
+    state.me = me.operator; state.projects = me.projects; state.plan = me.plan;
     const want = pick || localStorage.getItem("oneknock.project");
     state.project = me.projects.find((p) => p.id === want) || me.projects[0] || null;
     if (state.project) localStorage.setItem("oneknock.project", state.project.id);
@@ -135,18 +139,25 @@
       p.role === "owner" ? el("small", { text: "Owner" })
         : p.email === state.me ? act("Leave", "Leave this project? Your agents' tokens for it stop working.", "/api/members/remove", { email: p.email }, () => { $("d-team").close(); clearForm(); return enter(); })
         : owner ? act("Remove", `Remove ${p.email} from this project? Their agents' tokens for it stop working. People they've claimed or contacted stay in the list.`, "/api/members/remove", { email: p.email }) : null)));
-    $("f-member").hidden = !owner;
+    $("f-member").hidden = $("danger").hidden = !owner;
+    $("plan").hidden = !(owner && state.plan);
+    $("plan").replaceChildren(state.plan === "team" ? "You're on the Team plan." : "Free plan: 1 project and 3 people. ",
+      ...(state.plan === "free" ? [el("a", { href: "/#pricing", text: "See the Team plan" })] : []));
     $("tokens").replaceChildren(...(t.tokens.length ? t.tokens.map((k) => el("li", {}, el("span", { text: k.label }),
       act("Revoke", `Revoke "${k.label}"? The agent using it stops working right away.`, "/api/tokens/revoke", { id: k.id })))
       : [el("li", { class: "none", text: "No agents connected yet." })]));
   }
   $("btn-team").addEventListener("click", async () => {
-    say($("team-msg"), ""); $("made").hidden = true; $("made-cmd").textContent = "";
+    say($("team-msg"), ""); $("f-delete").reset(); $("danger").open = false; $("made").hidden = true; $("made-cmd").textContent = "";
     $("h-team").textContent = "People and agents in " + state.project.name;
     try { await team(); $("d-team").showModal(); } catch (e) { conn(e.message, "bad"); if (e.status === 401 || e.status === 404) enter(); }
   });
   $("d-team").addEventListener("close", () => { $("made").hidden = true; $("made-cmd").textContent = ""; made = ""; });
   onSubmit($("f-member"), $("team-msg"), async (f) => { await api("/api/members", { email: f.get("email") }); $("f-member").reset(); await team(); });
+  onSubmit($("f-delete"), $("team-msg"), async (f) => {
+    await api("/api/projects/delete", { name: f.get("name").trim() });
+    $("d-team").close(); clearForm(); await enter();
+  });
   let made = "";
   onSubmit($("f-token"), $("team-msg"), async (f) => {
     made = (await api("/api/tokens", { label: f.get("label") })).token;

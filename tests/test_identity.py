@@ -20,11 +20,11 @@ def test_email(raw, want):
 
 
 @pytest.mark.parametrize("raw, want", [
-    ("https://www.linkedin.com/in/Asha-Rao-12ab/", "asha-rao-12ab"),
-    ("linkedin.com/in/asha-rao-12ab?utm_source=share", "asha-rao-12ab"),
-    ("https://in.linkedin.com/in/asha-rao-12ab/details/experience", "asha-rao-12ab"),
-    ("in/asha-rao-12ab", "asha-rao-12ab"),
-    ("asha-rao-12ab", "asha-rao-12ab"),
+    ("https://www.linkedin.com/in/Asha-Rao-Example/", "asha-rao-example"),
+    ("linkedin.com/in/asha-rao-example?utm_source=share", "asha-rao-example"),
+    ("https://in.linkedin.com/in/asha-rao-example/details/experience", "asha-rao-example"),
+    ("in/asha-rao-example", "asha-rao-example"),
+    ("asha-rao-example", "asha-rao-example"),
     ("https://www.linkedin.com/company/example-health/", None),
     ("https://www.linkedin.com/search/results/people/?keywords=asha", None),
     ("Asha Rao", None),
@@ -34,10 +34,10 @@ def test_linkedin(raw, want):
 
 
 @pytest.mark.parametrize("raw, want", [
-    ("@Asha_Builds", "asha_builds"),
-    ("https://x.com/Asha_Builds/status/123", "asha_builds"),
-    ("twitter.com/asha_builds", "asha_builds"),
-    ("https://mobile.twitter.com/asha_builds?s=20", "asha_builds"),
+    ("@Example_Asha", "example_asha"),
+    ("https://x.com/Example_Asha/status/123", "example_asha"),
+    ("twitter.com/example_asha", "example_asha"),
+    ("https://mobile.twitter.com/example_asha?s=20", "example_asha"),
     ("https://x.com/home", None),
     ("https://example.org/x.com/asha", None),
     ("way_too_long_for_a_handle", None),
@@ -63,13 +63,13 @@ def test_name_org_folds_accents():
 
 
 def test_identify_reports_what_it_ignored_and_never_exposes_values_in_hints():
-    aliases, ignored = identify({"email": "asha.rao@example.org", "linkedin": "nope nope", "x": "@asha_builds",
+    aliases, ignored = identify({"email": "asha.rao@example.org", "linkedin": "nope nope", "x": "@example_asha",
                                  "name": "Asha Rao", "org": "Example Health"})
     assert [a.kind for a in aliases] == ["email", "email_loose", "x", "name_org"]
     assert [a.strong for a in aliases] == [True, False, True, False]
     assert ignored == ["linkedin"]
     for a in aliases:
-        assert "asha.rao" not in a.hint and "asha_builds" not in a.hint
+        assert "asha.rao" not in a.hint and "example_asha" not in a.hint
 
 
 def test_fingerprint_depends_on_kind_and_pepper():

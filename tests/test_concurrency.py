@@ -33,11 +33,11 @@ def test_racers_using_different_identifiers_of_one_known_person(tmp_path):
     """Email, LinkedIn and X are already linked; operators race in on whichever one they happen to have."""
     path = tmp_path / "r.db"
     reg = Registry(path)
-    pid = reg.claim("seed", {"email": "asha.rao@example.org", "linkedin": "in/asha-rao-12ab", "x": "@asha_builds"},
+    pid = reg.claim("seed", {"email": "asha.rao@example.org", "linkedin": "in/asha-rao-example", "x": "@example_asha"},
                     "email")["person"]["person_id"]
     reg.release("seed", pid)
-    ways = [("email", {"email": " Asha.Rao@Example.ORG "}), ("linkedin", {"linkedin": "linkedin.com/in/asha-rao-12ab/"}),
-            ("x", {"x": "https://x.com/Asha_Builds"})]
+    ways = [("email", {"email": " Asha.Rao@Example.ORG "}), ("linkedin", {"linkedin": "linkedin.com/in/asha-rao-example/"}),
+            ("x", {"x": "https://x.com/Example_Asha"})]
     out = _race(30, lambda i: Registry(path).claim(f"op{i}", ways[i % 3][1], ways[i % 3][0]))
     assert Counter(r["outcome"] for r in out) == {"granted": 1, "taken": 29}
     assert reg.stats()["people"] == 1
@@ -57,7 +57,7 @@ def test_many_people_many_operators_every_person_granted_once(tmp_path):
 
 def _proc(path, i, start, q):
     start.wait()
-    q.put(Registry(path).claim(f"proc{i}", {"x": "@asha_builds"}, "x")["outcome"])
+    q.put(Registry(path).claim(f"proc{i}", {"x": "@example_asha"}, "x")["outcome"])
 
 
 def test_separate_processes_one_person_exactly_one_grant(tmp_path):
@@ -79,7 +79,7 @@ def test_a_claim_and_a_send_cannot_interleave_into_two_owners(tmp_path):
 
     def go(i):
         r = Registry(path)
-        c = r.claim(f"op{i}", {"linkedin": "in/ben-okoro"}, "linkedin")
+        c = r.claim(f"op{i}", {"linkedin": "in/ben-okoro-example"}, "linkedin")
         if c["outcome"] == "granted":
             return r.sent(f"op{i}", c["person"]["person_id"])["outcome"]
         return r.sent(f"op{i}", c["person"]["person_id"])["outcome"]      # the losers try to cheat
