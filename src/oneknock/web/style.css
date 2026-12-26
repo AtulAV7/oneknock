@@ -188,7 +188,7 @@ tr.me td:first-child { box-shadow: inset 3px 0 0 var(--knock); }
 #knock-msg { margin: 0; }
 .done { margin: 10px 0 0; padding: 8px 12px; border-radius: 9px; background: var(--go-bg); color: #0a5133; font-size: 14px; }
 .done:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
-#import-status { margin: 12px 0 0; }
+#import-status, #import-columns { margin: 12px 0 0; }
 
 @media (max-width: 1180px) {
   .cols { grid-template-columns: 1fr; }

@@ -406,7 +406,8 @@ def test_a_column_of_yes_and_no_is_read_as_that_and_never_as_everybody_contacted
     rows, skipped, _ = _parse("Email,Sent?\na@example.org,Yes\nb@example.org,No\nc@example.org,\nd@example.org,y\n"
                               "e@example.org,TRUE\nf@example.org,0\n", default_channel="email", default_owner="alice")
     assert [r["identifiers"]["email"] for r in rows] == ["a@example.org", "d@example.org", "e@example.org"]
-    assert [s["line"] for s in skipped] == [3, 4, 7] and "says no" in skipped[0]["reason"] and "is empty" in skipped[1]["reason"]
+    assert [s["line"] for s in skipped] == [3, 4, 7] and "says 'No'" in skipped[0]["reason"]
+    assert "nothing in this row says" in skipped[1]["reason"]
     assert all(r["sent_at"] is None and "warnings" not in r for r in rows)
     # beside a status column: no wins, yes fills an empty status, and a status that says queued still wins
     rows, skipped, _ = _parse("Email,Contacted,Status\na@example.org,yes,\nb@example.org,no,Sent\nc@example.org,,Replied\n"
@@ -415,9 +416,9 @@ def test_a_column_of_yes_and_no_is_read_as_that_and_never_as_everybody_contacted
     assert [(r["identifiers"]["email"], r.get("stop", False)) for r in rows] == [
         ("a@example.org", False), ("c@example.org", False), ("f@example.org", True)]
     assert [s["line"] for s in skipped] == [3, 5, 6]
-    # a column of real dates is still a column of dates
-    rows, _, _ = _parse("Email,Sent\na@example.org,2026-12-01\nb@example.org,\n", default_channel="email")
-    assert [r["sent_at"] for r in rows] == ["2026-12-01", None]
+    # a column of real dates is still a column of dates, and a row with none in it is not known to be sent
+    rows, skipped, _ = _parse("Email,Sent\na@example.org,2026-12-01\nb@example.org,\n", default_channel="email")
+    assert [r["sent_at"] for r in rows] == ["2026-12-01"] and [s["line"] for s in skipped] == [3]
 
 
 def test_the_words_a_status_is_read_by_and_the_count_of_how_each_was_read():
@@ -447,7 +448,7 @@ def test_the_command_line_shows_how_statuses_were_read_and_takes_sent_status(ser
     assert cli.main(args) == 0
     said = capsys.readouterr().out
     assert "status read as sent: Replied (1)" in said and "status read as left out: Nurture (2), Queued (1)" in said
-    assert "--sent-status" in said
+    assert "--sent-status" in said and "columns read: Email (an email address), Stage (a status)" in said
     assert cli.main([*args, "--sent-status", "nurture, Other", "--apply"]) == 0
     assert "imported        3" in capsys.readouterr().out and reg.stats()["states"]["sent"] == 3
 
@@ -502,3 +503,190 @@ def test_a_workbook_or_another_file_picked_by_mistake_is_named_for_what_it_is(tm
         assert "then CSV" in str(e.value)
     with pytest.raises(ValueError, match="a PDF"):
         _parse("%PDF-1.7 email,name")
+
+
+# ---- a second independent review: what a tracker or a CRM export really looks like
+
+def test_each_cell_about_sending_is_read_for_itself(reg):
+    """One "N/A" among the yes and no of a Contacted column made the whole column a column of dates. "No" is not a
+    date, so every row went in as contacted today, and the "No" people were taken for the whole team."""
+    rows, skipped, tally = _parse("Name,Email,Company,Contacted\nAsha,a@example.org,Example,Yes\nBen,b@example.org,Example,No\n"
+                                  "Chen,c@example.org,Example,N/A\nDana,d@example.org,Example,\u274c\n"
+                                  "Emeka,e@example.org,Example,not yet\nFay,f@example.org,Example,no (bounced)\n"
+                                  "Gita,g@example.org,Example,2026-12-01\nHari,h@example.org,Example,3\n"
+                                  "Ines,i@example.org,Example,\u2705\n", default_channel="email", default_owner="alice")
+    assert [(r["identifiers"]["email"], r["sent_at"]) for r in rows] == [
+        ("a@example.org", None), ("g@example.org", "2026-12-01"), ("i@example.org", None)]
+    assert [s["line"] for s in skipped] == [3, 4, 5, 6, 7, 9] and "'3' doesn't say" in skipped[-1]["reason"]
+    assert tally["Contacted: No"] == ["left out", 1] and tally["Contacted: Yes"] == ["sent", 1]
+    for r in rows:
+        r.pop("line")
+    reg.import_rows("alice", rows, apply=True)
+    assert reg.claim("bob", {"email": "b@example.org"}, "email")["outcome"] == "granted"        # Ben was never written to
+    # a yes/no column beside a date column: both are read, and "no" wins
+    rows, skipped, _ = _parse("Email,Sent?,Date sent\na@example.org,yes,2026-12-01\nb@example.org,no,\n"
+                              "c@example.org,no,2026-12-03\nd@example.org,,2026-12-04\ne@example.org,,\n",
+                              default_channel="email")
+    assert [(r["identifiers"]["email"], r["sent_at"]) for r in rows] == [("a@example.org", "2026-12-01"),
+                                                                         ("d@example.org", "2026-12-04")]
+    assert [s["line"] for s in skipped] == [3, 4, 6]
+
+
+def test_a_file_that_says_who_was_sent_to_only_by_its_dates_or_ticks_is_not_all_contacted():
+    """With no column called status every row counted as contacted: the people with no date sent, the FALSE under
+    "Emailed", the "Open - Not Contacted" of a CRM. The preview gave no hint, and an import can't be undone."""
+    rows, skipped, _ = _parse("Email,Date sent\na@example.org,2026-12-01\nb@example.org,\nc@example.org,21 Dec 2026\n",
+                              default_channel="email")
+    assert [r["identifiers"]["email"] for r in rows] == ["a@example.org", "c@example.org"] and skipped[0]["line"] == 3
+    for header in ("Emailed", "Email Sent", "Messaged?", "Reached out"):
+        rows, skipped, _ = _parse(f"Email,{header}\na@example.org,TRUE\nb@example.org,FALSE\nc@example.org,\n",
+                                  default_channel="email")
+        assert [r["identifiers"]["email"] for r in rows] == ["a@example.org"] and len(skipped) == 2, header
+    rows, skipped, tally = _parse("Email,Lead Status\na@example.org,Open - Not Contacted\nb@example.org,New\n"
+                                  "c@example.org,Working - Contacted\nd@example.org,Unqualified\n", default_channel="email")
+    assert [r["identifiers"]["email"] for r in rows] == ["c@example.org"] and len(skipped) == 3
+    assert tally["Working - Contacted"] == ["sent", 1] and tally["New"] == ["left out", 1]
+    # a plain list with a date on some rows only: the rows without one are left out; with none at all, every row counts
+    rows, skipped, _ = _parse("Email,Date\na@example.org,2026-12-01\nb@example.org,\n", default_channel="email")
+    assert len(rows) == 1 and "no date in this row" in skipped[0]["reason"]
+    rows, skipped, _ = _parse("Email,Date\na@example.org,\nb@example.org,\n", default_channel="email")
+    assert len(rows) == 2 and skipped == []
+
+
+def test_a_column_of_addresses_or_profiles_is_read_whatever_it_is_called(reg):
+    """Person Linkedin Url, Emails, Business Email, E-Mail-Adresse and X (Twitter) were not read. The row went in by
+    its name or its one address, and a teammate claiming by the profile or the other address was granted."""
+    text = ("First Name,Last Name,Company Name for Emails,Emails,Person Linkedin Url,X (Twitter),Phone\n"
+            "Asha,Rao,Example Health,asha.rao@example.org; asha@personal.example.org,http://www.linkedin.com/in/asha-rao-example,@asha_builds,555\n"
+            "Emeka,Obi,Example Bio,emeka.obi@example.org,,https://x.com/emeka_example,\n")
+    report = {}
+    from oneknock.importer import parse_csv
+    rows, skipped = parse_csv(text.encode(), "email", "alice", report=report)
+    assert rows[0]["identifiers"] == {"email": "asha.rao@example.org", "linkedin": "http://www.linkedin.com/in/asha-rao-example",
+                                      "x": "@asha_builds", "name": "Asha Rao", "org": "Example Health"}
+    assert rows[0]["also"] == ["asha@personal.example.org"] and rows[1]["identifiers"]["x"] == "https://x.com/emeka_example"
+    read = {c["name"]: c["read"] for c in report["columns"]}
+    assert read["Emails"] == "an email address" and read["Person Linkedin Url"] == "a LinkedIn profile"
+    assert read["X (Twitter)"] == "an X handle" and read["Phone"] is None and report["weak_only"] == 0
+    for r in rows:
+        r.pop("line")
+    assert reg.import_rows("alice", rows, apply=True)["summary"] == {"imported": 2}
+    for ids in ({"linkedin": "in/asha-rao-example"}, {"email": "asha@personal.example.org"}, {"x": "asha_builds"}):
+        assert reg.claim("bob", ids, "email")["outcome"] == "taken", ids
+    for header in ("Business Email", "E-Mail-Adresse", "Correo", "Kontakt"):       # by name, or by what is in it
+        rows, _, _ = _parse(f"Name,{header}\nAsha,asha.rao@example.org\nEmeka,emeka.obi@example.org\n", default_channel="email")
+        assert [r["identifiers"]["email"] for r in rows] == ["asha.rao@example.org", "emeka.obi@example.org"], header
+    # rows with a name and nothing else can't be matched on: the report counts them
+    report = {}
+    parse_csv(b"Name,Company\nAsha Rao,Example\n", "email", "alice", report=report)
+    assert report["weak_only"] == 1
+
+
+def test_a_word_in_a_profile_column_is_never_somebodys_profile(reg):
+    """"connected", "sent", "dm" or "n" under LinkedIn or X was taken as a profile, and every row sharing the word
+    became one record. One of them saying stop then stopped the others."""
+    text = ("Email,LinkedIn,X\na@example.org,connected,dm\nb@example.org,connected,sent\nc@example.org,sent,n\n"
+            "d@example.org,,\n")
+    rows, skipped, _ = _parse(text, default_channel="email", default_owner="alice")
+    assert [(r["identifiers"]["email"], r["identifiers"]["linkedin"], r["identifiers"]["x"]) for r in rows] == [
+        ("a@example.org", "", ""), ("b@example.org", "", ""), ("c@example.org", "", "")]
+    assert [s["line"] for s in skipped] == [5]              # the columns are about sending, and that row says nothing
+    for r in rows:
+        r.pop("line")
+    assert reg.import_rows("alice", rows, apply=True)["summary"] == {"imported": 3} and reg.stats()["people"] == 3
+    # among real profiles, a word is left out of the row and said so
+    rows, _, _ = _parse("Email,LinkedIn\na@example.org,https://www.linkedin.com/in/a-example\nb@example.org,pending\n",
+                        default_channel="email")
+    assert rows[1]["identifiers"]["linkedin"] == "" and "is not a profile" in rows[1]["warnings"][0]
+    # handles written without the @ are handles where the column plainly lists handles
+    rows, _, _ = _parse("Email,Twitter\na@example.org,asha_builds\nb@example.org,emeka_ex\n", default_channel="x")
+    assert [r["identifiers"]["x"] for r in rows] == ["asha_builds", "emeka_ex"]
+    # an organisation's handle on its people's rows is nobody's
+    rows, _, _ = _parse("Email,X\na@example.org,@examplehealth\nb@example.org,@examplehealth\nc@example.org,@chen_w\n",
+                        default_channel="email")
+    assert [r["identifiers"]["x"] for r in rows] == ["", "", "@chen_w"] and "organisation" in rows[0]["warnings"][0]
+
+
+def test_a_quote_that_never_closes_is_an_error_and_a_title_line_is_not_the_header():
+    """One cell starting with a quotation mark and never ending took the rest of a thousand-row file into itself:
+    three people were imported, nothing was reported, and the others read as free."""
+    text = "email,note\na@example.org,fine\nb@example.org,\"said hi\n" + "".join(
+        f"p{i}@example.org,ok\n" for i in range(50))
+    with pytest.raises(ValueError, match="line 3: a quotation mark is opened and never closed"):
+        _parse(text, default_channel="email")
+    rows, _, _ = _parse('email,note\na@example.org,"two\nlines"\nb@example.org,ok\n', default_channel="email")
+    assert len(rows) == 2                                    # a note with a line break in it is fine
+    # the header is the line that names the most columns, not the first with a familiar word in it
+    rows, skipped, _ = _parse("To,all founders\nEmail,Name,Status\na@example.org,Asha,sent\nb@example.org,Ben,not sent\n",
+                              default_channel="email")
+    assert [r["identifiers"]["email"] for r in rows] == ["a@example.org"] and [s["line"] for s in skipped] == [4]
+    rows, _, _ = _parse("LinkedIn\nFirst Name,Last Name,Email\nAsha,Rao,a@example.org\nAsha,Menon,m@example.org\n",
+                        default_channel="linkedin")
+    assert [(r["identifiers"]["name"], r["identifiers"]["linkedin"]) for r in rows] == [("Asha Rao", ""), ("Asha Menon", "")]
+
+
+def test_smaller_things_other_tools_write():
+    # whether an address was verified is not whether a message went out
+    rows, skipped, _ = _parse("Email,Email Status\na@example.org,Verified\nb@example.org,Unavailable\n", default_channel="email")
+    assert len(rows) == 2 and skipped == []
+    # a postal address, a company page and a sales link are nobody's identifier, and no reason to refuse the row
+    rows, _, _ = _parse("Name,Company,Address,URL\nAsha Rao,Example,12 Example Street,https://www.linkedin.com/company/example\n"
+                        "Ben Okoro,Example,14 Example Street,https://www.linkedin.com/sales/lead/ABC\n", default_channel="other")
+    assert [r["identifiers"] for r in rows] == [
+        {"email": "", "linkedin": "", "x": "", "name": "Asha Rao", "org": "Example"},
+        {"email": "", "linkedin": "", "x": "", "name": "Ben Okoro", "org": "Example"}]
+    # channels as people write them
+    rows, _, _ = _parse("Email,Channel\na@example.org,Twitter\nb@example.org,LinkedIn DM\nc@example.org,E-mail\n"
+                        "d@example.org,Phone\ne@example.org,X\nf@example.org,\n", default_channel="email")
+    assert [r["channel"] for r in rows] == ["x", "linkedin", "email", "other", "x", "email"]
+    # a time with PM, and statuses that end in their answer
+    rows, skipped, tally = _parse("Email,Status,Sent at\na@example.org,Sent: no,\nb@example.org,Sent: yes,2026-12-21 10:30 PM\n"
+                                  "c@example.org,Do not email,\nd@example.org,Unsub,\ne@example.org,emailsUnsubscribed,\n"
+                                  "f@example.org,Do not contact until January,\n", default_channel="email")
+    assert [(r["identifiers"]["email"], r.get("stop", False), r["sent_at"]) for r in rows] == [
+        ("b@example.org", False, "2026-12-21T22:30:00"), ("c@example.org", True, None), ("d@example.org", True, None),
+        ("e@example.org", True, None), ("f@example.org", True, None)]
+    assert [s["line"] for s in skipped] == [2]
+    # many different statuses are counted without comparing each with every other
+    import time
+    text = "Email,Status\n" + "".join(f"p{i}@example.org,state number {i}\n" for i in range(20000))
+    began = time.perf_counter()
+    rows, skipped, tally = _parse(text, default_channel="email")
+    assert len(tally) == 20000 and len(skipped) == 20000 and time.perf_counter() - began < 5
+
+
+def test_a_no_for_one_channel_does_not_undo_a_yes_for_another():
+    rows, skipped, _ = _parse("Email,Email Sent,LinkedIn Sent\na@example.org,FALSE,TRUE\nb@example.org,TRUE,FALSE\n"
+                              "c@example.org,FALSE,FALSE\nd@example.org,,2026-12-01\n", default_channel="other")
+    assert [(r["identifiers"]["email"], r["channel"], r["sent_at"]) for r in rows] == [
+        ("a@example.org", "linkedin", None), ("b@example.org", "email", None), ("d@example.org", "linkedin", "2026-12-01")]
+    assert [s["line"] for s in skipped] == [4]
+    # but a no that is about the message as such does
+    rows, skipped, _ = _parse("Email,Sent?,LinkedIn Sent\na@example.org,no,TRUE\n", default_channel="other")
+    assert rows == [] and "'Sent?' column says 'no'" in skipped[0]["reason"]
+
+
+def test_an_opt_out_row_does_everything_stop_does(reg):
+    """A row that said "unsubscribed" kept less than the Said stop button: hints stayed on somebody already on do not
+    contact, a name-only row made a new record each time, and the look-alike keys were not kept, so the +tag address
+    and the name of somebody who said stop were granted without a question."""
+    stop = lambda ids: {"identifiers": ids, "owner": "alice", "channel": "email", "stop": True}       # noqa: E731
+    who = {"email": "asha.rao@example.org", "name": "Asha Rao", "org": "Example Health"}
+    out = reg.import_rows("alice", [stop(who), stop({"name": "Dana Silva", "org": "Mock Bio"}),
+                                    stop({"email": "not an address", "x": "@ben_ok"})], apply=True)
+    assert out["summary"] == {"do_not_contact": 3} and "not usable and left out: email" in out["rows"][2]["notes"][0]
+    assert reg.claim("bob", {"email": "asha.rao+news@example.org"}, "email")["outcome"] == "possible_match"
+    assert reg.claim("bob", {"name": "Asha Rao", "org": "Example Health", "x": "@asha_new"}, "x")["outcome"] == "possible_match"
+    before = reg.stats()["people"]
+    again = reg.import_rows("alice", [stop({**who, "linkedin": "in/asha-rao-example"}),
+                                      stop({"name": "Dana Silva", "org": "Mock Bio"})], apply=True)
+    assert again["summary"] == {"do_not_contact": 2} and reg.stats()["people"] == before         # nobody added twice
+    rows = list(reg.export())
+    assert all(cell in ("email", "x", "linkedin", "name", "email | name", "email | linkedin | name") or "•" not in cell
+               for row in rows[1:] if row[3] == "do_not_contact" for cell in [row[2]]), rows
+    assert not any("•" in row[2] for row in rows[1:] if row[3] == "do_not_contact")           # no hint of them, still
+    # a record number too long to be one is that row's mistake, not the whole file's
+    out = reg.import_rows("alice", [{"identifiers": {"email": "x@example.org"}, "owner": "alice", "channel": "email",
+                                     "same_as": "9" * 23}, {"identifiers": {"email": "y@example.org"}, "owner": "alice",
+                                                            "channel": "email"}], apply=True)
+    assert out["summary"] == {"invalid": 1, "imported": 1}

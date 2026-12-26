@@ -762,3 +762,101 @@ def test_search_finds_a_person_the_way_the_list_and_people_write_them(reg):
     for wrong in ("x; DROP", 7, ["a"]):
         with pytest.raises(Invalid):
             reg.events(10, action=wrong)
+
+
+# ---- a second independent review of the rules
+
+def test_undo_takes_back_one_thing_and_never_a_teammates_message(reg, clock):
+    """Sent, a follow-up five minutes later, then undo: both messages were erased and the person was a claim again,
+    for a teammate to be granted three days on. And where the record also held a teammate's message (two records
+    that turned out to be one), undo left a plain claim over somebody who had heard from us."""
+    pid = reg.claim("alice", ASHA, "email")["person"]["person_id"]
+    reg.sent("alice", pid)
+    clock.forward(0.05)
+    reg.sent("alice", pid, note="follow-up")
+    first = reg.unsend("alice", pid)
+    assert first["outcome"] == "undone" and first["person"]["state"] == "sent"        # the follow-up went, not the message
+    second = reg.unsend("alice", pid)
+    assert second["outcome"] == "undone" and second["person"]["state"] == "claimed"
+    # two records, two operators, one person: bob has written to them, alice has just marked hers sent by mistake
+    reg.claim("bob", {"linkedin": "in/gita-menon-example"}, "linkedin")
+    reg.sent("bob", 2)
+    reg.claim("alice", {"x": "@example_gita"}, "x")
+    reg.sent("alice", 3)
+    joined = reg.claim("alice", {"x": "@example_gita", "linkedin": "in/gita-menon-example"}, "x")
+    assert joined["double_hold"] and joined["person"]["state"] == "sent"
+    kept = joined["person"]["owner"]
+    other = "bob" if kept == "alice" else "alice"
+    if kept == "alice":
+        out = reg.unsend("alice", joined["person"]["person_id"])
+        assert out["outcome"] == "undone" and out["person"]["state"] == "sent" and out["person"]["owner"] == "bob"
+    clock.forward(100)
+    assert reg.claim("carol", {"linkedin": "in/gita-menon-example"}, "email")["outcome"] == "taken", other
+
+
+def test_undo_still_works_after_the_record_was_joined_with_another(reg, clock):
+    """The moment "sent" was pressed was looked up under the record's old number, so one minute after pressing, an
+    undo was refused as too late."""
+    reg.claim("alice", {"email": "asha.rao@example.org"}, "email")
+    reg.claim("alice", {"linkedin": "in/asha-rao-example"}, "linkedin")
+    reg.sent("alice", 2)
+    clock.forward(0.02)
+    joined = reg.claim("alice", {"email": "asha.rao@example.org", "linkedin": "in/asha-rao-example"}, "email")
+    pid = joined["person"]["person_id"]
+    assert joined["person"]["state"] == "sent" and "undo_until" in joined["person"]
+    assert reg.unsend("alice", pid)["outcome"] == "undone"
+    # history has no such moment: an imported message is never undone, however fresh
+    reg.import_rows("alice", [{"identifiers": {"x": "@example_gita"}, "owner": "alice", "channel": "x"}], apply=True)
+    assert "undo_until" not in reg.people(q="@example_gita")[0]
+
+
+def test_taking_up_a_lapsed_claim_asks_what_claiming_by_address_would_ask(reg, clock):
+    """While Alice's claim was lapsed, somebody with the same address but for a +tag said stop. Claiming again by
+    the address asks whether they are the same person. "Claim again" from the list did not, and granted."""
+    who = {"email": "asha.rao@example.org", "name": "Asha Rao", "org": "Example Health"}
+    pid = reg.claim("alice", who, "email", ttl_hours=1)["person"]["person_id"]
+    clock.forward(2)
+    reg.suppress("bob", raw={"email": "asha.rao+news@example.org"})
+    assert reg.claim("alice", who, "email")["outcome"] == "possible_match"
+    out = reg.renew("alice", pid)
+    assert out["outcome"] == "possible_match" and out["matches"][0]["state"] == "do_not_contact"
+    assert [p["state"] for p in reg.people() if p["person_id"] == pid] == ["expired"]   # nothing was reserved
+    # with no look-alike, or one already ruled a different person, it is simply taken up again
+    other = reg.claim("alice", {"email": "emeka.obi@example.org"}, "email", ttl_hours=1)["person"]["person_id"]
+    clock.forward(2)
+    assert reg.renew("alice", other)["outcome"] == "granted"
+    assert reg.claim("alice", who, "email", override_weak=True)["outcome"] == "granted"
+    clock.forward(100)
+    assert reg.renew("alice", pid)["outcome"] == "granted"
+
+
+def test_erasing_old_labels_is_quick_and_a_note_does_not_outlive_a_join_with_somebody_who_said_stop(reg, clock):
+    import time
+    with reg._tx() as c:        # twenty thousand people, the quick way
+        c.executemany("INSERT INTO persons(id, label, created_at) VALUES (?, ?, ?)",
+                      [(i, f"Person {i}", clock() - 9e6) for i in range(1, 20001)])
+        c.executemany("INSERT INTO aliases(person_id, kind, fp, strong, hint, created_at) VALUES (?, 'email', ?, 1, 'p•••@example.org', 0)",
+                      [(i, f"fp{i}") for i in range(1, 20001)])
+        c.executemany("INSERT INTO touches(person_id, owner, channel, note, at) VALUES (?, 'alice', 'email', 'a note', 0)",
+                      [(i,) for i in range(1, 20001)])
+    began = time.perf_counter()
+    assert reg.scrub(30) == 20000
+    assert time.perf_counter() - began < 5              # it took 18 seconds, with the write lock held throughout
+    with reg._tx(write=False) as c:
+        assert c.execute("SELECT COUNT(*) n FROM persons WHERE label IS NOT NULL").fetchone()["n"] == 0
+        assert c.execute("SELECT COUNT(*) n FROM aliases WHERE hint IS NOT NULL").fetchone()["n"] == 0
+        assert c.execute("SELECT COUNT(*) n FROM touches WHERE note IS NOT NULL").fetchone()["n"] == 0
+    a = reg.claim("alice", {"email": "note@example.org"}, "email")["person"]["person_id"]
+    reg.sent("alice", a, note="met at the conference")
+    reg.suppress("bob", raw={"linkedin": "in/note-example"})
+    reg.claim("carol", {"email": "note@example.org", "linkedin": "in/note-example"}, "email")
+    with reg._tx(write=False) as c:
+        assert [r["note"] for r in c.execute("SELECT note FROM touches WHERE note IS NOT NULL")] == []
+
+
+def test_saying_stop_twice_by_name_adds_nobody(reg):
+    who = {"name": "Dana Silva", "org": "Mock Bio"}
+    first = reg.suppress("alice", raw=who)["person"]["person_id"]
+    assert reg.suppress("bob", raw=who)["person"]["person_id"] == first and reg.stats()["people"] == 1
+    assert reg.claim("carol", who, "email")["outcome"] == "possible_match"        # and a claim by that name is still asked
+    assert reg.suppress("bob", raw={**who, "email": "dana@example.org"})["person"]["person_id"] != first    # an address is its own record

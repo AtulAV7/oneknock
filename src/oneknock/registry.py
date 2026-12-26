@@ -59,7 +59,8 @@ CREATE TABLE IF NOT EXISTS holds(
   state TEXT NOT NULL CHECK (state IN ('claimed', 'sent')),
   claimed_at REAL NOT NULL,
   expires_at REAL,
-  sent_at REAL);
+  sent_at REAL,
+  pressed_at REAL);                              -- when "sent" was recorded by hand: what an undo goes by
 CREATE TABLE IF NOT EXISTS touches(
   id INTEGER PRIMARY KEY, person_id INTEGER NOT NULL, owner TEXT NOT NULL, channel TEXT NOT NULL,
   note TEXT, at REAL NOT NULL);
@@ -75,6 +76,7 @@ CREATE INDEX IF NOT EXISTS holds_owner ON holds(owner);
 CREATE INDEX IF NOT EXISTS holds_state ON holds(state, expires_at);
 CREATE INDEX IF NOT EXISTS persons_dnc ON persons(id) WHERE dnc = 1;
 CREATE INDEX IF NOT EXISTS events_double ON events(id) WHERE action = 'double_hold';
+CREATE INDEX IF NOT EXISTS touches_person ON touches(person_id);
 """
 
 # How each state the dashboard filters by reads in SQL. It must say exactly what _view() says.
@@ -272,7 +274,8 @@ class Store:
 
 
 class Registry(Store):
-    COLUMNS = (("distinct_pairs", "kinds", "ALTER TABLE distinct_pairs ADD COLUMN kinds TEXT NOT NULL DEFAULT '*'"),)
+    COLUMNS = (("distinct_pairs", "kinds", "ALTER TABLE distinct_pairs ADD COLUMN kinds TEXT NOT NULL DEFAULT '*'"),
+               ("holds", "pressed_at", "ALTER TABLE holds ADD COLUMN pressed_at REAL"))
 
     def __init__(self, path, pepper: str | None = None, clock=time.time, max_bytes: int | None = None,
                  check_pepper: bool = True, create: bool = True):
@@ -366,14 +369,12 @@ class Registry(Store):
 
     @staticmethod
     def _undo_until(c, pid: int, h, now: float) -> float | None:
-        """Until when the holder may take this "sent" back, or None. Only what `sent` itself recorded, at that
-        moment, can be: imported history is dated by its file and stays, and so does a follow-up."""
-        if now - h["sent_at"] > UNDO_MINUTES * 60 or now < h["sent_at"]:
+        """Until when the holder may take this "sent" back, or None. Only what `sent` itself recorded can be, and
+        the hold says when that was: imported history has no such moment, and stays."""
+        pressed = h["pressed_at"]
+        if pressed is None or not 0 <= now - pressed <= UNDO_MINUTES * 60:
             return None
-        pressed = any(json.loads(e["detail"] or "{}").get("first") for e in c.execute(
-            "SELECT detail FROM events WHERE person_id = ? AND actor = ? AND action = 'sent' AND at = ?",
-            (pid, h["owner"], h["sent_at"])))
-        return h["sent_at"] + UNDO_MINUTES * 60 if pressed else None
+        return pressed + UNDO_MINUTES * 60
 
     @staticmethod
     def _blocked(view: dict, owner: str | None) -> bool:
@@ -415,9 +416,9 @@ class Registry(Store):
                 if lose and lose["owner"] == keep["owner"] and keep["state"] == lose["state"] == "claimed":
                     expires = max(expires, lose["expires_at"])     # the holder was promised the later of the two
                 c.execute("DELETE FROM holds WHERE person_id IN (?, ?)", (target, other))
-                c.execute("INSERT INTO holds(person_id, owner, channel, state, claimed_at, expires_at, sent_at) "
-                          "VALUES (?,?,?,?,?,?,?)", (target, keep["owner"], keep["channel"], keep["state"],
-                                                     keep["claimed_at"], expires, keep["sent_at"]))
+                c.execute("INSERT INTO holds(person_id, owner, channel, state, claimed_at, expires_at, sent_at, pressed_at) "
+                          "VALUES (?,?,?,?,?,?,?,?)", (target, keep["owner"], keep["channel"], keep["state"],
+                                                       keep["claimed_at"], expires, keep["sent_at"], keep["pressed_at"]))
             c.execute("UPDATE touches SET person_id = ? WHERE person_id = ?", (target, other))
             c.execute("DELETE FROM distinct_pairs WHERE a = ? OR b = ?", (other, other))
             o = c.execute("SELECT label, dnc FROM persons WHERE id = ?", (other,)).fetchone()
@@ -430,6 +431,7 @@ class Registry(Store):
             c.execute("DELETE FROM holds WHERE person_id = ? AND state = 'claimed'", (target,))
             c.execute("UPDATE persons SET label = NULL WHERE id = ?", (target,))
             c.execute("UPDATE aliases SET hint = NULL WHERE person_id = ?", (target,))
+            c.execute("UPDATE touches SET note = NULL WHERE person_id = ? AND note NOT LIKE 'imported by %'", (target,))
         return target
 
     def _lookalikes(self, c, pid: int | None, weak: dict[int, set[str]], now: float) -> list[dict]:
@@ -645,10 +647,11 @@ class Registry(Store):
                     self._attach(c, pid, self._aliases(raw)[0], now)
             first = v["state"] != "sent"        # the record shows the channel the first message went out on
             c.execute("UPDATE holds SET state = 'sent', sent_at = COALESCE(sent_at, ?), expires_at = NULL, "
-                      "channel = CASE WHEN ? THEN ? ELSE channel END WHERE person_id = ?", (now, first, ch, pid))
+                      "pressed_at = CASE WHEN ? THEN ? ELSE pressed_at END, "
+                      "channel = CASE WHEN ? THEN ? ELSE channel END WHERE person_id = ?", (now, first, now, first, ch, pid))
             c.execute("INSERT INTO touches(person_id, owner, channel, note, at) VALUES (?,?,?,?,?)",
                       (pid, owner, ch, note, now))
-            self._event(c, now, owner, "sent", pid, channel=ch, **({"first": True} if first else {}))
+            self._event(c, now, owner, "sent", pid, channel=ch)
             return {"outcome": "recorded", "person": self._view(c, pid, now)}
 
     def unsend(self, owner: str, person_id: int | None = None) -> dict:
@@ -657,8 +660,12 @@ class Registry(Store):
         Only by whoever recorded it, and only for UNDO_MINUTES. The person is held again as an unused claim, so
         nobody else is let in by the correction. After that a record of a message stays for good: it is what tells
         the rest of the team this person has heard from us.
-          undone       the record is a claim again
-          too_late     it was recorded longer ago than that
+
+        It takes back one thing. If a follow-up was recorded since, that is what goes and the first message stays.
+        If the record also holds somebody else's message (two records that turned out to be one person), the
+        person stays contacted, by them.
+          undone       taken back; `person` shows what the record says now
+          too_late     it was recorded longer ago than that, or by an import
           not_yours    somebody else's, or nothing was recorded as sent
         """
         owner, person_id = clean_owner(owner), _record(person_id)
@@ -673,10 +680,23 @@ class Registry(Store):
                 return {"outcome": "do_not_contact" if v["state"] == "do_not_contact" else "not_yours", "person": v}
             if not v.get("undo_until"):
                 return {"outcome": "too_late", "person": v}
-            c.execute("UPDATE holds SET state = 'claimed', sent_at = NULL, expires_at = ? WHERE person_id = ?",
-                      (now + DEFAULT_TTL_HOURS * 3600, pid))
-            c.execute("DELETE FROM touches WHERE person_id = ? AND owner = ? AND at >= ?", (pid, owner, h["sent_at"]))
-            self._event(c, now, owner, "unsent", pid)
+            mine = c.execute("SELECT id FROM touches WHERE person_id = ? AND owner = ? AND at >= ? ORDER BY at, id",
+                             (pid, owner, h["pressed_at"])).fetchall()
+            if len(mine) > 1:           # a follow-up since: only that is taken back
+                c.execute("DELETE FROM touches WHERE id = ?", (mine[-1]["id"],))
+                self._event(c, now, owner, "unsent", pid, follow_up=True)
+                return {"outcome": "undone", "person": self._view(c, pid, now)}
+            c.execute("DELETE FROM touches WHERE person_id = ? AND owner = ? AND at >= ?", (pid, owner, h["pressed_at"]))
+            other = c.execute("SELECT owner, channel, at FROM touches WHERE person_id = ? AND owner != ? "
+                              "ORDER BY at DESC, id DESC LIMIT 1", (pid, owner)).fetchone()
+            if other:                   # somebody else's message is on this record: they have heard from us
+                c.execute("UPDATE holds SET owner = ?, channel = ?, sent_at = ?, pressed_at = NULL WHERE person_id = ?",
+                          (other["owner"], other["channel"], other["at"], pid))
+                self._event(c, now, owner, "unsent", pid, now_held_by=other["owner"])
+            else:
+                c.execute("UPDATE holds SET state = 'claimed', sent_at = NULL, pressed_at = NULL, expires_at = ? "
+                          "WHERE person_id = ?", (now + DEFAULT_TTL_HOURS * 3600, pid))
+                self._event(c, now, owner, "unsent", pid)
             return {"outcome": "undone", "person": self._view(c, pid, now)}
 
     def renew(self, owner: str, person_id: int | None = None, ttl_hours: float = DEFAULT_TTL_HOURS) -> dict:
@@ -684,6 +704,8 @@ class Registry(Store):
         no address to type a second time. Only your own claim: anybody else is claimed by their identifiers, so the
         look-alike check runs.
           granted            yours again, for `ttl_hours`
+          possible_match     a look-alike turned up while the claim was lapsed; nothing is reserved. Claim them by
+                             their identifiers, where that question can be answered
           already_contacted  you have recorded a message to them
           not_yours          somebody else holds them now, or you never did
           do_not_contact     they said stop in the meantime
@@ -703,6 +725,17 @@ class Registry(Store):
                 return {"outcome": "not_yours", "person": v}
             if v["state"] == "sent":
                 return {"outcome": "already_contacted", "person": v}
+            if v["state"] == "expired":
+                # While the claim was lapsed a look-alike may have been claimed, contacted or stopped. A claim by
+                # identifiers would ask about them, so this asks too: the answer is given by claiming that way.
+                weak: dict[int, set[str]] = {}
+                for a in c.execute("SELECT kind, fp FROM aliases WHERE person_id = ? AND strong = 0", (pid,)).fetchall():
+                    for o in c.execute("SELECT person_id FROM aliases WHERE fp = ? AND strong = 0 AND person_id != ?",
+                                       (a["fp"], pid)):
+                        weak.setdefault(o["person_id"], set()).add(a["kind"])
+                risky = [dict(m, match="weak") for m in self._lookalikes(c, pid, weak, now) if m["state"] in _RISKY]
+                if risky:
+                    return {"outcome": "possible_match", "person": None, "matches": risky}
             c.execute("UPDATE holds SET expires_at = MAX(expires_at, ?) WHERE person_id = ?", (now + ttl_hours * 3600, pid))
             self._event(c, now, owner, "claim:granted", pid, channel=v["channel"], renewed=True)
             return {"outcome": "granted", "person": self._view(c, pid, now)}
@@ -741,11 +774,8 @@ class Registry(Store):
                     pid = self._merge(c, sorted(strong), actor, now)
                 elif strong:
                     pid = next(iter(strong))
-                else:       # the caller's own name-only record, if that is what the name finds; else a new record
-                    if len(_weak) > MAX_LOOKALIKES:
-                        pid = None
-                    else:
-                        pid = self._same_record(c, None, fps, self._lookalikes(c, None, _weak, now), actor)
+                else:
+                    pid = self._named(c, fps, _weak, actor, now)
                     if pid is None:
                         pid = c.execute("INSERT INTO persons(created_at) VALUES (?)", (now,)).lastrowid
                 # every key, the look-alike ones too: the +tag address and the name of somebody who said stop must
@@ -755,6 +785,18 @@ class Registry(Store):
             out = {"outcome": "suppressed", "person": self._view(c, pid, now)}
         self._settle()
         return out
+
+    def _named(self, c, fps, weak: dict, actor: str, now: float) -> int | None:
+        """For "stop" given by name and organisation alone: the record to put it on, if there is one already. That
+        is one this very name has stopped before (so saying it twice adds nobody), or else the caller's own
+        name-only record."""
+        if len(weak) > MAX_LOOKALIKES or any(a.strong for a, _ in fps):
+            return None
+        for w in sorted(weak):
+            r = c.execute("SELECT dnc FROM persons WHERE id = ? AND merged_into IS NULL", (w,)).fetchone()
+            if r and r["dnc"] and not c.execute("SELECT 1 FROM aliases WHERE person_id = ? AND strong = 1", (w,)).fetchone():
+                return w
+        return self._same_record(c, None, fps, self._lookalikes(c, None, weak, now), actor)
 
     def _stop(self, c, actor: str, pid: int, now: float) -> None:
         c.execute("UPDATE persons SET dnc = 1, label = NULL WHERE id = ?", (pid,))
@@ -812,23 +854,42 @@ class Registry(Store):
         out = self._import_row(c, actor, row, now, notes)
         return dict(out, notes=notes) if notes and out["outcome"] != "invalid" else out
 
+    def _with_others(self, fps: list, row: dict) -> list:
+        """The row's identifiers together with the person's other addresses, if the file listed several ("also").
+        Given together they are one person, so a later claim by any of them finds the record."""
+        seen = {fp for _, fp in fps}
+        for extra in (row.get("also") or [])[:5] if isinstance(row.get("also"), list) else []:
+            for a in identify({"email": extra})[0] if isinstance(extra, str) else []:
+                fp = fingerprint(a, self.pepper)
+                if fp not in seen:
+                    seen.add(fp)
+                    fps.append((a, fp))
+        return fps
+
     def _import_row(self, c, actor: str, row: dict, now: float, notes: list[str]) -> dict:
         if row.get("stop") is True:                 # the file says they asked not to be contacted
             try:
-                fps, _ = self._aliases(row.get("identifiers") or {})
+                fps, ignored = self._aliases(row.get("identifiers") or {})
             except Invalid as e:
                 return {"outcome": "invalid", "reason": str(e)}
-            strong, _weak = self._matches(c, fps)
+            if ignored:
+                notes.append("not usable and left out: " + ", ".join(ignored))
+            fps = self._with_others(fps, row)
+            strong, weak = self._matches(c, fps)
             if len(strong) > 1:
                 return {"outcome": "review", "reason": "these identifiers belong to two existing records",
                         "matches": [self._view(c, p, now) for p in sorted(strong)]}
-            pid = next(iter(strong)) if strong else None
+            pid = next(iter(strong)) if strong else self._named(c, fps, weak, actor, now)
             if pid is None:
                 pid = c.execute("INSERT INTO persons(created_at) VALUES (?)", (now,)).lastrowid
             new = not c.execute("SELECT dnc FROM persons WHERE id = ?", (pid,)).fetchone()["dnc"]
-            self._attach(c, pid, [(a, fp) for a, fp in fps if a.strong] or fps, now)
+            # every key, the look-alike ones too, as `suppress` does: the +tag address and the name of somebody
+            # who said stop must raise the question for the next person who claims them
+            self._attach(c, pid, fps, now)
             if new:
                 self._stop(c, actor, pid, now)
+            else:
+                c.execute("UPDATE aliases SET hint = NULL WHERE person_id = ?", (pid,))      # no hint of them, still
             return {"outcome": "do_not_contact", "person_id": pid, "recorded": new}
         try:
             owner = clean_owner(row.get("owner") or "")
@@ -836,6 +897,7 @@ class Registry(Store):
             fps, ignored = self._aliases(row.get("identifiers") or {}, strict=True)
             if ignored:                # only a name without an organisation gets this far
                 notes.append("not usable and left out: " + ", ".join(ignored))
+            fps = self._with_others(fps, row)
             at = now
             if row.get("sent_at"):
                 try:
@@ -865,7 +927,7 @@ class Registry(Store):
         if row.get("same_as"):                     # a person reviewed this row and said which record it is
             try:
                 target = self._resolve(c, int(row["same_as"]))
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):      # not a number, or one no record could have
                 target = None
             if target is None:
                 return {"outcome": "invalid", "reason": "same_as names a record that doesn't exist"}
@@ -1032,14 +1094,15 @@ class Registry(Store):
         """Retention: erase labels and hints of people first seen more than N days ago. Fingerprints stay, so the
         no-second-knock rule keeps working without the registry knowing who anyone is."""
         cutoff = self.clock() - older_than_days * 86400
-        with self._tx() as c:
-            ids = [r["id"] for r in c.execute("SELECT id FROM persons WHERE created_at < ?", (cutoff,))]
-            for pid in ids:
-                c.execute("UPDATE persons SET label = NULL WHERE id = ?", (pid,))
-                c.execute("UPDATE aliases SET hint = NULL WHERE person_id = ?", (pid,))
-                c.execute("UPDATE touches SET note = NULL WHERE person_id = ? AND note NOT LIKE 'imported by %'", (pid,))
+        old = "(SELECT id FROM persons WHERE created_at < ?)"
+        with self._tx() as c:       # one statement each: person by person it held the write lock for minutes
+            n = c.execute("SELECT COUNT(*) n FROM persons WHERE created_at < ?", (cutoff,)).fetchone()["n"]
+            c.execute("UPDATE persons SET label = NULL WHERE created_at < ? AND label IS NOT NULL", (cutoff,))
+            c.execute(f"UPDATE aliases SET hint = NULL WHERE hint IS NOT NULL AND person_id IN {old}", (cutoff,))
+            c.execute(f"UPDATE touches SET note = NULL WHERE note IS NOT NULL AND note NOT LIKE 'imported by %' "
+                      f"AND person_id IN {old}", (cutoff,))
         self._settle()
-        return len(ids)
+        return n
 
     def forget(self, owner: str, name: str = "former member"):
         """Take a person who left the service out of the history. What they held stays held."""

@@ -1,38 +1,45 @@
 """Read a CSV of past outreach into rows the registry can import.
 
-Columns are matched by name, case and punctuation ignored. Any of these work (the first one a file has is used):
+A column is recognised by its name and by what is in it. Case and punctuation in names are ignored.
 
-  email      email, e-mail address, email id, work email, mail, to, recipient, address
-  linkedin   linkedin, linkedin url, linkedin profile, profile, profile url
-  x          x, twitter, x handle, twitter handle, x url, handle
+  email      email, e-mail address, email id, work email, emails, mail, to, recipient: any name with "email" in it,
+             and any column whose cells are addresses. A cell with several addresses gives them all
+  linkedin   linkedin, linkedin url, person linkedin url, profile: any name with "linkedin" in it
+  x          x, twitter, x (twitter), x handle, twitter handle, handle
   (either)   url, link: a LinkedIn or X profile link is recognised by what it says; any other link is ignored
   name       name, full name, contact name (or first name + last name)
   org        org, organisation, organization, company, company name, employer, account name
   channel    channel                    (or pass a default for the whole file)
   owner      owner, operator, sender, sent by    (or pass a default for the whole file)
-  status     status, stage              rows are imported only if this says they were contacted
-  sent_at    sent at, date sent, sent, contacted, connected on, date, at
-                                        a date or date-time; a date inside the status ("emailed 2026-12-21") works.
-                                        A column of yes and no ("Sent?") is read as that: only the yes rows count
+  status     status, stage, lead status: any name ending in "status" or "stage"
+  sent       sent, sent?, contacted, emailed, email sent, date sent, sent at, connected on, last contacted
+                                        each cell says yes, no or a date; a date means it was sent that day
+  date       date, at                   when it was sent, in a file that says so no other way
   label      label                      optional text shown on the dashboard
   same_as    same_as                    a record number, to settle a row the preview sent to review
   distinct   distinct                   yes, to say a look-alike is a different person
 
-The line that names the columns need not be the first: an export that starts with a few lines of notes (LinkedIn's
-list of connections does) is read from the line that has them.
+In a profile column only a profile counts: a link, "in/name" or "@handle". A word there ("connected", "sent") is read
+as what it says about sending, never as somebody's profile.
 
-In a file with no status column every row counts as contacted. With one, each row's status decides:
-  - "sent", "emailed", "contacted", "replied", "invited", "accepted", "completed", "yes" and the like: contacted;
+The line that names the columns need not be the first: an export that starts with a few lines of notes (LinkedIn's
+list of connections does) is read from the line that names the most columns we know.
+
+Was the message sent? Each row is decided by what its own cells say, in this order:
   - "unsubscribed", "opted out", "do not contact", "stop": recorded as do not contact, so the opt-out isn't lost;
-  - "queued", "draft", "not sent", "unsent", "to be contacted", "bounced", "no", an empty cell, or anything else:
-    left out and reported, because history is what was sent, not what was planned, and a person wrongly marked as
-    contacted is blocked for the whole team. The preview counts the rows under each status and how it was read;
-    `sent_words` names further statuses of a file that mean a message went out.
+  - any cell that says no ("no", "queued", "draft", "not sent", "to be contacted", "bounced", "n/a"): left out;
+  - any cell that says yes ("sent", "emailed", "contacted", "replied", "invited", "yes", a tick, a date): contacted;
+  - a cell that says something else ("Lead", "Stage 3"): left out, and quoted in the report;
+  - nothing at all in the columns about sending, when the file has such columns: left out.
+A file with no column about sending is a plain list of people who were contacted, and every row counts. Rows are left
+out rather than guessed because history is what was sent, not what was planned, and a person wrongly marked as
+contacted is blocked for the whole team. The preview counts the rows under each value and says how it was read;
+`sent_words` names further values of a file that mean a message went out.
 
 Files are read the way spreadsheets write them: UTF-8 with or without a mark, UTF-16 ("Unicode text"), or the Windows
 code page; separated by commas, semicolons or tabs. A date that isn't ISO is read when it can only mean one day
 ("21 Dec 2026", "21/12/2026"); one that could mean two ("03/04/2026" in a file with nothing to tell which comes first)
-is left out and reported, and the row is recorded with today's date.
+is reported, and the row is recorded with today's date.
 """
 from __future__ import annotations
 
@@ -43,34 +50,40 @@ from datetime import date, datetime, timedelta
 
 from .identity import CHANNELS
 
-_COLUMNS = {        # a header's letters, lower case (see _key); the first name a file has is the one used
-    "email": ("email", "emailaddress", "emailid", "workemail", "primaryemail", "contactemail", "mail", "to",
-              "recipient", "address"),
-    "linkedin": ("linkedin", "linkedinurl", "linkedinprofile", "linkedinprofileurl", "linkedinlink", "profile",
-                 "profileurl"),
-    "x": ("x", "twitter", "xhandle", "twitterhandle", "xurl", "twitterurl", "xusername", "twitterusername", "handle"),
-    "link": ("url", "link", "profilelink", "socialurl"),
-    "name": ("name", "fullname", "contactname"),
-    "first": ("firstname", "first", "givenname"),
+_EXACT = {          # a header's letters, lower case (see _key), for the columns that are not about who or whether
+    "name": ("name", "fullname", "contactname", "personname", "leadname", "prospectname", "recipientname"),
+    "first": ("firstname", "first", "givenname", "forename"),
     "last": ("lastname", "last", "surname", "familyname"),
     "org": ("org", "organisation", "organization", "company", "companyname", "organisationname", "organizationname",
-            "employer", "accountname"),
+            "employer", "accountname", "currentcompany", "companynameforemails"),
     "channel": ("channel",),
     "owner": ("owner", "operator", "sender", "sentby", "contactedby"),
-    "status": ("status", "stage", "outreachstatus", "emailstatus", "contactstatus", "sequencestatus"),
-    "sent_at": ("sentat", "datesent", "sentdate", "senton", "sent", "contactedat", "contactedon", "datecontacted",
-                "contacted", "lastcontacted", "connectedon", "date", "at"),
     "label": ("label",),
     "same_as": ("sameas",),
     "distinct": ("distinct",),
+    "date": ("date", "at"),
+    "link": ("url", "link", "profilelink", "socialurl"),
 }
-_IDENTIFIERS = ("email", "linkedin", "x", "link", "name", "first")
-_YES = {"yes", "y", "true", "1", "x", "\u2713", "\u2714"}
-_NO = {"no", "n", "false", "0", "-", "\u2013", "\u2014"}
+_EMAIL_NAMES = ("email", "emailaddress", "emailid", "workemail", "primaryemail", "contactemail", "mail", "to",
+                "recipient", "address")          # in this order when a file has several
+_WHEN_NAMES = ("sent", "sentat", "senton", "datesent", "sentdate", "contacted", "contactedat", "contactedon",
+               "datecontacted", "lastcontacted", "lastcontact", "connectedon", "emailed", "emailedon", "emailsent",
+               "messaged", "messagesent", "reachedout", "outreachsent", "invited", "invitesent", "requestsent")
+_READS = {"email": "an email address", "linkedin": "a LinkedIn profile", "x": "an X handle", "link": "a profile link",
+          "name": "the name", "first": "the first name", "last": "the last name", "org": "the organisation",
+          "channel": "the channel", "owner": "the owner", "status": "a status", "when": "sent: yes, no or a date",
+          "date": "the date", "label": "the label", "same_as": "same_as", "distinct": "distinct"}
+_YES = {"yes", "y", "true", "1", "x", "\u2713", "\u2714", "\u2705", "\u2611"}
+_NO = {"no", "n", "false", "0", "-", "\u2013", "\u2014", "\u2717", "\u2718", "\u274c", "n/a", "na", "none", "nope",
+       "not yet", "tbd", "later"}
+# What an address checker says about an address. A column of these is not about whether a message went out.
+_CHECKED = {"verified", "unverified", "valid", "invalid", "unavailable", "unknown", "guessed", "extrapolated",
+            "catch-all", "catchall", "accept all", "accept-all", "risky", "deliverable", "undeliverable",
+            "user managed", "likely to engage", "new data available", "ok"}
 _VERB = (r"(?:sent|emailed|e-mailed|mailed|contacted|messaged|reached|delivered|done|posted|requested|connected|called|"
          r"invited|completed?|finished)")
-_STOP = re.compile(r"\b(?:unsubscribed?|opt(?:ed)?[ -]?out|do[ -]not[ -]contact|don'?t contact|dnc|"
-                   r"asked (?:us )?to stop|said stop|stop)\b", re.I)
+_STOP = re.compile(r"\b(?:unsub(?:scribed?)?|opt(?:ed)?[ -]?out|do[ -]not[ -](?:contact|e-?mail|mail|message|call)|"
+                   r"don'?t (?:contact|e-?mail|mail|message|call)|dnc|asked (?:us )?to stop|said stop|stop)\b", re.I)
 _NOT_SENT = re.compile(r"\b(?:queued?|pending|drafts?|planned|scheduled|todo|to[ -]do|skipped|rejected|failed|bounced|"
                        r"abandoned|cancell?ed|unsent|undelivered|uncontacted|unmessaged|"
                        r"(?:not|never|no|to be|will be|yet to be|wasn't|isn't|hasn't been|haven't)(?: yet)?(?: been)? "
@@ -79,6 +92,16 @@ _SENT = re.compile(r"\b(?:" + _VERB[3:-1] + r"|resent|re-sent|replied|responded|
                    r"opened|clicked|interested|accepted|in conversation|(?:reply|response|answer) received|"
                    r"(?:received|got) (?:a |an )?(?:reply|response|answer)|no (?:reply|response|answer)|"
                    r"awaiting (?:reply|response))\b", re.I)
+_ENDS_NO = re.compile(r"[:=?\-\u2013\u2014(]\s*(?:no|n|false|not yet|none|0)\s*\)?\s*$", re.I)       # "Sent: no"
+_ENDS_YES = re.compile(r"[:=?\-\u2013\u2014(]\s*(?:yes|y|true|1)\s*\)?\s*$", re.I)
+_ADDRESS = re.compile(r"[^@\s,;<>()\"']+@[^@\s,;<>()\"']+\.[^@\s,;<>()\"'.]+")
+_PROFILE = re.compile(r"linkedin\.com/(?:in|pub)/[^/\s?#]+|^/?in/[^/\s?#]+/?$", re.I)
+_AT_HANDLE = re.compile(r"^@\w{1,15}$")
+_BARE_HANDLE = re.compile(r"^\w{2,15}$")
+# Words found in a profile column of a tracker that are about the outreach, not a handle. "sent" is a valid X handle.
+_NOT_A_HANDLE = {"sent", "dm", "dmed", "connected", "connect", "pending", "requested", "request", "invited", "accepted",
+                 "followed", "following", "follow", "replied", "done", "contacted", "messaged", "emailed", "queued",
+                 "draft", "yes", "no", "y", "n", "na", "none", "todo", "tbd", "later", "skip", "skipped", "x"}
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?(?: ?(?:Z|[+-]\d{2}:?\d{2}))?)?")
 _ZONE = re.compile(r" ?([+-]\d{2}):?(\d{2})$")
 _SERIAL = re.compile(r"\d{5}(?:\.\d+)?")        # a date as a spreadsheet counts it: days since the end of 1899
@@ -127,45 +150,6 @@ def _decode(data: bytes) -> str:
         return data.decode("utf-8-sig")
     except UnicodeDecodeError:
         return data.decode("cp1252", errors="replace")
-
-
-def _columns(cells: list[str]) -> dict[str, list[int]]:
-    """Which columns of a header row hold which field. Of a field's names the first one the row has is used, and
-    every column called that: a file with two "Email" columns gives the first that isn't empty."""
-    keys = [_key(h) if isinstance(h, str) and h.strip() else "" for h in cells]
-    found = {}
-    for field, names in _COLUMNS.items():
-        for want in names:
-            hits = [i for i, k in enumerate(keys) if k == want]
-            if hits:
-                found[field] = hits
-                break
-    return found
-
-
-def _table(text: str) -> tuple[list[list[str]], int, dict[str, list[int]]]:
-    """(every line as cells, which line names the columns, the columns). Commas, semicolons and tabs are each
-    tried (Excel writes semicolons in much of Europe), and the line is looked for among the first twenty, because an
-    export may start with notes. Whichever reading names the most columns we know is the file's."""
-    best, broken = None, None
-    for delimiter in (",", ";", "\t"):
-        try:
-            rows = list(csv.reader(io.StringIO(text, newline=""), delimiter=delimiter))
-        except csv.Error as e:          # cut at the wrong character, a quote can swallow the file into one cell
-            broken = e
-            continue
-        for i, cells in enumerate(rows[:20]):
-            found = _columns(cells)
-            if any(k in found for k in _IDENTIFIERS):
-                if best is None or len(found) > len(best[2]):
-                    best = (rows, i, found)
-                break
-    if best is None and broken:
-        raise broken
-    if best is None:
-        raise ValueError("no column this importer recognises as an identifier (email, linkedin, x, name). The file "
-                         "needs a line that names its columns, for example: email,name,company,status")
-    return best
 
 
 def _iso(y: int, m: int, d: int) -> str | None:
@@ -218,107 +202,332 @@ def _date(text: str, day_first: bool | None) -> tuple[str | None, bool]:
     return None, not re.search(r"\d", text)        # words with no number in them never were a date
 
 
+_DATELIKE = re.compile(r"\d{1,4}[/.\-]\d{1,2}[/.\-]\d{1,4}|\d{1,2}\s+[A-Za-z]{3,9}\.?,?\s+\d{2,4}|[A-Za-z]{3,9}\.?\s+\d{1,2},?\s+\d{2,4}")
+_HALF_DAY = re.compile(r"(\d{4}-\d{2}-\d{2})[T ](\d{1,2}):(\d{2})(?::(\d{2}))?\s*([AaPp])\.?[Mm]\.?")
+
+
+def _role(key: str) -> str | None:
+    """What a column is, going by its name alone. Whether it really holds that is checked against its cells."""
+    for role, names in _EXACT.items():
+        if key in names:
+            return role
+    if key.endswith(("status", "stage")) or key in ("outcome", "result"):
+        return "status"
+    if key in _WHEN_NAMES or key.startswith(("sent", "contacted", "emailed", "messaged")) or key.endswith("sent"):
+        return "when"
+    if "linkedin" in key or key in ("li", "liurl", "liprofile"):
+        return "linkedin"
+    if key in ("profile", "profileurl"):
+        return "link"
+    if key in ("x", "twitter", "handle", "xtwitter", "twitterx") or "twitter" in key \
+            or key.startswith(("xhandle", "xurl", "xusername", "xprofile", "xaccount")):
+        return "x"
+    if key in _EMAIL_NAMES or "email" in key or key.endswith("mail"):
+        return "email"
+    return None
+
+
+def _x_cell(cell: str, bare: bool) -> str:
+    """The X handle a cell holds, or nothing. A word is a handle only where the column plainly lists handles."""
+    v = cell.strip()
+    if _AT_HANDLE.match(v) or _X_LINK.search(v):
+        return v
+    return v if bare and _BARE_HANDLE.match(v) and v.lower() not in _NOT_A_HANDLE else ""
+
+
+def _said(cell: str, day_first: bool | None, also=frozenset(), dated: bool = False) -> tuple[str, str | None, bool]:
+    """What one cell of a column about sending says: ("yes", the day if it gives one, whether that day was
+    understood), ("no", ...), ("stop", ...), ("empty", ...) or ("unclear", ...) for text that says neither.
+    `dated` is for a column that may hold dates: there a date means "sent that day"."""
+    v = cell.strip()
+    if not v:
+        return "empty", None, True
+    low, words = v.lower(), re.sub(r"(?<=[a-z])(?=[A-Z])", " ", v)          # emailsUnsubscribed is two words
+    if _STOP.search(words):
+        return "stop", None, True
+    if low in also or low in _YES or _ENDS_YES.search(v):
+        return "yes", None, True
+    if low in _NO or _ENDS_NO.search(v) or re.match(r"no\s*(?:$|[(,;:.\-])", low) or _NOT_SENT.search(words):
+        return "no", None, True
+    if dated and _SERIAL.fullmatch(v) and 25569 <= float(v) <= 73050:       # 46377 is 21 December 2026
+        return "yes", (date(1899, 12, 30) + timedelta(days=int(float(v)))).isoformat(), True
+    half = _HALF_DAY.search(v)                                              # 2026-12-21 10:30 PM
+    if half:
+        hour = int(half.group(2)) % 12 + (12 if half.group(5).lower() == "p" else 0)
+        v = v.replace(half.group(0), f"{half.group(1)}T{hour:02d}:{half.group(3)}:{half.group(4) or '00'}")
+    when, understood = _date(v, day_first)
+    if when:
+        return "yes", when, True
+    if _SENT.search(words):
+        return "yes", None, True
+    if dated and not understood and _DATELIKE.search(v):                    # a date, but which day?
+        return "yes", None, False
+    return "unclear", None, True
+
+
+def _channel_of(text: str, default: str | None) -> str:
+    low = text.strip().lower()
+    if not low:
+        return (default or "").lower()
+    if low in CHANNELS:
+        return low
+    if "linkedin" in low or "inmail" in low:
+        return "linkedin"
+    if "twitter" in low or "tweet" in low or re.fullmatch(r"x(?:[ /(].*)?", low):
+        return "x"
+    return "email" if "mail" in low else "other"
+
+
+def _table(text: str):
+    """(every line as cells, which line names the columns, what each column is by its name). Commas, semicolons and
+    tabs are each tried (Excel writes semicolons in much of Europe). The line is looked for among the first twenty,
+    because an export may start with notes or a title: it is the one that names the most columns we know, so a title
+    line with one familiar word in it does not hide the real one below."""
+    best, broken, readings = None, None, []
+    for delimiter in (",", ";", "\t"):
+        try:
+            rows = list(csv.reader(io.StringIO(text, newline=""), delimiter=delimiter))
+        except csv.Error as e:          # cut at the wrong character, a quote can swallow the file into one cell
+            broken = e
+            continue
+        readings.append((rows, delimiter))
+        for i, cells in enumerate(rows[:20]):
+            roles = [_role(_key(h)) if h.strip() else None for h in cells]
+            score = sum(r is not None for r in roles)
+            if any(r in ("email", "linkedin", "x", "link", "name", "first") for r in roles) and (
+                    best is None or score > best[0]):
+                best = (score, rows, i, roles, delimiter)
+    if best is None:
+        # No line names a column we know: the names may be in another language. The first line is taken for the
+        # names if what stands under them are addresses or profiles.
+        for rows, delimiter in readings:
+            i = next((n for n, cells in enumerate(rows) if any(c.strip() for c in cells)), None)
+            person = lambda cells: any(_ADDRESS.search(c) or _PROFILE.search(c) for c in cells)       # noqa: E731
+            if i is not None and not person(rows[i]) and any(person(cells) for cells in rows[i + 1:i + 200]):
+                best = (0, rows, i, [None] * len(rows[i]), delimiter)
+                break
+    if best is None and broken:
+        raise broken
+    if best is None:
+        raise ValueError("no column this importer recognises as an identifier (email, linkedin, x, name). The file "
+                         "needs a line that names its columns, for example: email,name,company,status")
+    _, rows, header, roles, delimiter = best
+    width = len(rows[header])
+    for n, cells in enumerate(rows[header + 1:], header + 2):
+        for cell in cells:              # an opening quote that never closes takes the following rows into one cell
+            if cell.count("\n") >= 3 and sum(line.count(delimiter) >= width - 1 for line in cell.split("\n")) >= 3:
+                raise ValueError(f"line {n}: a quotation mark is opened and never closed, so the lines after it ran "
+                                 "together into one cell and would be lost. Close or remove it, and import again")
+    return rows, header, roles
+
+
 def read_csv(path: str, default_channel: str | None = None, default_owner: str | None = None,
-             name_labels: bool = False, sent_words=(), tally: dict | None = None) -> tuple[list[dict], list[dict]]:
+             name_labels: bool = False, sent_words=(), tally: dict | None = None,
+             report: dict | None = None) -> tuple[list[dict], list[dict]]:
     """(rows to import, rows left out with the reason). Rows are numbered as a spreadsheet shows them."""
     with open(path, "rb") as f:
-        return parse_csv(f.read(), default_channel, default_owner, name_labels, sent_words, tally)
+        return parse_csv(f.read(), default_channel, default_owner, name_labels, sent_words, tally, report)
 
 
 def parse_csv(data: bytes, default_channel: str | None = None, default_owner: str | None = None,
-              name_labels: bool = False, sent_words=(), tally: dict | None = None) -> tuple[list[dict], list[dict]]:
+              name_labels: bool = False, sent_words=(), tally: dict | None = None,
+              report: dict | None = None) -> tuple[list[dict], list[dict]]:
     """The same for a file's bytes, so the dashboard and the command line read a file exactly alike. A row may carry
-    "warnings": things about it a person should know that didn't stop it (a date that couldn't be read).
+    "warnings": things about it a person should know that didn't stop it (a date that couldn't be read), and "also":
+    further addresses of the same person, to be remembered with them.
 
     The registry shows a person by their label, and keeps no name otherwise. `name_labels` makes "Name, Company" the
     label of a row that has none, for somebody who would rather recognise the list than keep names out of it.
 
-    `sent_words` are statuses of this file that mean a message went out, beyond the ones known here ("Stage 3").
-    `tally`, when given, is filled with how each status of the file was read: {"Completed": ["sent", 12], ...}."""
+    `sent_words` are values of this file that mean a message went out, beyond the ones known here ("Stage 3").
+    `tally`, when given, is filled with how each value about sending was read: {"Completed": ["sent", 12], ...}.
+    `report`, when given, is told which column was read as what ("columns") and how many of the rows to import
+    have a name but no address or profile ("weak_only")."""
     if default_channel and default_channel not in CHANNELS:
         raise ValueError(f"channel must be one of {', '.join(CHANNELS)}")
     text = decode(data)
     if not text.strip():
         raise ValueError("the file is empty")
-    rows, skipped = [], []
-    table, header, found = _table(text)
-    also = {w.strip().lower() for w in sent_words if isinstance(w, str) and w.strip()}
-    lines = [(n, cells) for n, cells in enumerate(table[header + 1:], header + 2)]       # as a spreadsheet numbers them
+    table, header, roles = _table(text)
+    names = [h.strip() for h in table[header]]
+    lines = [(n, [c.strip() for c in cells]) for n, cells in enumerate(table[header + 1:], header + 2)]
+    column = lambda i: [cells[i] for _, cells in lines if i < len(cells) and cells[i]]        # noqa: E731
+    also = frozenset(w.strip().lower() for w in sent_words if isinstance(w, str) and w.strip())
 
-    def get(cells, field):
-        for i in found.get(field, ()):
-            if i < len(cells) and cells[i].strip():
-                return cells[i].strip()
+    # ---- what each column really holds. A name is a claim; the cells settle it.
+    bare_x = set()
+    for i, role in enumerate(roles):
+        filled = column(i)
+        share = lambda test: sum(bool(test(c)) for c in filled) * 2 >= len(filled) > 0        # noqa: E731
+        about = lambda c: _said(c, None, also)[0] in ("yes", "no", "stop")                    # noqa: E731
+        if role == "email" and not any(_ADDRESS.search(c) for c in filled):
+            roles[i] = "when" if share(about) else None                 # "Email Sent": TRUE/FALSE; a postal Address
+        elif role == "linkedin" and not any(_PROFILE.search(c) for c in filled):
+            roles[i] = "when" if share(about) else None                 # "LinkedIn": connected / sent / -
+        elif role == "x":
+            words = [c for c in filled if not (_AT_HANDLE.match(c) or _X_LINK.search(c))]
+            if not words:
+                pass
+            elif share(lambda c: c.lower() in _NOT_A_HANDLE or about(c)):
+                roles[i] = "when"
+            elif all(_BARE_HANDLE.match(c) for c in words):
+                bare_x.add(i)                                           # a column of handles written without the @
+            elif len(words) == len(filled):
+                roles[i] = None
+        elif role == "link" and not any(_PROFILE.search(c) or _X_LINK.search(c) for c in filled):
+            roles[i] = None
+        elif role == "status" and filled and all(c.lower() in _CHECKED for c in filled):
+            roles[i] = None                                             # whether an address was verified
+        elif role is None and names[i] if i < len(names) else False:    # a name we don't know: by what is in it
+            if share(_ADDRESS.search):
+                roles[i] = "email"
+            elif share(_PROFILE.search):
+                roles[i] = "linkedin"
+            elif share(lambda c: _AT_HANDLE.match(c) or _X_LINK.search(c)):
+                roles[i] = "x"
+    if not any(r in ("email", "linkedin", "x", "link", "name", "first") for r in roles):
+        raise ValueError("no column this importer recognises as an identifier (email, linkedin, x, name). The file "
+                         "needs a line that names its columns, for example: email,name,company,status")
+    keys = [_key(n) for n in names]
+    order = lambda i: (_EMAIL_NAMES.index(keys[i]) if keys[i] in _EMAIL_NAMES else len(_EMAIL_NAMES), i)   # noqa: E731
+    cols = {role: sorted((i for i, r in enumerate(roles) if r == role), key=order) for role in set(roles) if role}
+    if report is not None:
+        report["columns"] = [{"name": n, "read": _READS.get(roles[i])} for i, n in enumerate(names) if n]
+
+    def get(cells, role):
+        for i in cols.get(role, ()):
+            if i < len(cells) and cells[i]:
+                return cells[i]
         return ""
 
-    def count(status, read):
-        if tally is not None and status:
-            shown = next((k for k in tally if k.lower() == status.lower()), status[:40])
-            tally[shown] = [read, tally.get(shown, [read, 0])[1] + 1]
+    counts: dict = {}
 
-    # A "Sent?" or "Contacted" column that holds yes and no is a status, not a date.
-    marks = [get(c, "sent_at").lower() for _, c in lines]
-    flagged = any(marks) and all(m in _YES or m in _NO for m in marks if m)
-    asked = table[header][found["sent_at"][0]].strip() if flagged else ""
-    day_first = None if flagged else _day_first([get(c, "sent_at") or get(c, "status") for _, c in lines])
+    def count(i, value, read):
+        if tally is not None and value:
+            shown = value[:40] if roles[i] == "status" else f"{names[i][:30]}: {value[:40]}"
+            counts.setdefault((shown.lower(), read), [shown, 0])[1] += 1
+
+    about = [i for role in ("status", "when") for i in cols.get(role, ())]
+    # A column about sending on one channel ("LinkedIn", "Email sent", "X DM?") says nothing about the others.
+    via = {i: "linkedin" if "linkedin" in keys[i] else "x" if "twitter" in keys[i] or keys[i] in ("x", "xdm", "xsent")
+           else "email" if "mail" in keys[i] else None for i in about}
+    samples = [cells[i] for _, cells in lines for i in about + cols.get("date", []) if i < len(cells) and cells[i]]
+    day_first = _day_first(samples)
+    dated = any(get(cells, "date") for _, cells in lines)
+    rows, skipped = [], []
     for line, r in lines:
-        if not any(v.strip() for v in r):
+        if not any(r):
             continue                                 # a blank line in the middle of the file
-        status, stop, mark = get(r, "status"), False, get(r, "sent_at").lower() if flagged else ""
-        if "status" in found and _STOP.search(status):
-            stop = True
-            count(status, "do not contact")
-        elif flagged and mark not in _YES and not ("status" in found and status and not mark):
-            skipped.append({"line": line, "reason": f"the {asked[:30]!r} column " + ("says no" if mark else "is empty")
-                                                    + " in this row, so it isn't known to be sent"})
-            count(status, "left out")
-            continue
-        elif "status" in found and not (flagged and mark in _YES and not status):
-            if not status:
-                skipped.append({"line": line, "reason": "no status in this row, so it isn't known to be sent"})
+        # ---- was it sent? Every cell about sending has its say. "Stop" outranks everything. A "no" outranks a
+        # "yes", unless it stands in a column about one channel (LinkedIn: no) beside a yes for another.
+        said = [(i, r[i], *_said(r[i], day_first, also, dated=roles[i] == "when")) for i in about if i < len(r)]
+        verdicts = {v for _, _, v, _, _ in said}
+        stop = "stop" in verdicts
+        refusal = next(((i, value) for i, value, verdict, _, _ in said if verdict == "no" and not via[i]), None)
+        if not refusal and "yes" not in verdicts:
+            refusal = next(((i, value) for i, value, verdict, _, _ in said if verdict == "no"), None)
+        sent = stop or (not refusal and "yes" in verdicts)
+        when, understood, unread, on = None, True, "", ""
+        for i, value, verdict, day, clear in said:
+            count(i, value, "do not contact" if verdict == "stop" else "" if verdict == "empty" else
+                  "sent" if verdict == "yes" and sent and not stop else "left out")
+            if verdict == "yes" and when is None and (day or not clear):
+                when, understood, unread = day, clear, "" if clear else value
+            if verdict == "yes" and not on:
+                on = via[i] or ""
+        if not sent:
+            unclear = next(((i, value) for i, value, verdict, _, _ in said if verdict == "unclear"), None)
+            if refusal:
+                i, value = refusal
+                skipped.append({"line": line, "reason": f"{names[i][:30]} {value[:30]!r} is not a sent message"
+                                if roles[i] == "status" else f"the {names[i][:30]!r} column says {value[:30]!r} in "
+                                                             "this row, so it isn't known to be sent"})
                 continue
-            low = status.lower()
-            sent = low in also or low in _YES or (low not in _NO and not _NOT_SENT.search(status)
-                                                  and bool(_SENT.search(status)))
-            count(status, "sent" if sent else "left out")
-            if not sent:
-                skipped.append({"line": line, "reason": f"status {status[:30]!r} is not a sent message"})
+            if unclear:
+                skipped.append({"line": line, "reason": f"{names[unclear[0]][:30]} {unclear[1][:30]!r} doesn't say "
+                                                        "whether a message went out"})
                 continue
-        when, understood = (None, True) if flagged else _date(get(r, "sent_at"), day_first)
-        counted = None
-        if not flagged and _SERIAL.fullmatch(get(r, "sent_at")) and 25569 <= float(get(r, "sent_at")) <= 73050:
-            # a cell saved without its date format: 46377 is 21 December 2026
-            when = (date(1899, 12, 30) + timedelta(days=int(float(get(r, "sent_at"))))).isoformat()
-            understood, counted = True, f"the date {get(r, 'sent_at')!r} is a spreadsheet's day number, read as {when}"
-        if not when and understood:
-            when, understood = _date(status, day_first)
-            understood = understood or not get(r, "sent_at")
-        name = get(r, "name") or " ".join(x for x in (get(r, "first"), get(r, "last")) if x)
-        ids = {"email": get(r, "email"), "linkedin": get(r, "linkedin"), "x": get(r, "x"), "name": name,
-               "org": get(r, "org")}
-        if _X_LINK.search(ids["linkedin"]) and not ids["x"]:       # an X profile in a column called "Profile"
-            ids["x"], ids["linkedin"] = ids["linkedin"], ""
+            if about:
+                skipped.append({"line": line, "reason": "no status in this row, so it isn't known to be sent"
+                                if "status" in cols else "nothing in this row says a message went out"})
+                continue
+            if dated and not get(r, "date"):
+                skipped.append({"line": line, "reason": "no date in this row, where other rows have one, so it isn't "
+                                                        "known to be sent"})
+                continue
+        if when is None and understood and get(r, "date"):
+            verdict, when, understood = _said(get(r, "date"), day_first, dated=True)
+            understood = understood and verdict != "unclear"        # something is there, and it isn't a date we can read
+            unread = "" if understood else get(r, "date")
+            if verdict == "no" and not stop:
+                skipped.append({"line": line, "reason": f"the date column says {get(r, 'date')[:30]!r} in this row, so "
+                                                        "it isn't known to be sent"})
+                continue
+        # ---- who is it?
+        notes = []
+        found = []
+        for i in cols.get("email", ()):
+            if i < len(r) and r[i]:
+                found += [a for a in _ADDRESS.findall(r[i]) if a.lower() not in [f.lower() for f in found]] or (
+                    [r[i]] if not found and keys[i] in _EMAIL_NAMES[:6] else [])     # not an address: the row says so
+        profile = next((r[i] for i in cols.get("linkedin", ()) if i < len(r) and _PROFILE.search(r[i])), "")
+        handle = next((h for i in cols.get("x", ()) if i < len(r) for h in [_x_cell(r[i], i in bare_x)] if h), "")
+        for i in cols.get("linkedin", []) + cols.get("x", []):
+            if i < len(r) and r[i] and r[i] not in (profile, handle) and not (profile and _PROFILE.search(r[i])) \
+                    and not _x_cell(r[i], i in bare_x):
+                notes.append(f"{r[i][:30]!r} in the {names[i][:30]!r} column is not a profile, so it was not used: "
+                             "write a link, in/name or @handle")
         link = get(r, "link")                        # a "URL" column: it is what it says it is, or it is ignored
-        if "linkedin.com/" in link.lower():
-            ids["linkedin"] = ids["linkedin"] or link
+        if _PROFILE.search(link):
+            profile = profile or link
         elif _X_LINK.search(link):
-            ids["x"] = ids["x"] or link
+            handle = handle or link
+        name = get(r, "name") or " ".join(x for x in (get(r, "first"), get(r, "last")) if x)
         row = {
             "line": line,
-            "identifiers": ids,
-            "channel": (get(r, "channel") or default_channel or "").lower(),
+            "identifiers": {"email": found[0] if found else "", "linkedin": profile, "x": handle, "name": name,
+                            "org": get(r, "org")},
+            "channel": _channel_of(get(r, "channel"), on or default_channel),
             "owner": get(r, "owner") or default_owner or "",
             "sent_at": when,
             "label": get(r, "label") or (", ".join(x for x in (name, get(r, "org")) if x) if name_labels else "") or None,
             "same_as": get(r, "same_as") or None,
             "distinct": get(r, "distinct") or None,
         }
+        if len(found) > 1:
+            row["also"] = found[1:6]    # their other addresses: remembered with them, so a claim by any of them finds them
         if stop:
             row["stop"] = True          # they asked not to be contacted: carried over, whoever wrote to them
-        elif counted:
-            row["warnings"] = [counted]
         elif not understood:
-            row["warnings"] = [f"the date {(get(r, 'sent_at') or status)[:30]!r} could be read two ways or not at all; "
-                               "today's date is recorded instead"]
+            notes.append(f"the date {unread[:30]!r} could be read two ways or not at all; today's date is recorded instead")
+        elif when and _SERIAL.fullmatch(next((v for _, v, _, d, _ in said if d == when), get(r, "date"))):
+            notes.append(f"the date {next((v for _, v, _, d, _ in said if d == when), get(r, 'date'))!r} is a "
+                         f"spreadsheet's day number, read as {when}")
+        if notes:
+            row["warnings"] = notes
         rows.append(row)
+    # A profile or handle that several rows share, each with an address of its own, is an organisation's and not a
+    # person's. Used, it would make one record of all of them, and one of them saying stop would stop them all.
+    for kind in ("linkedin", "x"):
+        owners: dict = {}
+        for row in rows:
+            value = row["identifiers"][kind].strip().lower().rstrip("/")
+            if value:
+                owners.setdefault(value, set()).add(row["identifiers"]["email"].lower() or id(row))
+        for row in rows:
+            value = row["identifiers"][kind].strip().lower().rstrip("/")
+            if value and len(owners[value]) > 1:
+                row.setdefault("warnings", []).append(
+                    f"{row['identifiers'][kind][:40]!r} is on {len(owners[value])} rows with different addresses, so "
+                    "it was not used: it looks like an organisation's, not this person's")
+                row["identifiers"][kind] = ""
+    if tally is not None:
+        seen: dict = {}
+        for (low, _read), (shown, n) in counts.items():
+            seen[low] = seen.get(low, 0) + 1
+        for (low, read), (shown, n) in counts.items():
+            if read:
+                tally[shown if seen[low] == 1 else f"{shown} [{read}]"] = [read, n]
+    if report is not None:
+        report["weak_only"] = sum(1 for row in rows if not any(row["identifiers"][k] for k in ("email", "linkedin", "x")))
     return rows, skipped

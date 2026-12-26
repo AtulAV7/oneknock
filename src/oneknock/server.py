@@ -696,9 +696,11 @@ class Handler(BaseHTTPRequestHandler):
         channel = b.get("channel") if isinstance(b.get("channel"), str) else None
         words = b.get("sent") if isinstance(b.get("sent"), list) else []
         tally: dict = {}
+        report: dict = {}
         try:
             rows, skipped = parse_csv(data, channel or None, name_labels=b.get("labels") is True,
-                                      sent_words=[w for w in words[:50] if isinstance(w, str)], tally=tally)
+                                      sent_words=[w for w in words[:50] if isinstance(w, str)], tally=tally,
+                                      report=report)
         except (ValueError, csv.Error) as e:       # empty, no column we know, a cell too long to be a CSV cell
             raise Http(400, str(e)) from None
         if len(rows) > MAX_ROWS:
@@ -711,7 +713,8 @@ class Handler(BaseHTTPRequestHandler):
             r["line"] = line
             if w and r["outcome"] != "invalid":
                 r["notes"] = w + r.get("notes", [])
-        return {**out, "skipped": skipped,
+        return {**out, "skipped": skipped, "columns": report.get("columns", [])[:100],
+                "name_only": report.get("weak_only", 0),
                 "statuses": [{"status": k, "read": v[0], "rows": v[1]} for k, v in tally.items()][:200]}
 
     def _account(self, path: str):

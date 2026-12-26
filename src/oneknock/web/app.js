@@ -400,6 +400,12 @@
     say($("import-status"), [read("sent") && "Statuses read as sent: " + read("sent") + ".",
       read("do not contact") && "Read as do not contact: " + read("do not contact") + ".",
       read("left out") && "Left out: " + read("left out") + "." + (done ? "" : " If one of these means the message went out, pick the file again and name it under “Statuses that also mean sent”.")].filter(Boolean).join(" "));
+    // Which column was read as what: a column of addresses or of "sent: no" that went unread shows here, before
+    // anything is saved.
+    const cols = out.columns || [], unread = cols.filter((c) => !c.read).map((c) => c.name);
+    say($("import-columns"), [cols.length && "Read: " + cols.filter((c) => c.read).map((c) => `${c.name} (${c.read})`).join(", ") + ".",
+      unread.length && "Not read: " + unread.slice(0, 15).join(", ") + (unread.length > 15 ? `, and ${unread.length - 15} more` : "") + ".",
+      out.name_only && `${out.name_only} ${out.name_only === 1 ? "row has" : "rows have"} a name but no address or profile. A name never blocks anybody: a teammate claiming that person by their address would be told they are free.`].filter(Boolean).join(" "));
     const told = out.rows.filter((r) => ["conflict", "review", "invalid"].includes(r.outcome) || (r.notes && r.notes.length));
     const line = (r) => el("li", {}, el("b", { text: "Line " + r.line + ": " }),
       [["conflict", "review", "invalid"].includes(r.outcome) ? (r.reason || r.outcome) : "", ...(r.notes || [])].filter(Boolean).join("; "));

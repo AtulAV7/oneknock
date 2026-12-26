@@ -602,6 +602,10 @@ def test_the_dashboard_import_says_how_each_status_was_read_and_takes_the_files_
                                {"status": "Nurture", "read": "left out", "rows": 2},
                                {"status": "Queued", "read": "left out", "rows": 1},
                                {"status": "Unsubscribed", "read": "do not contact", "rows": 1}]
+    assert out["columns"] == [{"name": "Email", "read": "an email address"}, {"name": "Stage", "read": "a status"}]
+    assert out["name_only"] == 0
+    seen = _csv(base, "Name,Company,Phone\nAsha Rao,Example,555\n")[1]
+    assert seen["name_only"] == 1 and {"name": "Phone", "read": None} in seen["columns"]
     code, out = _csv(base, text, sent=["Nurture", 7, None], apply=True)
     assert code == 200 and out["summary"] == {"imported": 3, "do_not_contact": 1}
     assert reg.stats()["states"] == {"claimed": 0, "sent": 3, "do_not_contact": 1, "free": 0, "expired": 0}

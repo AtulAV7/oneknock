@@ -436,7 +436,8 @@ def _parts(rows: list[dict]):
 def _import(a, client: Client) -> int:
     from .importer import read_csv
     tally: dict = {}
-    rows, skipped = read_csv(a.file, a.channel, a.owner, a.name_labels, (a.sent_status or "").split(","), tally)
+    report: dict = {}
+    rows, skipped = read_csv(a.file, a.channel, a.owner, a.name_labels, (a.sent_status or "").split(","), tally, report)
     lines = [r.pop("line") for r in rows]
     notes = {i: list(r.pop("warnings")) for i, r in enumerate(rows) if "warnings" in r}
     out: dict = {"applied": bool(a.apply), "summary": {}, "rows": []}
@@ -460,6 +461,7 @@ def _import(a, client: Client) -> int:
     if a.json:
         print(json.dumps({"skipped": skipped, "notes": [{"line": lines[i], "notes": n} for i, n in sorted(notes.items())],
                           "statuses": [{"status": k, "read": v[0], "rows": v[1]} for k, v in tally.items()],
+                          "columns": report.get("columns", []), "name_only": report.get("weak_only", 0),
                           **out}, indent=2))
         return 1 if look else 0
     _out(("APPLIED" if out["applied"] else "PREVIEW (nothing written; add --apply to write)") + f": {a.file}")
@@ -470,6 +472,15 @@ def _import(a, client: Client) -> int:
             _out(f"  {k.replace('_', ' '):15} {out['summary'][k]}")
     if skipped:
         _out(f"  {'not sent, left out':15} {len(skipped)}")
+    # which column was read as what, so a column that went unread is seen before anything is written
+    read = [f"{c['name']} ({c['read']})" for c in report.get("columns", []) if c["read"]]
+    unread = [c["name"] for c in report.get("columns", []) if not c["read"]]
+    _out("  columns read: " + ", ".join(read[:20]))
+    if unread:
+        _out("  columns not read: " + ", ".join(unread[:20]) + (f", and {len(unread) - 20} more" if len(unread) > 20 else ""))
+    if report.get("weak_only"):
+        _out(f"  {report['weak_only']} row(s) have a name but no address or profile. A name never blocks anybody: a "
+             "teammate who claims that person by their address will be told they are free.")
     if tally:                   # how the file's own words were read, so a wrong reading shows before anything is written
         for read in ("sent", "do not contact", "left out"):
             some = sorted(((n, k) for k, (r, n) in tally.items() if r == read), reverse=True)
