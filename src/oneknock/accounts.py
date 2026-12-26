@@ -101,6 +101,19 @@ class Accounts(Store):
         super().__init__(self.folder / "accounts.db", **({"clock": clock} if clock else {}))
         self._open: dict[str, Registry] = {}
         self._lock = threading.Lock()
+        self._code_key = (self.pepper or self._own_secret()).encode()
+
+    def _own_secret(self) -> str:
+        """What sign-in codes are hashed with on a server that has no pepper: a secret of its own, in a file beside
+        the database and not inside it. A code is eight digits, so its bare hash could be worked out in minutes by
+        anyone who got hold of the database file alone (a copy of it, a backup)."""
+        path = self.folder / "codes.key"
+        try:
+            with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
+                f.write(secrets.token_hex(32))
+        except FileExistsError:
+            pass
+        return path.read_text().strip() or "-"
 
     def _opened(self, c) -> None:
         seal(c, self.pepper)        # every project's list is keyed by it, so the wrong one is caught at the start
@@ -163,7 +176,7 @@ class Accounts(Store):
             return [r["email"] for r in c.execute("SELECT email FROM users ORDER BY email")]
 
     def _code_hash(self, email: str, code: str) -> str:
-        return hmac.new((self.pepper or "").encode(), f"code:{email}:{code}".encode(), hashlib.sha256).hexdigest()
+        return hmac.new(self._code_key, f"code:{email}:{code}".encode(), hashlib.sha256).hexdigest()
 
     def new_code(self, email: str, ip: str, asker: str = "") -> str | None:
         """A code to send to `email`, or None if that address may not sign in (which the caller must not reveal).

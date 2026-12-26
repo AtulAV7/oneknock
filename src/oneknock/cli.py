@@ -115,9 +115,15 @@ def _serve(a) -> int:
     env = os.environ.get
     reg = acc = mailer = None
     if a.accounts and (a.shared or a.host not in ("127.0.0.1", "localhost", "::1")) and not env("ONEKNOCK_PEPPER"):
-        raise SystemExit("Set ONEKNOCK_PEPPER (a long random value, kept only on this machine and in one safe copy). "
-                         "Without it, anyone who could read the accounts file could work out a sign-in code in "
-                         "minutes and sign in as anybody.")
+        if not (Path(a.accounts) / "accounts.db").exists():
+            raise SystemExit("Set ONEKNOCK_PEPPER (a long random value, kept only on this machine and in one safe "
+                             "copy) before the first start. It keys every fingerprint in the lists, so that a copy "
+                             "of a file is no use to anyone who finds it.")
+        # Lists are already here, made without one. Refusing to start would push whoever runs this into adding a
+        # pepper, and with a new pepper nobody in those lists would match any more.
+        print("oneknock: WARNING: this server's lists were made without ONEKNOCK_PEPPER, so the fingerprints in its "
+              "files are not keyed. It keeps working. Do NOT add a pepper now: every list already here would stop "
+              "matching anybody (everybody free, every \"stop\" forgotten).", file=sys.stderr, flush=True)
     if a.accounts:
         acc = _accounts(a)
         if env("ONEKNOCK_SMTP_URL"):

@@ -694,11 +694,39 @@ def test_switches_in_the_environment_mean_what_they_say(monkeypatch):
         cli._on("ONEKNOCK_HOSTED")
 
 
-def test_a_shared_server_with_sign_in_will_not_start_without_a_pepper(tmp_path):
-    """An eight-digit code's hash with no key is worked out in minutes by anyone who can read the accounts file."""
-    got = subprocess.run([sys.executable, "-m", "oneknock.cli", "serve", "--accounts", str(tmp_path / "d"), "--shared",
-                          "--port", "0"], capture_output=True, text=True, timeout=30, env={"PYTHONPATH": SRC, "PATH": ""})
-    assert got.returncode != 0 and "ONEKNOCK_PEPPER" in got.stderr
+def test_a_new_shared_server_needs_a_pepper_and_one_already_running_without_is_not_pushed_into_adding_one(tmp_path):
+    def serve(folder, **env):
+        return subprocess.run([sys.executable, "-m", "oneknock.cli", "serve", "--accounts", str(folder), "--shared",
+                               "--port", "0"], capture_output=True, text=True, timeout=30,
+                              env={"PYTHONPATH": SRC, "PATH": "", **env})
+    new = serve(tmp_path / "new")
+    assert new.returncode != 0 and "before the first start" in new.stderr and not (tmp_path / "new").exists()
+    # Lists made without a pepper: adding one now would make everybody in them read as free. So it is not demanded.
+    Accounts(tmp_path / "old").add_user(ALICE)
+    old = serve(tmp_path / "old")
+    assert "Do NOT add a pepper now" in old.stderr and "ONEKNOCK_SMTP_URL" in old.stderr     # on to the next setting
+    added = serve(tmp_path / "old", ONEKNOCK_PEPPER="added later")
+    assert added.returncode != 0 and "made with a different ONEKNOCK_PEPPER" in added.stderr     # and adding one is refused
+
+
+def test_without_a_pepper_sign_in_codes_are_hashed_with_a_secret_kept_outside_the_database(tmp_path, clock):
+    """Eight digits under a bare hash are worked out in minutes by anyone holding a copy of the database file."""
+    import hashlib
+    import hmac as hmaclib
+    import sqlite3
+    acc = Accounts(tmp_path / "d", clock=clock)
+    acc.add_user(ALICE)
+    code = acc.new_code(ALICE, "console").replace(" ", "")
+    key = (tmp_path / "d" / "codes.key")
+    assert key.exists() and oct(key.stat().st_mode & 0o777) == "0o600" and len(key.read_text()) == 64
+    stored = sqlite3.connect(tmp_path / "d" / "accounts.db").execute("SELECT hash FROM pending").fetchone()[0]
+    bare = hmaclib.new(b"", f"code:{ALICE}:{code}".encode(), hashlib.sha256).hexdigest()
+    assert stored != bare and key.read_text() not in (tmp_path / "d" / "accounts.db").read_bytes().decode("latin-1")
+    again = Accounts(tmp_path / "d", clock=clock)                # a restart reads the same secret: the code still works
+    assert again.sign_in(ALICE, code)
+    with_pepper = Accounts(tmp_path / "p", pepper="set", clock=clock)
+    with_pepper.add_user(ALICE)
+    assert not (tmp_path / "p" / "codes.key").exists()           # a pepper is the key; no second secret is kept
 
 
 # ---- a sign-in code belongs to the browser that asked for it

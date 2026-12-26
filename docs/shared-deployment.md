@@ -39,7 +39,7 @@ in `/etc/oneknock.env`, readable by root only:
 | Setting | What it is |
 |---|---|
 | `ONEKNOCK_BIND` | `127.0.0.1` when the proxy is on the same machine, or the VM's private address when it isn't |
-| `ONEKNOCK_PEPPER` | A long random value (`openssl rand -hex 32`). Required. Keep a copy off the VM: a backup restored without it matches nobody, and the server refuses to open a list with a different one |
+| `ONEKNOCK_PEPPER` | A long random value (`openssl rand -hex 32`), set before the first start: a new server won't start without it. Keep a copy off the VM. Never change it, and never add one to a server that already has lists: every fingerprint is keyed by it, so with another one nobody in those lists would match. The server refuses to open a list with a different pepper than it was made with |
 | `ONEKNOCK_PUBLIC_URL` | The `https://` address people use. It goes into the emails |
 | `ONEKNOCK_SMTP_URL` | `smtps://user:password@host:465` or `smtp://user:password@host:587`, percent-encoded. Any provider |
 | `ONEKNOCK_MAIL_FROM` | `OneKnock <login@example.com>`, an address that provider lets you send from |
@@ -68,6 +68,19 @@ systemctl enable --now oneknock.service oneknock-backup.timer
   The script deletes local archives after 14 days. It can't delete what it uploaded, because its URL only lets it
   write: set a lifecycle rule on the container that deletes blobs older than 14 days, or copies of deleted projects
   stay there for good.
+
+## Upgrading a server that is already running
+
+Copy the new `src/` and `deploy/` over the old, keep `/etc/oneknock.env` exactly as it is, and restart. Nothing in the
+data folder needs converting: each database brings itself up to date when it is opened.
+
+- **Change no setting in the same step, the pepper least of all.** The first start with this version records in each
+  database which pepper it was made with (none counts too). From then on a wrong or missing pepper is refused. On that
+  first start there is nothing recorded yet to refuse it with: a pepper added or changed at that moment is accepted,
+  and every list already there stops matching.
+- A server that has run without a pepper keeps running without one, and says so in its log.
+- A list kept under operator tokens is not opened by a server started with `--accounts`; see "Moving from operator
+  tokens to sign-in" below.
 
 ## Looking after it
 
