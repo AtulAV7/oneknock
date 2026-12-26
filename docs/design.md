@@ -86,7 +86,7 @@ A server started with `--accounts DIR` adds people and projects around the regis
 
 Deleting a project removes its database file; the owner types its name to confirm. `oneknock user remove EMAIL` says
 what it would erase (the person, and the projects they own with their lists) and does it only with `--yes`. What the
-person claimed in other people's projects stays there under their address.
+person claimed in other people's projects stays held, under "former member" instead of their address.
 
 **The hosted service** (`ONEKNOCK_HOSTED=1`) adds the public site at `/`, moves the dashboard to `/app`, and turns on
 plans: free is one project of three people, Team is twenty of twenty-five. A server you run yourself has no plans.

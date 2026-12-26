@@ -694,6 +694,7 @@ class Registry(Store):
             c.execute("UPDATE events SET actor = ? WHERE actor = ?", (name, owner))
             c.execute("UPDATE events SET detail = REPLACE(detail, ?, ?) WHERE action = 'double_hold'",
                       (json.dumps(owner), json.dumps(name)))
+        self._settle()
 
     # ---- operators (who may write, once the registry is shared)
 

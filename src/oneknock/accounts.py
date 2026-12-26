@@ -126,6 +126,7 @@ class Accounts(Store):
             for table in ("members", "tokens", "sessions", "codes", "users"):
                 c.execute(f"DELETE FROM {table} WHERE email = ?", (email,))
             c.execute("DELETE FROM attempts WHERE who = ?", (email,))
+        self._settle()
 
     def plan(self, email: str) -> str:
         with self._tx(write=False) as c:

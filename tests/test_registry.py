@@ -266,6 +266,14 @@ def test_erased_text_is_gone_from_the_database_file_not_only_from_the_answers(tm
     other.close()
     assert [label for label in labels if label.encode() in raw] == []
     assert "•••@example.org".encode() not in raw and b"in/per" not in raw
+    other = sqlite3.connect(path)
+    other.execute("SELECT COUNT(*) FROM persons").fetchone()
+    reg.claim("leaver@example.org", {"email": "someone.new@example.org"}, "email")
+    reg.sent("leaver@example.org", raw={"email": "someone.new@example.org"}, note="first batch")
+    assert b"leaver@example.org" in on_disk()
+    reg.forget("leaver@example.org")              # a person removed from the service: their address goes too
+    assert b"leaver@example.org" not in on_disk()
+    other.close()
 
 
 def _people_the_slow_way(reg, state=None, owner=None, q=None, limit=200):
