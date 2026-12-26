@@ -78,3 +78,8 @@ def test_fingerprint_depends_on_kind_and_pepper():
     assert fingerprint(a) != fingerprint(b)
     assert fingerprint(a) != fingerprint(a, "pepper")
     assert fingerprint(a, "pepper") == fingerprint(a, "pepper")
+
+
+def test_an_overlong_identifier_is_ignored_not_worked_on():
+    aliases, ignored = identify({"email": "<" * 300_000, "x": "@example_asha"})      # took minutes before
+    assert [a.kind for a in aliases] == ["x"] and "email" in ignored

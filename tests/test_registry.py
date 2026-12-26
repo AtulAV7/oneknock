@@ -228,3 +228,15 @@ def test_claiming_someone_you_already_contacted_is_not_a_go_ahead(reg):
     assert again["outcome"] == "already_contacted" and again["person"]["channel"] == "email"
     assert reg.check(ASHA_EMAIL, viewer="alice")["verdict"] == "already_contacted"
     assert reg.sent("alice", pid, note="follow-up")["outcome"] == "recorded"      # a follow-up can still be recorded
+
+
+def test_a_crowd_sharing_one_name_is_refused_not_compared(reg):
+    rows = [{"identifiers": {"email": f"p{i}@example.org", "name": "Asha Rao", "org": "Example Health"},
+             "owner": "alice", "channel": "email", "distinct": "yes"} for i in range(60)]
+    out = reg.import_rows("alice", rows, apply=True)
+    assert out["summary"]["imported"] < 60 and "leave out the name" in out["rows"][-1]["reason"]
+    who = {"email": "another@example.org", "name": "Asha Rao", "org": "Example Health"}
+    with pytest.raises(Invalid, match="leave out the name"):
+        reg.claim("bob", who, "email")
+    assert reg.claim("bob", {"email": who["email"]}, "email")["outcome"] == "granted"
+    assert reg.suppress("bob", raw=dict(who, email="third@example.org"))["outcome"] == "suppressed"      # stop always works

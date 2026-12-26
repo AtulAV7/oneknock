@@ -1,6 +1,12 @@
+# On a server strangers can reach, also set this at the top of the main Caddyfile, so slow senders are cut off:
+#   { servers { timeouts { read_header 10s
+#                          read_body 30s } } }
 # TLS for the registry. Change the name, and the address if the proxy runs on another machine.
 knock.example.com {
 	encode gzip
+	request_body {
+		max_size 2MB
+	}
 	header Strict-Transport-Security "max-age=31536000"
 	reverse_proxy 127.0.0.1:8787
 }

@@ -30,6 +30,7 @@ from urllib.parse import unquote, urlparse
 CHANNELS = ("email", "linkedin", "x", "other")
 STRONG_KINDS = ("email", "linkedin", "x")
 FIELDS = ("email", "linkedin", "x", "name", "org")
+MAX_TEXT = 500      # no real identifier is longer, and matching a very long one can take minutes
 
 _EMAIL = re.compile(r"^[a-z0-9._%+'-]+@[a-z0-9-]+(\.[a-z0-9-]+)+$")
 _X_HANDLE = re.compile(r"^[a-z0-9_]{1,15}$")
@@ -132,11 +133,11 @@ def _mask(s: str, keep: int = 2) -> str:
 def identify(raw: dict) -> tuple[list[Alias], list[str]]:
     """The usable identifiers in `raw` (keys: email, linkedin, x, name, org) and the fields that were ignored."""
     out: list[Alias] = []
-    ignored: list[str] = []
+    ignored: list[str] = [k for k in FIELDS if isinstance(raw.get(k), str) and len(raw[k]) > MAX_TEXT]
 
     def text(key: str) -> str:
         v = raw.get(key)
-        return v.strip() if isinstance(v, str) else ""
+        return v.strip() if isinstance(v, str) and key not in ignored else ""
 
     if text("email"):
         v = norm_email(text("email"))

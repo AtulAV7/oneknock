@@ -90,6 +90,10 @@ person and the projects they own.
 **The hosted service** (`ONEKNOCK_HOSTED=1`) adds the public site at `/`, moves the dashboard to `/app`, and turns on
 plans: free is one project of three people, Team is twenty of twenty-five. A server you run yourself has no plans.
 
+**Limits that keep one visitor from spoiling it for the rest**: sign-in codes are capped per address, per network and, for
+new addresses, for the whole server; an identifier longer than 500 characters is ignored; a name shared by more than 50
+records is refused rather than compared; a hosted project stops growing at 100 MB. "Do not contact" is always recorded.
+
 Not built: taking payments automatically (`oneknock user plan EMAIL team` is run by hand after a payment), renaming a
 project, handing a project to another owner, a list of signed-in devices.
 

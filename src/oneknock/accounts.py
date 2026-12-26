@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import ipaddress
 import re
 import secrets
 import threading
@@ -21,7 +22,8 @@ from .registry import Invalid, Registry, Store, clean_owner
 
 CODE_MINUTES, CODE_TRIES, SESSION_DAYS = 10, 5, 30
 CODES_PER_EMAIL, CODES_PER_IP, INVITES_PER_PERSON = 5, 30, 20        # per hour, per hour, per day
-CODES_IN_ALL = 300      # one hourly cap for the whole server, so sign-ups can't be used to send mail in bulk
+CODES_IN_ALL = 300      # an hour, to addresses that are new here, so sign-ups can't be used to send mail in bulk
+MAX_PROJECT_BYTES = 100 * 1024 * 1024       # about 100,000 people; hosted service only, so nobody can fill the disk
 MAX_PROJECTS, MAX_TOKENS = 20, 20                                    # per person; per person and project
 PLANS = {"free": (1, 3), "team": (MAX_PROJECTS, 25)}                 # projects owned, people in each; hosted service only
 _EMAIL = re.compile(r"[a-z0-9][a-z0-9._%+'-]*@[a-z0-9-]+(\.[a-z0-9-]+)+")
@@ -60,6 +62,15 @@ def clean_email(raw) -> str:
 def _text(raw, limit: int) -> str:
     """One line of plain text: it ends up in email subjects and on other people's screens."""
     return " ".join("".join(ch if ch.isprintable() else " " for ch in raw).split())[:limit] if isinstance(raw, str) else ""
+
+
+def _visitor(ip: str) -> str:
+    """One IPv6 customer has a whole /64 to pick addresses from, so that is what gets counted."""
+    try:
+        a = ipaddress.ip_address(ip)
+    except ValueError:
+        return ip[:64]
+    return str(ipaddress.ip_network((a, 64), strict=False)) if a.version == 6 and not a.ipv4_mapped else ip
 
 
 def _hash(secret: str) -> str:
@@ -105,6 +116,10 @@ class Accounts(Store):
         for p in self.projects(email):
             if p["role"] == "owner":
                 self.delete_project(p, p["name"])
+        with self._tx(write=False) as c:
+            others = [r["id"] for r in c.execute("SELECT id FROM projects")]
+        for pid in others:                  # every project, since they may have left some earlier
+            self.registry({"id": pid}).forget(email)
         with self._tx() as c:
             for table in ("members", "tokens", "sessions", "codes", "users"):
                 c.execute(f"DELETE FROM {table} WHERE email = ?", (email,))
@@ -133,11 +148,12 @@ class Accounts(Store):
         """A code to send to `email`, or None if that address may not sign in (which the caller must not reveal)."""
         email = clean_email(email)
         with self._tx() as c:
-            self._limit(c, "code-ip", ip, CODES_PER_IP, 3600)
+            self._limit(c, "code-ip", _visitor(ip), CODES_PER_IP, 3600)
             self._limit(c, "code", email, CODES_PER_EMAIL, 3600)
-            self._limit(c, "code-all", "", CODES_IN_ALL, 3600)
-            if self.signup != "open" and not c.execute("SELECT 1 FROM users WHERE email = ?", (email,)).fetchone():
-                return None
+            if not c.execute("SELECT 1 FROM users WHERE email = ?", (email,)).fetchone():
+                if self.signup != "open":
+                    return None
+                self._limit(c, "code-all", "", CODES_IN_ALL, 3600)      # members can sign in during a flood of sign-ups
             code = f"{secrets.randbelow(10 ** 8):08d}"
             c.execute("INSERT OR REPLACE INTO codes VALUES (?,?,?,0)",
                       (email, self._code_hash(email, code), self.clock() + CODE_MINUTES * 60))
@@ -195,7 +211,8 @@ class Accounts(Store):
         with self._lock:
             if project["id"] not in self._open:
                 self._open[project["id"]] = Registry(self.folder / "projects" / f"{project['id']}.db",
-                                                     pepper=self.pepper, clock=self.clock)
+                                                     pepper=self.pepper, clock=self.clock,
+                                                     max_bytes=MAX_PROJECT_BYTES if self.plans else None)
             return self._open[project["id"]]
 
     def new_project(self, email: str, name) -> dict:
