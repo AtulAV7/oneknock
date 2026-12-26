@@ -17,7 +17,11 @@ registry, and the token decides which operator each one is.
 
 ## Set up, per laptop
 
-1. Put your token in your shell environment as `ONEKNOCK_TOKEN`, so it is never written into a repository.
+1. On the dashboard open **People and agents** and create a token. It shows the whole command for Claude Code: run it
+   in your own terminal and you are done. A token is one person in one project, and can only do outreach.
+
+   To keep the token out of Claude Code's settings file, put it in your shell environment as `ONEKNOCK_TOKEN` and use
+   step 2.
 2. Add the server to Claude Code, for every project:
 
    ```
@@ -37,7 +41,7 @@ set to this repository's `src`, `ONEKNOCK_URL`, and `ONEKNOCK_TOKEN` (or `ONEKNO
 
 **Several agents for one person.** Sessions that share a token are one operator. A second session is told when the
 person was already messaged, and warned when a claim is held but unsent. To have the registry refuse it outright, give
-that agent its own operator (`oneknock operator add NAME`).
+that agent its own sign-in address (or, on a server without email sign-in, its own operator).
 
 ## The rule to give Claude
 

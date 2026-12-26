@@ -70,7 +70,23 @@ Two strong identifiers given together in one claim are an operator's statement t
 they were on two records, the records merge, the earlier hold stands, and a `double_hold` event is logged if both
 had live holders. An import never merges; it reports `review` instead.
 
-## Operators and tokens
+## Email sign-in and projects
+
+A server started with `--accounts DIR` adds people and projects around the registry (`accounts.py`):
+
+- **Sign-in** is an eight-digit code sent by email: ten minutes, one use, five tries, five codes an hour per address.
+  The session is an HttpOnly, SameSite=Strict cookie for 30 days. Codes, sessions and tokens are stored as hashes.
+- **Who may sign in**: by default only an address somebody added. The answer to "send me a code" is the same either way,
+  so it doesn't reveal who has an account.
+- **A project is a registry in its own SQLite file.** The rules and the locking are unchanged, and no query can reach
+  across projects. A claim's owner is the person's email address.
+- **Roles**: the owner adds and removes people; members do outreach and can leave. A project you aren't in answers the
+  same as one that doesn't exist. Removing somebody ends their tokens for that project at once; what they claimed stays.
+- **Agent tokens** belong to one person in one project and can't add people, open projects or make tokens.
+
+Not built: deleting or renaming a project, handing a project to another owner, a list of signed-in devices.
+
+## Without email sign-in: operators and tokens
 
 - **Open mode** (no operators registered): loopback only; the operator name comes from a header. For trying it out.
 - **Token mode**: `oneknock operator add NAME` prints a token once and stores its SHA-256. Every API call needs

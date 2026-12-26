@@ -16,7 +16,7 @@ place everybody asks first:
 It is a small server with a dashboard, a command line and tools for Claude. Standard-library Python and SQLite,
 nothing to install.
 
-> **Status: a shared server has been running since 2026-12-26.** Two operators' tokens were tested against it from one
+> **Status: a shared server has been running since 2026-12-26**, on the version before email sign-in. Two operators' tokens were tested against it from one
 > laptop with an invented person. It holds no real contacts yet, and use from two laptops hasn't been verified. What
 > remains is in [docs/shared-deployment.md](docs/shared-deployment.md).
 
@@ -58,12 +58,24 @@ ONEKNOCK_OPERATOR=bob python3 -m oneknock.cli claim --email Asha.Rao@example.org
 
 Open <http://127.0.0.1:8787> for the dashboard. Run the tests with `python3 -m pytest -q` (needs pytest).
 
+### With sign-in and projects
+
+```bash
+python3 -m oneknock.cli user add you@example.org --accounts data      # the first person
+python3 -m oneknock.cli serve --accounts data                         # sign-in codes are printed in this terminal
+```
+
+People sign in with a code sent to their email, create projects and add each other by email. Each project is a separate
+list. Agents get their own token under **People and agents**. To send real emails, see
+[docs/shared-deployment.md](docs/shared-deployment.md).
+
 ## The pieces
 
 | | |
 |---|---|
 | `src/oneknock/identity.py` | Turns an email, LinkedIn profile, X handle or name+organisation into a comparable key |
 | `src/oneknock/registry.py` | The rules and the SQLite store: claim, sent, release, do-not-contact, import |
+| `src/oneknock/accounts.py`, `mail.py` | Email sign-in, projects, who is in them, agent tokens |
 | `src/oneknock/server.py` | The HTTP API and the dashboard. The only thing that touches the database |
 | `src/oneknock/client.py`, `cli.py` | The command line, a client of the server |
 | `src/oneknock/mcp_server.py` | Tools for Claude and other agents: served at `/mcp`, or run over stdio |
