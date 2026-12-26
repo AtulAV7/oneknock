@@ -395,3 +395,40 @@ def test_a_removed_person_is_not_named_in_other_peoples_projects(site):
 def test_a_stalled_connection_is_dropped():
     from oneknock.server import Handler
     assert Handler.timeout
+
+
+def test_a_database_from_before_plans_gains_the_column_on_the_next_start(tmp_path):
+    """CREATE TABLE IF NOT EXISTS adds no column to a table that is already there."""
+    import sqlite3
+    folder = tmp_path / "data"
+    (folder / "projects").mkdir(parents=True)
+    old = sqlite3.connect(folder / "accounts.db")
+    old.execute("CREATE TABLE users(email TEXT PRIMARY KEY, created_at REAL NOT NULL)")
+    old.execute("INSERT INTO users VALUES (?, 1)", (ALICE,))
+    old.commit()
+    old.close()
+    acc = Accounts(folder, plans=True)
+    assert acc.plan(ALICE) == "free"
+    acc.set_plan(ALICE, "team")
+    assert acc.plan(ALICE) == "team" and acc.plan(acc.add_user(BOB)) == "free"
+    assert Accounts(folder, plans=True).plan(ALICE) == "team"          # and starting again changes nothing
+
+
+def _user(folder, *args):
+    return subprocess.run([sys.executable, "-m", "oneknock.cli", "user", *args, "--accounts", str(folder)],
+                          capture_output=True, text=True, env={"PYTHONPATH": SRC, "PATH": ""})
+
+
+def test_removing_a_person_from_the_command_line_needs_a_yes_and_a_real_address(site):
+    alice = site.sign_in(ALICE)
+    mine = site.project(alice, "Launch list")
+    assert site.post("/api/claim", {"identifiers": WHO, "channel": "email"}, alice, mine)[0] == 200
+    folder = site.acc.folder
+    typo = _user(folder, "remove", "alcie@example.org", "--yes")
+    assert typo.returncode == 1 and "nobody with the address alcie@example.org" in typo.stderr
+    asked = _user(folder, "remove", ALICE)
+    assert asked.returncode == 1 and "Launch list" in asked.stdout and "Nothing has been removed" in asked.stdout
+    assert site.acc.users() == [ALICE] and (folder / "projects" / f"{mine}.db").exists()
+    done = _user(folder, "remove", ALICE.upper(), "--yes")
+    assert done.returncode == 0 and "is gone" in done.stdout
+    assert site.acc.users() == [] and not (folder / "projects" / f"{mine}.db").exists()

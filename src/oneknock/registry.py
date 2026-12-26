@@ -108,18 +108,26 @@ class Store:
     """One SQLite file. Every write takes the write lock before it reads anything."""
 
     SCHEMA = SCHEMA
+    COLUMNS: tuple = ()      # (table, column, "ALTER TABLE ... ADD COLUMN ..."): CREATE TABLE IF NOT EXISTS adds none
 
     def __init__(self, path, clock=time.time):
         self.path, self.clock = str(path), clock
+        new = not os.path.exists(self.path)
         with _writer(self.path):
             c = self._connect()
             try:
+                if new:      # ours alone from the start; SQLite gives its -wal and -shm files the same permissions
+                    with contextlib.suppress(OSError):
+                        os.chmod(self.path, 0o600)
                 with contextlib.suppress(sqlite3.OperationalError):   # another process is switching it right now
                     c.execute("PRAGMA journal_mode=WAL")
                 c.execute("BEGIN IMMEDIATE")
                 for stmt in self.SCHEMA.split(";"):
                     if stmt.strip():
                         c.execute(stmt)
+                for table, column, ddl in self.COLUMNS:      # a database made by an earlier version
+                    if column not in {r["name"] for r in c.execute(f"PRAGMA table_info({table})")}:
+                        c.execute(ddl)
                 c.execute("COMMIT")
             finally:
                 c.close()

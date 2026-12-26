@@ -344,3 +344,35 @@ def test_the_list_and_the_totals_filtered_in_sql_say_what_the_records_say(reg, c
     assert sum(st["sent_by_channel"].values()) == st["states"]["sent"]
     assert st["double_holds"] >= 0
 
+
+def test_a_new_database_file_is_readable_by_its_owner_only(tmp_path):
+    """Labels and hints identify people. Outside systemd nothing sets a umask, so the file must protect itself."""
+    import os
+    import stat
+    from oneknock.accounts import Accounts
+    from oneknock.registry import Registry
+    old = os.umask(0o022)                              # what a shell usually has
+    try:
+        reg = Registry(tmp_path / "fresh.db")
+        reg.claim("alice", ASHA_EMAIL, "email", label="Asha Rao")
+        keep = sqlite3.connect(tmp_path / "fresh.db")      # hold the -wal and -shm files open to look at them
+        keep.execute("SELECT 1 FROM persons").fetchall()
+        reg.claim("alice", ASHA_LI, "linkedin")
+        for name in ("fresh.db", "fresh.db-wal", "fresh.db-shm"):
+            assert stat.S_IMODE(os.stat(tmp_path / name).st_mode) == 0o600, name
+        keep.close()
+        acc = Accounts(tmp_path / "acc")
+        project = acc.new_project(acc.add_user("owner@example.org"), "List")
+        acc.registry(project).claim("owner@example.org", ASHA_EMAIL, "email")
+        for path in (tmp_path / "acc", tmp_path / "acc" / "projects"):
+            assert stat.S_IMODE(os.stat(path).st_mode) == 0o700, path
+        for path in (tmp_path / "acc" / "accounts.db", tmp_path / "acc" / "projects" / f"{project['id']}.db"):
+            assert stat.S_IMODE(os.stat(path).st_mode) == 0o600, path
+        # a file that was there already keeps the permissions its operator gave it
+        shared = tmp_path / "shared.db"
+        Registry(shared)
+        os.chmod(shared, 0o640)
+        Registry(shared).claim("alice", ASHA_EMAIL, "email")
+        assert stat.S_IMODE(os.stat(shared).st_mode) == 0o640
+    finally:
+        os.umask(old)

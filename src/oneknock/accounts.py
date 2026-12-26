@@ -79,13 +79,15 @@ def _hash(secret: str) -> str:
 
 class Accounts(Store):
     SCHEMA = SCHEMA
+    COLUMNS = (("users", "plan", "ALTER TABLE users ADD COLUMN plan TEXT NOT NULL DEFAULT 'free'"),)
 
     def __init__(self, folder, pepper: str | None = None, signup: str = "invite", clock=None,
                  plans: bool = False):
         if signup not in ("invite", "open"):
             raise Invalid("signup must be invite or open")
         self.folder, self.pepper, self.signup, self.plans = Path(folder), pepper or None, signup, plans
-        (self.folder / "projects").mkdir(parents=True, exist_ok=True)
+        self.folder.mkdir(mode=0o700, parents=True, exist_ok=True)       # a new folder is ours alone
+        (self.folder / "projects").mkdir(mode=0o700, exist_ok=True)
         super().__init__(self.folder / "accounts.db", **({"clock": clock} if clock else {}))
         self._open: dict[str, Registry] = {}
         self._lock = threading.Lock()

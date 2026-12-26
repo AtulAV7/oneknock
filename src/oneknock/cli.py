@@ -111,8 +111,21 @@ def _user(a) -> int:
         print(f"{a.email} is on the {a.plan} plan")
         return 0
     if a.action == "remove":
-        acc.remove_user(a.email or "")
-        print(f"{a.email} is gone, with the projects they owned")
+        from .accounts import clean_email
+        email = clean_email(a.email or "")
+        if email not in acc.users():
+            print(f"oneknock: nobody with the address {email} is here; nothing was removed", file=sys.stderr)
+            return 1
+        owned = [p["name"] for p in acc.projects(email) if p["role"] == "owner"]
+        others = sum(1 for p in acc.projects(email) if p["role"] != "owner")
+        if not a.yes:
+            print(f"This would erase {email}: their sign-in, their agents' tokens and their place in {others} other "
+                  f"project(s).\nIt would also delete, for good, the {len(owned)} project(s) they own and those "
+                  "projects' lists" + (": " + ", ".join(owned) if owned else "") + ".\n"
+                  "Nothing has been removed. Run the same command with --yes to go ahead.")
+            return 1
+        acc.remove_user(email)
+        print(f"{email} is gone, with the {len(owned)} project(s) they owned")
         return 0
     print(f"{acc.add_user(a.email or '')} can sign in" if a.action == "add" else "\n".join(acc.users()) or "(nobody yet)")
     return 0
@@ -182,6 +195,7 @@ def main(argv: list[str] | None = None) -> int:
     us.add_argument("email", nargs="?")
     us.add_argument("plan", nargs="?", default="", help="free or team, for `plan`")
     us.add_argument("--accounts", metavar="DIR", required=True)
+    us.add_argument("--yes", action="store_true", help="for `remove`: really erase the person and the projects they own")
 
     sc = sub.add_parser("scrub", help="erase labels and hints older than N days (fingerprints stay)")
     sc.add_argument("--days", type=float, required=True)

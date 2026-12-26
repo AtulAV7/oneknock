@@ -84,8 +84,9 @@ A server started with `--accounts DIR` adds people and projects around the regis
   same as one that doesn't exist. Removing somebody ends their tokens for that project at once; what they claimed stays.
 - **Agent tokens** belong to one person in one project and can't add people, open projects or make tokens.
 
-Deleting a project removes its database file; the owner types its name to confirm. `oneknock user remove EMAIL` erases a
-person and the projects they own.
+Deleting a project removes its database file; the owner types its name to confirm. `oneknock user remove EMAIL` says
+what it would erase (the person, and the projects they own with their lists) and does it only with `--yes`. What the
+person claimed in other people's projects stays there under their address.
 
 **The hosted service** (`ONEKNOCK_HOSTED=1`) adds the public site at `/`, moves the dashboard to `/app`, and turns on
 plans: free is one project of three people, Team is twenty of twenty-five. A server you run yourself has no plans.
