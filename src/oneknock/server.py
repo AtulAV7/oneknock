@@ -27,6 +27,7 @@ import ipaddress
 import json
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -48,6 +49,7 @@ HOME = {"/": ("home.html", "text/html; charset=utf-8"), "/home.css": ("home.css"
         "/terms": ("terms.html", "text/html; charset=utf-8")}      # the hosted service's own site, not for other servers
 MAX_BODY = 2 * 1024 * 1024
 MAX_ROWS = 5000             # in one import request; the write lock is held for the whole batch
+MAIL_TROUBLE = 900          # seconds a failed email keeps /api/health saying that mail is failing
 PROXY_HEADERS = ("X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "Forwarded", "Via", "X-Real-IP")
 ACCOUNT_ROUTES = {"/api/projects", "/api/projects/delete", "/api/members", "/api/members/remove", "/api/tokens", "/api/tokens/revoke"}
 REFUSALS = {"taken", "already_contacted", "possible_match", "do_not_contact", "not_yours", "already_sent"}
@@ -257,6 +259,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, (WEB / name).read_bytes(), ctype, {"Content-Security-Policy": CSP})
         if u.path == "/api/health":       # no auth: tells a client which mode it is talking to, nothing else
             more = {"hosted": True, "checkout": self.server.checkout, "repo": self.server.repo} if self.server.hosted else {}
+            if acc and time.time() - self.server.mail_failed < MAIL_TROUBLE:
+                more["mail"] = "failing"            # the sign-in page says so, instead of "a code is on its way"
             return self._json(200, {"ok": True, "name": "oneknock", "version": __version__, **more,
                                     **({"signup": acc.signup} if acc else {}),
                                     "auth": "email" if self.server.accounts else
@@ -414,14 +418,19 @@ class Server(ThreadingHTTPServer):
     allow_reuse_address = True
     request_queue_size = 128
     mail_in_background = True
+    mail_failed = 0.0           # when an email last could not be sent, until one goes out again
 
     def mail(self, to: str, subject: str, text: str):
         """Sent off to the side, so how long an answer takes doesn't tell anyone which addresses are known."""
         def go():
             try:
                 self.mailer(to, subject, text)
-            except Exception as e:   # noqa: BLE001  the address stays out of the log
-                sys.stderr.write(f"oneknock: an email could not be sent: {type(e).__name__}\n")
+                self.mail_failed = 0.0
+            except Exception as e:   # noqa: BLE001  the address stays out of the log, and so does the error's text
+                self.mail_failed = time.time()
+                code = getattr(e, "smtp_code", None)
+                why = f" {code}" if code else f": {e.strerror}" if getattr(e, "strerror", None) else ""
+                sys.stderr.write(f"oneknock: an email could not be sent: {type(e).__name__}{why}\n")
         if self.mail_in_background:
             threading.Thread(target=go, daemon=True).start()
         else:

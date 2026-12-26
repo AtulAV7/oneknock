@@ -115,6 +115,14 @@
     email = f.get("email").trim();
     await api("/auth/code", { email });
     $("sent-to").textContent = email; $("f-email").hidden = true; $("f-code").hidden = false; $("f-code").elements.code.focus();
+    // The answer is the same whether or not a code went out. But when the server's emails are failing altogether,
+    // say so: otherwise the page promises a code that will never come.
+    setTimeout(async () => {
+      try {
+        const h = await (await fetch("/api/health")).json();
+        if (h.mail === "failing" && !$("f-code").hidden) say($("signin-msg"), "The email with your code could not be sent just now. Try again in a few minutes. If it keeps happening, tell whoever runs this server.");
+      } catch { /* the next action will say the server can't be reached */ }
+    }, 2500);
   });
   function backToEmail() { $("f-code").reset(); $("f-code").hidden = true; $("f-email").hidden = false; say($("signin-msg"), ""); }
   onSubmit($("f-code"), $("signin-msg"), async (f) => { await api("/auth/login", { email, code: f.get("code") }); backToEmail(); await enter(); });

@@ -404,3 +404,51 @@ def test_an_address_that_cannot_be_used_stops_the_claim_instead_of_being_left_ou
     # "they said stop" is recorded on whatever is usable: it must never be refused over a second, broken field
     assert reg.suppress("bob", raw={"email": "dana.silva@example.org", "x": "not a handle!"})["outcome"] == "suppressed"
     assert reg.sent("alice", raw={"email": "ben.okoro@example.org", "linkedin": "nope nope"})["outcome"] == "recorded"
+
+
+def test_a_registry_refuses_to_open_with_another_pepper(tmp_path, clock):
+    """With the wrong pepper every fingerprint differs: the list looks full and everybody in it reads as free."""
+    from oneknock.registry import Registry, WrongPepper
+    path = tmp_path / "keyed.db"
+    reg = Registry(path, pepper="one", clock=clock)
+    reg.claim("alice", ASHA_EMAIL, "email")
+    reg.suppress("alice", raw={"email": "ben.okoro@example.org"})
+    for wrong in ("two", None, ""):
+        with pytest.raises(WrongPepper, match="different ONEKNOCK_PEPPER"):
+            Registry(path, pepper=wrong, clock=clock)
+    again = Registry(path, pepper="one", clock=clock)
+    assert again.check(ASHA_EMAIL, viewer="bob")["verdict"] == "taken"
+    assert again.check({"email": "ben.okoro@example.org"}, viewer="bob")["verdict"] == "do_not_contact"
+    plain = tmp_path / "plain.db"
+    Registry(plain, clock=clock).claim("alice", ASHA_EMAIL, "email")
+    with pytest.raises(WrongPepper):
+        Registry(plain, pepper="added later", clock=clock)       # adding one later orphans every fingerprint too
+    assert Registry(plain, pepper="anything", clock=clock, check_pepper=False).scrub(0) == 0      # upkeep needs no key
+
+
+def test_a_registry_from_before_the_check_adopts_the_pepper_it_is_first_opened_with(tmp_path, clock):
+    from oneknock.registry import Registry, WrongPepper
+    path = tmp_path / "older.db"
+    Registry(path, pepper="one", clock=clock).claim("alice", ASHA_EMAIL, "email")
+    c = sqlite3.connect(path)
+    c.execute("DROP TABLE meta")                    # as a database made by an earlier version is
+    c.commit()
+    c.close()
+    assert Registry(path, pepper="one", clock=clock).check(ASHA_EMAIL, viewer="bob")["verdict"] == "taken"
+    with pytest.raises(WrongPepper):
+        Registry(path, pepper="two", clock=clock)
+
+
+def test_a_note_about_a_person_goes_when_their_label_goes(reg, clock):
+    reg.claim("alice", ASHA_EMAIL, "email", label="Asha Rao")
+    reg.sent("alice", raw=ASHA_EMAIL, note="intro about the clinic pilot")
+    reg.import_rows("alice", [{"identifiers": {"email": "ben.okoro@example.org"}, "owner": "alice", "channel": "email"}],
+                    apply=True)
+    notes = lambda: [r[0] for r in sqlite3.connect(reg.path).execute("SELECT note FROM touches ORDER BY id")]  # noqa: E731
+    assert notes() == ["intro about the clinic pilot", "imported by alice"]
+    reg.suppress("bob", raw=ASHA_EMAIL)
+    assert notes() == [None, "imported by alice"]
+    reg.sent("alice", raw={"email": "ben.okoro@example.org"}, note="follow-up, mentioned his move to Lagos")
+    clock.forward(48)
+    reg.scrub(1)
+    assert notes() == [None, "imported by alice", None]

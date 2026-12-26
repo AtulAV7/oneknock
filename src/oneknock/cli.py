@@ -21,7 +21,10 @@ import argparse
 import csv
 import json
 import os
+import sqlite3
 import sys
+import threading
+from pathlib import Path
 
 from . import __version__
 from .client import Client, ClientError
@@ -81,6 +84,14 @@ def _serve(a) -> int:
         if env("ONEKNOCK_SMTP_URL"):
             from .mail import smtp_mailer
             mailer = smtp_mailer(env("ONEKNOCK_SMTP_URL"), env("ONEKNOCK_MAIL_FROM") or "")
+            threading.Thread(target=_mail_check, args=(mailer,), daemon=True).start()
+        for old in sorted(Path(a.accounts).glob("*.db")):          # a registry from before email sign-in
+            n = _people_in(old) if old.name != "accounts.db" else 0
+            if n:
+                print(f"oneknock: WARNING: {old} holds {n} people from before email sign-in and is NOT used by this "
+                      "server. In the projects here those people read as free, and anyone in it who said stop is "
+                      "forgotten. See \"Moving from operator tokens\" in docs/shared-deployment.md.",
+                      file=sys.stderr, flush=True)
     else:
         reg = Registry(a.db, pepper=env("ONEKNOCK_PEPPER"))
     httpd = make_server(reg, a.host, a.port, behind_tls=a.behind_tls, verbose=a.verbose, shared=a.shared,
@@ -99,14 +110,73 @@ def _serve(a) -> int:
     return 0
 
 
-def _accounts(a):
+def _mail_check(mailer) -> None:
+    """Sign in to the mail server once at the start, so a wrong password shows here and not as silence later."""
+    try:
+        mailer.check()
+    except Exception as e:   # noqa: BLE001
+        print(f"oneknock: WARNING: can't sign in to the mail server ({_why(e)}). Nobody will get a sign-in code or an "
+              "invitation until this is fixed. `oneknock user code EMAIL --accounts DIR` prints a code here meanwhile.",
+              file=sys.stderr, flush=True)
+
+
+def _why(e: Exception) -> str:
+    """What went wrong with the mail server, without the address or the password an error text can carry."""
+    code = getattr(e, "smtp_code", None)
+    return type(e).__name__ + (f" {code}" if code else f": {e.strerror}" if getattr(e, "strerror", None) else "")
+
+
+def _people_in(path) -> int:
+    """How many people a registry file holds; 0 for a file that isn't one. Opens it read-only."""
+    try:
+        c = sqlite3.connect(f"file:{Path(path).resolve()}?mode=ro", uri=True)
+        try:
+            return c.execute("SELECT COUNT(*) FROM persons").fetchone()[0]
+        finally:
+            c.close()
+    except sqlite3.Error:
+        return 0
+
+
+def _is_registry(path) -> bool:
+    try:
+        c = sqlite3.connect(f"file:{Path(path).resolve()}?mode=ro", uri=True)
+        try:
+            return c.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'persons'").fetchone() is not None
+        finally:
+            c.close()
+    except sqlite3.Error:
+        return False
+
+
+def _existing_registry(path: str, hint: str = "") -> str:
+    """Upkeep commands work on a registry that is already there. Opening a mistyped path used to make a new empty
+    one and report success on it."""
+    if not os.path.exists(path):
+        raise ValueError(f"there is no registry at {path}" + hint)
+    if not _is_registry(path):
+        raise ValueError(f"{path} is not a OneKnock registry")
+    return path
+
+
+def _accounts(a, new: bool = True):
     from .accounts import Accounts
+    if not new and not (Path(a.accounts) / "accounts.db").exists():
+        raise ValueError(f"there is no server with email sign-in in {a.accounts}")
     return Accounts(a.accounts, pepper=os.environ.get("ONEKNOCK_PEPPER"),
                     signup=os.environ.get("ONEKNOCK_SIGNUP") or "invite", plans=bool(os.environ.get("ONEKNOCK_HOSTED")))
 
 
 def _user(a) -> int:
-    acc = _accounts(a)
+    acc = _accounts(a, new=a.action == "add")
+    if a.action == "code":
+        code = acc.new_code(a.email or "", "console")
+        if not code:
+            print(f"oneknock: {a.email} may not sign in here; add them first (oneknock user add)", file=sys.stderr)
+            return 1
+        print(f"A sign-in code for {a.email}, good once and for ten minutes:\n\n  {code}\n\n"
+              "Anyone who has it can sign in as them. Pass it on privately.")
+        return 0
     if a.action == "plan":
         acc.set_plan(a.email or "", a.plan)
         print(f"{a.email} is on the {a.plan} plan")
@@ -134,15 +204,33 @@ def _user(a) -> int:
 
 def _operator(a) -> int:
     from .registry import Registry
+    made = not os.path.exists(a.db)
+    if made and a.action != "add":
+        raise ValueError(f"there is no registry at {a.db}; give its path with --db")
+    if not made:
+        _existing_registry(a.db)
     reg = Registry(a.db, pepper=os.environ.get("ONEKNOCK_PEPPER"))
     if a.action == "add":
         token = reg.add_operator(a.name)
-        print(f"Operator {a.name} added. Their token, shown this once (only its hash is stored):\n\n  {token}\n\n"
+        print(f"Operator {a.name} added to {os.path.abspath(a.db)}" + (" (a new registry, made just now)" if made else "")
+              + f". Their token, shown this once (only its hash is stored):\n\n  {token}\n\n"
               "Give it to them privately. From now on the server requires a token on every call.")
     elif a.action == "remove":
         print("removed" if reg.remove_operator(a.name) else "no such operator")
     else:
         print("\n".join(reg.operators()) or "(none: the server runs in open mode, this machine only)")
+    return 0
+
+
+def _scrub(a) -> int:
+    from .registry import Registry
+    if a.accounts:
+        _accounts(a, new=False)
+        files = sorted((Path(a.accounts) / "projects").glob("*.db"))
+    else:
+        files = [Path(_existing_registry(a.db, "; give --db FILE, or --accounts DIR for a server with email sign-in"))]
+    total = sum(Registry(_existing_registry(str(f)), check_pepper=False).scrub(a.days) for f in files)
+    print(f"scrubbed {total} records" + (f" in {len(files)} project(s)" if a.accounts else ""))
     return 0
 
 
@@ -214,7 +302,7 @@ def main(argv: list[str] | None = None) -> int:
     o.add_argument("--db", default="oneknock.db")
 
     us = sub.add_parser("user", help="who may sign in to a server with email sign-in")
-    us.add_argument("action", choices=["add", "list", "plan", "remove"])
+    us.add_argument("action", choices=["add", "list", "plan", "remove", "code"])
     us.add_argument("email", nargs="?")
     us.add_argument("plan", nargs="?", default="", help="free or team, for `plan`")
     us.add_argument("--accounts", metavar="DIR", required=True)
@@ -223,6 +311,7 @@ def main(argv: list[str] | None = None) -> int:
     sc = sub.add_parser("scrub", help="erase labels and hints older than N days (fingerprints stay)")
     sc.add_argument("--days", type=float, required=True)
     sc.add_argument("--db", default="oneknock.db")
+    sc.add_argument("--accounts", metavar="DIR", help="every project of a server with email sign-in")
 
     c = sub.add_parser("check", help="is this person free? (reserves nothing)")
     _add_ids(c)
@@ -266,9 +355,7 @@ def main(argv: list[str] | None = None) -> int:
                 ap.error("give the operator's name")
             return _operator(a)
         if a.cmd == "scrub":
-            from .registry import Registry
-            print(f"scrubbed {Registry(a.db).scrub(a.days)} records")
-            return 0
+            return _scrub(a)
         client = Client()
         if a.cmd == "check":
             return _show(client.check(_ids(a)), a.json)

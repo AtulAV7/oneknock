@@ -18,7 +18,7 @@ import secrets
 import threading
 from pathlib import Path
 
-from .registry import Invalid, Registry, Store, clean_owner
+from .registry import Invalid, Registry, Store, clean_owner, seal
 
 CODE_MINUTES, CODE_TRIES, SESSION_DAYS = 10, 5, 30
 CODES_PER_EMAIL, CODES_PER_IP, INVITES_PER_PERSON = 5, 30, 20        # per hour, per hour, per day
@@ -39,6 +39,7 @@ CREATE TABLE IF NOT EXISTS members(project_id TEXT NOT NULL REFERENCES projects(
   role TEXT NOT NULL CHECK (role IN ('owner', 'member')), added_at REAL NOT NULL, PRIMARY KEY (project_id, email));
 CREATE TABLE IF NOT EXISTS tokens(id INTEGER PRIMARY KEY, hash TEXT NOT NULL UNIQUE, project_id TEXT NOT NULL,
   email TEXT NOT NULL, label TEXT, created_at REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS attempts(kind TEXT NOT NULL, who TEXT NOT NULL, at REAL NOT NULL);
 CREATE INDEX IF NOT EXISTS attempts_who ON attempts(kind, who, at);
 """
@@ -91,6 +92,9 @@ class Accounts(Store):
         super().__init__(self.folder / "accounts.db", **({"clock": clock} if clock else {}))
         self._open: dict[str, Registry] = {}
         self._lock = threading.Lock()
+
+    def _opened(self, c) -> None:
+        seal(c, self.pepper)        # every project's list is keyed by it, so the wrong one is caught at the start
 
     def _limit(self, c, kind: str, who: str, most: int, seconds: float):
         now = self.clock()

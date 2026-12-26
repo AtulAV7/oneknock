@@ -484,3 +484,80 @@ def test_a_shared_server_with_nobody_registered_never_calls_itself_open(tmp_path
     finally:
         httpd.shutdown()
         httpd.server_close()
+
+
+def test_the_accounts_refuse_another_pepper_at_the_start(tmp_path):
+    from oneknock.registry import WrongPepper
+    acc = Accounts(tmp_path / "data", pepper="one")
+    project = acc.new_project(acc.add_user(ALICE), "List")
+    acc.registry(project).claim(ALICE, WHO, "email")
+    for wrong in ("two", None):
+        with pytest.raises(WrongPepper):
+            Accounts(tmp_path / "data", pepper=wrong)
+    again = Accounts(tmp_path / "data", pepper="one")
+    assert again.registry(again.project(ALICE, project["id"])).check(WHO, viewer=BOB)["verdict"] == "taken"
+    started = subprocess.run([sys.executable, "-m", "oneknock.cli", "serve", "--accounts", str(tmp_path / "data"),
+                              "--port", "0"], capture_output=True, text=True, timeout=30,
+                             env={"PYTHONPATH": SRC, "PATH": "", "ONEKNOCK_PEPPER": "two"})
+    assert started.returncode == 1 and "different ONEKNOCK_PEPPER" in started.stderr
+
+
+def test_the_sign_in_page_is_told_when_emails_are_failing(tmp_path, clock):
+    s = Site(tmp_path, clock)
+
+    def broken(*_):
+        raise ConnectionRefusedError(61, "Connection refused")
+    assert "mail" not in s.get("/api/health")[1]
+    working, s.httpd.mailer = s.httpd.mailer, broken
+    assert s.post("/auth/code", {"email": ALICE})[0] == 200          # the answer itself gives nothing away
+    assert s.get("/api/health")[1]["mail"] == "failing"
+    s.httpd.mailer = working
+    s.code_for(ALICE)
+    assert "mail" not in s.get("/api/health")[1]
+    s.httpd.shutdown()
+
+
+def test_upkeep_commands_work_on_what_is_there_and_never_make_an_empty_file(tmp_path):
+    site = Site(tmp_path, None)                 # the real clock: the commands below run as their own processes
+
+    def cli(*args):
+        return subprocess.run([sys.executable, "-m", "oneknock.cli", *args], capture_output=True, text=True, timeout=30,
+                              cwd=tmp_path, env={"PYTHONPATH": SRC, "PATH": ""})
+    alice = site.sign_in(ALICE)
+    p = site.project(alice)
+    assert site.post("/api/claim", {"identifiers": WHO, "channel": "email", "label": "Asha Rao"}, alice, p)[0] == 200
+    folder = site.acc.folder
+    # the way the docs wrote it, in a sign-in server's folder: it used to make ./oneknock.db and report "scrubbed 0"
+    missing = cli("scrub", "--days", "0")
+    assert missing.returncode == 1 and "--accounts" in missing.stderr and not (tmp_path / "oneknock.db").exists()
+    wrong = cli("scrub", "--days", "0", "--db", str(folder / "accounts.db"))
+    assert wrong.returncode == 1 and "not a OneKnock registry" in wrong.stderr
+    assert cli("operator", "list").returncode == 1 and not (tmp_path / "oneknock.db").exists()
+    assert cli("user", "list", "--accounts", str(tmp_path / "typo")).returncode == 1 and not (tmp_path / "typo").exists()
+    assert site.get("/api/people", alice, p)[1]["people"][0]["label"] == "Asha Rao"
+    done = cli("scrub", "--days", "0", "--accounts", str(folder))
+    assert done.returncode == 0 and "scrubbed 1 records in 1 project(s)" in done.stdout
+    assert site.get("/api/people", alice, p)[1]["people"][0]["label"] is None
+    code = cli("user", "code", ALICE, "--accounts", str(folder))
+    got = re.search(r"\b(\d{4} \d{4})\b", code.stdout)
+    assert code.returncode == 0 and got and site.post("/auth/login", {"email": ALICE, "code": got.group(1)})[0] == 200
+    assert cli("user", "code", EVE, "--accounts", str(folder)).returncode == 1          # nobody added her
+    site.httpd.shutdown()
+
+
+def test_starting_beside_a_registry_from_before_sign_in_says_it_is_not_used(tmp_path):
+    from oneknock.registry import Registry
+    folder = tmp_path / "data"
+    folder.mkdir()
+    Registry(folder / "registry.db").claim("alice", WHO, "email")
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
+    sock.close()
+    p = subprocess.Popen([sys.executable, "-m", "oneknock.cli", "serve", "--accounts", str(folder), "--port", str(port)],
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env={"PYTHONPATH": SRC, "PATH": ""})
+    try:
+        assert "email sign-in" in p.stdout.readline()
+    finally:
+        p.terminate()
+    assert "holds 1 people from before email sign-in and is NOT used" in p.communicate(timeout=10)[1]

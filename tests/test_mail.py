@@ -34,3 +34,33 @@ def test_bad_settings_stop_the_server_from_starting():
     for url, sender in (("http://mail.example.com", "a@example.com"), ("smtps://mail.example.com", "")):
         with pytest.raises(SystemExit):
             smtp_mailer(url, sender)
+
+
+def test_a_password_that_breaks_the_address_in_two_is_caught_at_the_start():
+    """A "/" or "#" in the password that isn't percent-encoded used to start fine and fail on every email."""
+    for url in ("smtp://apikey:abc/def+ghi@mail.example.com:587", "smtp://apikey:abc#def@mail.example.com",
+                "smtp://user:pass@mail.example.com:notaport"):
+        with pytest.raises(SystemExit, match="percent-encode"):
+            smtp_mailer(url, "OneKnock <login@example.com>")
+    assert callable(smtp_mailer("smtps://user:p%2Fw@mail.example.com", "login@example.com").check)
+
+
+def test_the_check_at_the_start_signs_in_and_sends_nothing():
+    heard = []
+    srv = socket.create_server(("127.0.0.1", 0))
+
+    def serve():
+        c, _ = srv.accept()
+        with c, c.makefile("rb") as f:
+            c.sendall(b"220 fake\r\n")
+            for line in f:
+                heard.append(line)
+                c.sendall(b"221 bye\r\n" if line.upper().startswith(b"QUIT") else b"250 fake\r\n")
+    t = threading.Thread(target=serve, daemon=True)
+    t.start()
+    send = smtp_mailer(f"smtp://user:hunter2@127.0.0.1:{srv.getsockname()[1]}", "OneKnock <login@example.com>")
+    with pytest.raises(smtplib.SMTPNotSupportedError):       # this fake offers no encryption: the check says so
+        send.check()
+    t.join(5)
+    srv.close()
+    assert b"MAIL FROM" not in b"".join(heard).upper()

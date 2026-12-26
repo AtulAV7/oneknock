@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import hmac
 import json
 import os
 import re
@@ -63,6 +64,7 @@ CREATE TABLE IF NOT EXISTS distinct_pairs(         -- a person decided these two
   a INTEGER NOT NULL, b INTEGER NOT NULL, PRIMARY KEY (a, b));
 CREATE TABLE IF NOT EXISTS operators(
   name TEXT PRIMARY KEY, token_sha256 TEXT NOT NULL UNIQUE, created_at REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS holds_owner ON holds(owner);
 CREATE INDEX IF NOT EXISTS holds_state ON holds(state, expires_at);
 CREATE INDEX IF NOT EXISTS persons_dnc ON persons(id) WHERE dnc = 1;
@@ -81,6 +83,26 @@ _STATE_SQL = {
 
 class Invalid(ValueError):
     """The request can't be acted on as given (no usable identifier, unknown channel, bad operator name)."""
+
+
+class WrongPepper(ValueError):
+    """This database was made with another ONEKNOCK_PEPPER, so nothing in it would match."""
+
+
+def seal(c, pepper: str | None):
+    """Fingerprints are keyed by the pepper. Opened with a different one (a restore on a new machine, a mistyped or
+    missing setting) every fingerprint differs: everybody reads as free and "do not contact" is forgotten, while the
+    list looks as full as ever. So each database remembers which pepper made it, and refuses any other.
+    A database from before this check adopts the pepper it is first opened with."""
+    want = hmac.new((pepper or "").encode(), b"oneknock: the pepper that made this database", hashlib.sha256).hexdigest()
+    r = c.execute("SELECT value FROM meta WHERE key = 'pepper'").fetchone()
+    if r is None:
+        c.execute("INSERT INTO meta(key, value) VALUES ('pepper', ?)", (want,))
+    elif not hmac.compare_digest(r["value"], want):
+        raise WrongPepper("this database was made with a different ONEKNOCK_PEPPER"
+                          + ("" if pepper else " and none is set now")
+                          + ". With the wrong one nobody in it would match: everybody would read as free and "
+                            "\"do not contact\" would be forgotten. Start again with the pepper it was made with.")
 
 
 def _iso(t: float | None) -> str | None:
@@ -129,9 +151,13 @@ class Store:
                 for table, column, ddl in self.COLUMNS:      # a database made by an earlier version
                     if column not in {r["name"] for r in c.execute(f"PRAGMA table_info({table})")}:
                         c.execute(ddl)
+                self._opened(c)
                 c.execute("COMMIT")
             finally:
                 c.close()
+
+    def _opened(self, c) -> None:
+        """Last step of opening, inside the same transaction as the schema: a place to refuse the file."""
 
     def _connect(self) -> sqlite3.Connection:
         c = sqlite3.connect(self.path, timeout=30, isolation_level=None)
@@ -170,9 +196,15 @@ class Store:
 
 
 class Registry(Store):
-    def __init__(self, path, pepper: str | None = None, clock=time.time, max_bytes: int | None = None):
-        self.pepper, self.max_bytes = pepper or None, max_bytes
+    def __init__(self, path, pepper: str | None = None, clock=time.time, max_bytes: int | None = None,
+                 check_pepper: bool = True):
+        """`check_pepper=False` is for upkeep that never reads or writes a fingerprint (erasing old labels)."""
+        self.pepper, self.max_bytes, self._check_pepper = pepper or None, max_bytes, check_pepper
         super().__init__(path, clock)
+
+    def _opened(self, c) -> None:
+        if self._check_pepper:
+            seal(c, self.pepper)
 
     # ---- plumbing
 
@@ -496,6 +528,7 @@ class Registry(Store):
                 self._attach(c, pid, [(a, fp) for a, fp in fps if a.strong] or fps, now)
             c.execute("UPDATE persons SET dnc = 1, label = NULL WHERE id = ?", (pid,))
             c.execute("UPDATE aliases SET hint = NULL WHERE person_id = ?", (pid,))
+            c.execute("UPDATE touches SET note = NULL WHERE person_id = ? AND note NOT LIKE 'imported by %'", (pid,))
             c.execute("DELETE FROM holds WHERE person_id = ? AND state = 'claimed'", (pid,))
             self._event(c, now, actor, "suppress", pid)
             out = {"outcome": "suppressed", "person": self._view(c, pid, now)}
@@ -704,6 +737,7 @@ class Registry(Store):
             for pid in ids:
                 c.execute("UPDATE persons SET label = NULL WHERE id = ?", (pid,))
                 c.execute("UPDATE aliases SET hint = NULL WHERE person_id = ?", (pid,))
+                c.execute("UPDATE touches SET note = NULL WHERE person_id = ? AND note NOT LIKE 'imported by %'", (pid,))
         self._settle()
         return len(ids)
 
