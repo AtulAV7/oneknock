@@ -418,7 +418,7 @@
       el("td", { class: "person" + (d.erased ? " erased" : ""), role: "cell" }, el("b", { text: d.title }), d.sub ? el("small", { text: d.sub }) : null),
       el("td", { class: "status", role: "cell" }, el("span", { class: "pill " + p.state, text: STATE[p.state] || p.state })),
       el("td", { class: "held", role: "cell" }, held ? el("b", { text: p.owner === state.me ? "You" : p.owner, title: p.owner }) : null,
-        held ? el("small", { text: p.state === "expired" ? "claim ran out" : "on " + (CHANNEL[p.channel] || p.channel) }) : null),
+        held ? el("small", { text: "on " + (CHANNEL[p.channel] || p.channel) }) : null),
       el("td", { class: "when", text: when(p), title: when(p, true), role: "cell" }), acts);
   }
   const listKey = () => [state.auth, state.me, state.project && state.project.id, state.filter, state.q].join("\n");
