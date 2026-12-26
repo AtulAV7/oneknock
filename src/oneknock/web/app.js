@@ -67,7 +67,9 @@
       conn(state.auth === "token" ? "Signed in as " + state.me : "This machine only · " + state.me, "ok");
     } catch (e) {
       state.me = null;
-      conn(state.auth === "token" ? "Enter your operator token" : "Say who you are to start", "bad");
+      const tried = input.value.trim() !== "";      // say so when what was typed is wrong, not just missing
+      conn(state.auth === "token" ? (tried ? "That token didn't work" : "Enter your operator token")
+        : (tried ? "That name can't be used" : "Say who you are to start"), "bad");
     }
     $("knock").querySelector(".primary").disabled = !state.me;
     $("btn-check").disabled = !state.me;
@@ -228,7 +230,11 @@
       el("td", { class: "when", text: when(p), title: when(p, true), role: "cell" }), acts);
   }
   async function refresh() {
-    if (!state.me) { state.sig = null; $("rows").replaceChildren(); $("empty").hidden = false; $("empty").textContent = "Say who you are (top right) to see the registry."; return; }
+    if (!state.me) {
+      state.sig = null; $("rows").replaceChildren(); $("empty").hidden = false; $("more").hidden = true;
+      $("empty").textContent = (state.auth === "token" ? "Enter your token" : "Say who you are") + " (top right) to see the registry.";
+      return;
+    }
     try {
       const qs = new URLSearchParams();
       if (state.filter === "mine") qs.set("owner", state.me); else if (state.filter !== "all") qs.set("state", state.filter);
