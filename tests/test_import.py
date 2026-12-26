@@ -450,3 +450,16 @@ def test_the_command_line_shows_how_statuses_were_read_and_takes_sent_status(ser
     assert "--sent-status" in said
     assert cli.main([*args, "--sent-status", "nurture, Other", "--apply"]) == 0
     assert "imported        3" in capsys.readouterr().out and reg.stats()["states"]["sent"] == 3
+
+
+def test_a_file_that_only_reads_cleanly_with_its_own_separator_is_still_read():
+    """Cut at semicolons, a quoted cell with a comma in it can run on to the end of a long file, past what a CSV
+    cell may hold. That reading is dropped, not the file."""
+    text = ("email,note\n" + "a@example.org,see;\"draft\n"
+            + "".join(f"p{i}@example.org,{'filler ' * 20}\n" for i in range(1200)) + "b@example.org,plain\n")
+    rows, skipped, _ = _parse(text, default_channel="email")
+    assert len(rows) == 1202 and rows[0]["identifiers"]["email"] == "a@example.org" and skipped == []
+    assert rows[-1]["identifiers"]["email"] == "b@example.org" and rows[-1]["line"] == 1203
+    import csv as csvlib
+    with pytest.raises(csvlib.Error):
+        _parse("email\n\"" + "x" * 140000 + "\n", default_channel="email")       # one cell too long in every reading

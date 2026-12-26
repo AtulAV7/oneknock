@@ -127,15 +127,21 @@ def _table(text: str) -> tuple[list[list[str]], int, dict[str, list[int]]]:
     """(every line as cells, which line names the columns, the columns). Commas, semicolons and tabs are each
     tried (Excel writes semicolons in much of Europe), and the line is looked for among the first twenty, because an
     export may start with notes. Whichever reading names the most columns we know is the file's."""
-    best = None
+    best, broken = None, None
     for delimiter in (",", ";", "\t"):
-        rows = list(csv.reader(io.StringIO(text, newline=""), delimiter=delimiter))
+        try:
+            rows = list(csv.reader(io.StringIO(text, newline=""), delimiter=delimiter))
+        except csv.Error as e:          # cut at the wrong character, a quote can swallow the file into one cell
+            broken = e
+            continue
         for i, cells in enumerate(rows[:20]):
             found = _columns(cells)
             if any(k in found for k in _IDENTIFIERS):
                 if best is None or len(found) > len(best[2]):
                     best = (rows, i, found)
                 break
+    if best is None and broken:
+        raise broken
     if best is None:
         raise ValueError("no column this importer recognises as an identifier (email, linkedin, x, name). The file "
                          "needs a line that names its columns, for example: email,name,company,status")
