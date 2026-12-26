@@ -42,6 +42,7 @@ CREATE TABLE IF NOT EXISTS tokens(id INTEGER PRIMARY KEY, hash TEXT NOT NULL UNI
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS attempts(kind TEXT NOT NULL, who TEXT NOT NULL, at REAL NOT NULL);
 CREATE INDEX IF NOT EXISTS attempts_who ON attempts(kind, who, at);
+CREATE INDEX IF NOT EXISTS attempts_at ON attempts(at);
 """
 
 
@@ -310,6 +311,9 @@ class Accounts(Store):
         token = "ok_" + secrets.token_urlsafe(32)
         label = _text(label, 60) or "Agent"
         with self._tx() as c:
+            if not c.execute("SELECT 1 FROM members WHERE project_id = ? AND email = ?",
+                             (project["id"], email)).fetchone():       # removed since this request began
+                raise Refused(404, "no such project, or you aren't in it")
             if c.execute("SELECT COUNT(*) n FROM tokens WHERE email = ? AND project_id = ?",
                          (email, project["id"])).fetchone()["n"] >= MAX_TOKENS:
                 raise Refused(403, f"you already have {MAX_TOKENS} tokens in this project; revoke one first")
@@ -324,7 +328,7 @@ class Accounts(Store):
 
     def revoke_token(self, email: str, project: dict, token_id):
         with self._tx() as c:
-            if not isinstance(token_id, int) or not c.execute(
+            if type(token_id) is not int or not 0 < token_id < 2 ** 62 or not c.execute(
                     "DELETE FROM tokens WHERE id = ? AND email = ? AND project_id = ?",
                     (token_id, email, project["id"])).rowcount:
                 raise Refused(404, "no such token")

@@ -603,21 +603,22 @@ class Registry(Store):
             self._event(c, now, owner, "sent", pid, channel=ch)
             return {"outcome": "recorded", "person": self._view(c, pid, now)}
 
-    def release(self, owner: str, person_id: int | None = None, raw: dict | None = None) -> dict:
-        """Give up a claim you haven't used, so somebody else can take the person."""
+    def release(self, owner: str, person_id: int | None = None, raw: dict | None = None, force: bool = False) -> dict:
+        """Give up a claim you haven't used, so somebody else can take the person. `force` is for whoever runs the
+        list (a project's owner): it frees a claim whose holder has left or gone quiet. Never a sent message."""
         owner = clean_owner(owner)
         with self._tx() as c:
             now = self.clock()
-            pid = self._locate(c, person_id, raw, owner)
+            pid = self._locate(c, _record(person_id), raw, owner)
             if pid is None:
                 return {"outcome": "not_found", "person": None}
             v = self._view(c, pid, now)
-            if v["owner"] != owner or v["state"] in ("free", "do_not_contact"):
+            if (v["owner"] != owner and not (force and v["owner"])) or v["state"] in ("free", "do_not_contact"):
                 return {"outcome": "not_yours", "person": v}
             if v["state"] == "sent":
                 return {"outcome": "already_sent", "person": v}
             c.execute("DELETE FROM holds WHERE person_id = ?", (pid,))
-            self._event(c, now, owner, "release", pid)
+            self._event(c, now, owner, "release", pid, **({"held_by": v["owner"]} if v["owner"] != owner else {}))
             return {"outcome": "released", "person": self._view(c, pid, now)}
 
     def suppress(self, actor: str, person_id: int | None = None, raw: dict | None = None) -> dict:

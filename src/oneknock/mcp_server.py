@@ -126,7 +126,7 @@ _ADVICE = {
 }
 
 
-def handle(client_factory, msg: dict) -> dict | None:
+def handle(client_factory, msg: dict, about: str = "") -> dict | None:
     mid, method = msg.get("id"), msg.get("method")
     if mid is None or (method is None and ("result" in msg or "error" in msg)):
         return None                       # a notification, or an answer to something: nothing to say back
@@ -147,7 +147,7 @@ def handle(client_factory, msg: dict) -> dict | None:
                    "serverInfo": {"name": "oneknock", "version": __version__},
                    "instructions": "One person, one knock. Before contacting anyone on email, LinkedIn or X, call "
                                    "oneknock_claim and contact them only if it is granted. Afterwards call "
-                                   "oneknock_sent. If the registry can't be reached, contact nobody."})
+                                   "oneknock_sent. If the registry can't be reached, contact nobody." + about})
     if method == "ping":
         return ok({})
     if method == "tools/list":

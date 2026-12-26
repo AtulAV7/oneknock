@@ -100,8 +100,12 @@ def _serve(a) -> int:
                       file=sys.stderr, flush=True)
     else:
         reg = Registry(a.db, pepper=env("ONEKNOCK_PEPPER"))
+    if acc and (a.shared or a.host not in ("127.0.0.1", "localhost", "::1")) and not env("ONEKNOCK_PEPPER"):
+        raise SystemExit("Set ONEKNOCK_PEPPER (a long random value, kept only on this machine and in one safe copy). "
+                         "Without it, anyone who could read the accounts file could work out a sign-in code in "
+                         "minutes and sign in as anybody.")
     httpd = make_server(reg, a.host, a.port, behind_tls=a.behind_tls, verbose=a.verbose, shared=a.shared,
-                        accounts=acc, mailer=mailer, public_url=env("ONEKNOCK_PUBLIC_URL"), hosted=bool(env("ONEKNOCK_HOSTED")),
+                        accounts=acc, mailer=mailer, public_url=env("ONEKNOCK_PUBLIC_URL"), hosted=_on("ONEKNOCK_HOSTED"),
                         checkout=env("ONEKNOCK_CHECKOUT_URL"), repo=env("ONEKNOCK_REPO_URL"))
     mode = ("email sign-in" + ("" if mailer else ", codes are printed here") if acc else
             "shared: tokens required, always" if httpd.shared else
@@ -170,7 +174,18 @@ def _accounts(a, new: bool = True):
     if not new and not (Path(a.accounts) / "accounts.db").exists():
         raise ValueError(f"there is no server with email sign-in in {a.accounts}")
     return Accounts(a.accounts, pepper=os.environ.get("ONEKNOCK_PEPPER"),
-                    signup=os.environ.get("ONEKNOCK_SIGNUP") or "invite", plans=bool(os.environ.get("ONEKNOCK_HOSTED")))
+                    signup=os.environ.get("ONEKNOCK_SIGNUP") or "invite", plans=_on("ONEKNOCK_HOSTED"))
+
+
+def _on(name: str) -> bool:
+    """A switch in the environment. "0" and "false" are off: taken as on, they once turned the hosted site and its
+    plans on for a private server."""
+    value = (os.environ.get(name) or "").strip().lower()
+    if value in ("", "0", "false", "no", "off"):
+        return False
+    if value in ("1", "true", "yes", "on"):
+        return True
+    raise SystemExit(f"{name} must be 1 or 0, not {value!r}")
 
 
 def _user(a) -> int:

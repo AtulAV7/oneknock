@@ -252,11 +252,14 @@ def test_an_unread_body_never_becomes_the_next_request(site):
     inner = b"GET /api/health HTTP/1.1\r\nHost: x\r\n\r\n"
     for framing in (b"Content-Length: %d\r\n\r\n" % len(inner) + inner,
                     b"Transfer-Encoding: chunked\r\n\r\n%x\r\n" % len(inner) + inner + b"\r\n0\r\n\r\n"):
-        with socket.create_connection((u.hostname, u.port), timeout=5) as s:
+        with socket.create_connection((u.hostname, u.port), timeout=1.5) as s:
             s.sendall(b"POST /api/claim HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\n" + framing)
             got = b""
-            while chunk := s.recv(65536):                                     # ends only if the server closes
-                got += chunk
+            try:
+                while chunk := s.recv(65536):       # ends when the server closes, or, when it read the refused
+                    got += chunk                    # body and threw it away, when nothing more comes
+            except TimeoutError:
+                pass
         assert got.count(b"HTTP/1.1 ") == 1 and b"401" in got.split(b"\r\n")[0]
 
 
@@ -598,3 +601,94 @@ def test_a_list_whose_file_is_lost_is_reported_not_replaced_by_an_empty_one(site
     assert list((site.acc.folder / "projects").iterdir()) == []
     mine = site.project(alice, "A new one")              # making a project still makes its list
     assert site.post("/api/claim", {"identifiers": WHO, "channel": "email"}, alice, mine)[0] == 200
+
+
+# ---- what a request may do is decided when its body arrives, not when it began
+
+def _held(site, path, body, **headers):
+    """Open a request, send its headers and stop: the body goes later, when `finish()` is called."""
+    u = urlparse(site.base)
+    raw = json.dumps(body).encode()
+    s = socket.create_connection((u.hostname, u.port), timeout=10)
+    head = f"POST {path} HTTP/1.1\r\nHost: {u.netloc}\r\nContent-Type: application/json\r\nContent-Length: {len(raw)}\r\n"
+    s.sendall((head + "".join(f"{k}: {v}\r\n" for k, v in headers.items()) + "\r\n").encode())
+
+    def finish():
+        s.sendall(raw)
+        got = b""
+        while b"\r\n\r\n" not in got:
+            got += s.recv(65536)
+        s.close()
+        return int(got.split()[1])
+    return finish
+
+
+def test_somebody_removed_while_their_request_waits_does_not_get_it_through(site):
+    """Who was asking used to be settled before the body was read, and the body can come whenever the sender likes:
+    a removed member finished a claim, an import, even a new token, minutes after losing access."""
+    alice = site.sign_in(ALICE)
+    p = site.project(alice)
+    site.post("/api/members", {"email": BOB}, alice, p)
+    bob = site.sign_in(BOB)
+    token = site.post("/api/tokens", {"label": "bob's agent"}, bob, p)[1]["token"]
+    as_bob = {"Cookie": bob, "X-OneKnock-Project": p}
+    waiting = [_held(site, "/api/claim", {"identifiers": WHO, "channel": "email"}, **as_bob),
+               _held(site, "/api/import", {"rows": [{"identifiers": {"x": "@example_gita"}, "channel": "x"}],
+                                           "apply": True}, **as_bob),
+               _held(site, "/api/tokens", {"label": "made after leaving"}, **as_bob),
+               _held(site, "/api/suppress", {"identifiers": WHO}, Authorization="Bearer " + token)]
+    assert site.post("/api/members/remove", {"email": BOB}, alice, p)[0] == 200
+    assert [finish() for finish in waiting] == [404, 404, 404, 401]
+    assert site.get("/api/stats", alice, p)[1]["people"] == 0
+    site.post("/api/members", {"email": BOB}, alice, p)                       # back in: nothing old came back with him
+    assert site.get("/api/tokens", bob, p)[1]["tokens"] == []
+
+
+def test_an_agent_reaches_outreach_and_nothing_about_the_team(site):
+    alice = site.sign_in(ALICE)
+    p = site.project(alice)
+    token = site.post("/api/tokens", {"label": "x"}, alice, p)[1]["token"]
+    agent = {"Authorization": "Bearer " + token}
+    assert _raw(site.base, "GET", "/api/members", headers=agent)[0] == 404
+    assert _raw(site.base, "GET", "/api/tokens", headers=agent)[0] == 404
+    assert json.loads(_raw(site.base, "GET", "/api/me", headers=agent)[1])["operator"] == ALICE
+    # a password gate in front of the site adds its own Authorization header: that is not an agent token
+    gate = {"Cookie": alice, "X-OneKnock-Project": p, "Authorization": "Basic dXNlcjpwYXNz"}
+    assert _raw(site.base, "GET", "/api/members", headers=gate)[0] == 200
+    for wrong in (True, 1.0, "1", 10 ** 30, None):
+        assert site.post("/api/tokens/revoke", {"id": wrong}, alice, p)[0] == 404, wrong
+    assert len(site.get("/api/tokens", alice, p)[1]["tokens"]) == 1
+
+
+def test_a_projects_owner_can_free_a_claim_its_holder_left_behind(site):
+    alice = site.sign_in(ALICE)
+    p = site.project(alice)
+    site.post("/api/members", {"email": BOB}, alice, p)
+    bob = site.sign_in(BOB)
+    one = site.post("/api/claim", {"identifiers": WHO, "channel": "email"}, bob, p)[1]["person"]["person_id"]
+    two = site.post("/api/claim", {"identifiers": {"x": "@example_gita"}, "channel": "x"}, alice, p)[1]["person"]["person_id"]
+    assert site.post("/api/release", {"person_id": two}, bob, p)[1]["outcome"] == "not_yours"       # a member can't
+    site.post("/api/members/remove", {"email": BOB}, alice, p)
+    assert site.post("/api/release", {"person_id": one}, alice, p)[1]["outcome"] == "released"
+    assert site.post("/api/claim", {"identifiers": WHO, "channel": "email"}, alice, p)[1]["outcome"] == "granted"
+    site.post("/api/sent", {"person_id": one}, alice, p)
+    site.post("/api/members", {"email": BOB}, alice, p)
+    assert site.post("/api/release", {"person_id": one}, alice, p)[1]["outcome"] == "already_sent"   # never a message
+
+
+def test_switches_in_the_environment_mean_what_they_say(monkeypatch):
+    from oneknock import cli
+    for value, want in (("", False), ("0", False), ("false", False), ("No", False), ("off", False), ("1", True),
+                        ("true", True), ("YES", True)):
+        monkeypatch.setenv("ONEKNOCK_HOSTED", value)
+        assert cli._on("ONEKNOCK_HOSTED") is want, value
+    monkeypatch.setenv("ONEKNOCK_HOSTED", "maybe")
+    with pytest.raises(SystemExit, match="must be 1 or 0"):
+        cli._on("ONEKNOCK_HOSTED")
+
+
+def test_a_shared_server_with_sign_in_will_not_start_without_a_pepper(tmp_path):
+    """An eight-digit code's hash with no key is worked out in minutes by anyone who can read the accounts file."""
+    got = subprocess.run([sys.executable, "-m", "oneknock.cli", "serve", "--accounts", str(tmp_path / "d"), "--shared",
+                          "--port", "0"], capture_output=True, text=True, timeout=30, env={"PYTHONPATH": SRC, "PATH": ""})
+    assert got.returncode != 0 and "ONEKNOCK_PEPPER" in got.stderr

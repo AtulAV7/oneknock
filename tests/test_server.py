@@ -352,7 +352,7 @@ def test_a_value_of_the_wrong_kind_is_never_acted_on_as_something_else(served):
         code, out = _post(base, "/api/claim", {"identifiers": {"email": "new@example.org"}, "channel": "email", **body})
         assert code == 400 and word in out["error"], body
     assert _post(base, "/api/sent", {"person_id": 1, "note": 7})[0] == 400
-    for bad in ('{"a":' * 50000, "[" * 100000):
+    for bad in ('{"a":' * 10000, "[" * 60000):
         code, _, _ = _raw_bytes(base, "POST", "/api/check", bad.encode(), {"Content-Type": "application/json",
                                                                           "X-OneKnock-Operator": "alice"})
         assert code == 400
@@ -378,3 +378,109 @@ def _raw_bytes(base, method, path, body, headers):
     data = r.read()
     c.close()
     return r.status, data, dict(r.getheaders())
+
+
+# ---- connections that go quiet, too many at once, and refusals that must be heard
+
+def test_a_request_that_goes_quiet_is_dropped_and_a_refusal_reaches_whoever_is_still_sending(served, monkeypatch):
+    import socket
+    import oneknock.server as srv
+    base, reg = served
+    monkeypatch.setattr(srv, "READ_SECONDS", 0.4)
+    u = urlparse(base)
+    for start in (b"POST /api/claim HTTP/1.1\r\nHost: " + u.netloc.encode() + b"\r\nX-OneKnock-Operator: alice\r\n"
+                  b"Content-Type: application/json\r\nContent-Length: 500\r\n\r\n{",                 # a body that never ends
+                  b"GET /api/health HTTP/1.1\r\nHost: " + u.netloc.encode() + b"\r\nX-Slow: "):      # headers that never end
+        with socket.create_connection((u.hostname, u.port), timeout=5) as s:
+            s.sendall(start)
+            got = b""
+            while chunk := s.recv(65536):                # returns b"" when the server lets go
+                got += chunk
+        assert b" 200 " not in got
+    # refused, and told so, though a megabyte was still on its way
+    big = {"identifiers": {"email": "a@example.org"}, "channel": "email", "label": "x" * 1_000_000}
+    h = {"Content-Type": "application/json"}
+    code, data, _ = _raw(base, "POST", "/api/claim", big, {**h, "X-OneKnock-Operator": "alice"})
+    assert code == 413 and json.loads(data)["error"] == "too large"
+    code, data, _ = _raw(base, "POST", "/api/claim", big, h)
+    assert code == 401 and "say who you are" in json.loads(data)["error"]
+    assert reg.stats()["people"] == 0
+    assert _raw(base, "GET", "/api/health")[0] == 200
+
+
+def test_past_its_ceiling_the_server_says_busy_instead_of_queueing(tmp_path):
+    import socket
+    import threading as th
+    reg = Registry(tmp_path / "busy.db")
+    httpd = make_server(reg, "127.0.0.1", 0)
+    httpd.slots = th.BoundedSemaphore(3)
+    th.Thread(target=httpd.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{httpd.server_address[1]}"
+    try:
+        idle = [socket.create_connection(("127.0.0.1", httpd.server_address[1]), timeout=5) for _ in range(3)]
+        for s in idle:
+            s.sendall(b"GET /api/health HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")       # served, then kept open
+            assert b" 200 " in s.recv(65536)
+        code, data, headers = _raw(base, "GET", "/api/health")
+        assert code == 503 and json.loads(data)["error"].startswith("the server is busy") and headers["Retry-After"] == "5"
+        for s in idle:
+            s.close()
+        for _ in range(50):
+            if _raw(base, "GET", "/api/health")[0] == 200:
+                break
+        assert _raw(base, "GET", "/api/health")[0] == 200
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_only_so_many_imports_run_at_once(served):
+    import socket
+    import threading as th
+    base, reg = served
+    httpd_imports = None
+    for obj in __import__("gc").get_objects():          # the fixture's server
+        if type(obj).__name__ == "Server" and getattr(obj, "registry", None) is reg:
+            httpd_imports = obj
+    httpd_imports.imports = th.BoundedSemaphore(1)
+    u = urlparse(base)
+    body = json.dumps({"rows": [{"identifiers": {"x": "@example_gita"}, "owner": "alice", "channel": "x"}]}).encode()
+    held = socket.create_connection((u.hostname, u.port), timeout=10)
+    held.sendall(b"POST /api/import HTTP/1.1\r\nHost: " + u.netloc.encode() + b"\r\nX-OneKnock-Operator: alice\r\n"
+                 b"Content-Type: application/json\r\nContent-Length: %d\r\n\r\n" % len(body))
+    for _ in range(100):                                # until the server has taken the only place
+        if not httpd_imports.imports.acquire(blocking=False):
+            break
+        httpd_imports.imports.release()
+        __import__("time").sleep(0.02)
+    code, out = _post(base, "/api/import", {"rows": []})
+    assert code == 429 and "busy with other imports" in out["error"]
+    held.sendall(body)
+    assert b" 200 " in held.recv(65536)
+    held.close()
+    assert _post(base, "/api/import", {"rows": []})[0] == 200
+
+
+def test_small_things_about_addresses_and_methods(served):
+    base, _ = served
+    port = urlparse(base).port
+    h = {"X-OneKnock-Operator": "alice"}
+    for host in (f"LOCALHOST:{port}", f"localhost.:{port}", "localhost", "[::1]", f"[::1]:{port}", f"127.0.0.1:{port}"):
+        assert _raw(base, "GET", "/api/me", headers={**h, "Host": host})[0] == 200, host
+    for host in ("evil.example.org", f"evil.example.org:{port}", "localhost.evil.example.org", ""):
+        assert _raw(base, "GET", "/api/me", headers={**h, "Host": host})[0] == 403, host
+    for method, path, allow in (("DELETE", "/mcp", "POST"), ("PUT", "/api/claim", "POST"), ("GET", "/api/claim", "POST"),
+                                ("PATCH", "/api/people", "GET, HEAD, POST"), ("OPTIONS", "/", "GET, HEAD, POST")):
+        code, data, headers = _raw(base, method, path, headers=h)
+        assert code == 405 and headers["Allow"] == allow and "error" in json.loads(data), (method, path)
+    code, data, headers = _raw(base, "GET", "/nothing-here", headers={"Accept": "text/html,*/*"})
+    assert code == 404 and headers["Content-Type"].startswith("text/html") and b"Go to OneKnock" in data
+    assert _raw(base, "GET", "/nothing-here")[0] == 404 and _raw(base, "GET", "/app/")[2]["Location"] == "/app"
+    assert _raw(base, "GET", "/api/health")[2]["Server"] == "OneKnock/0.1.0"          # not which Python runs it
+    # several MCP messages in one request, as the 2025-03-26 protocol allows
+    code, data, _ = _raw(base, "POST", "/mcp", [{"jsonrpc": "2.0", "id": 1, "method": "ping"},
+                                                {"jsonrpc": "2.0", "method": "notifications/initialized"},
+                                                {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, 7],
+                         {**h, "Content-Type": "application/json"})
+    answers = json.loads(data)
+    assert code == 200 and [a.get("id") for a in answers] == [1, 2, None] and answers[2]["error"]["code"] == -32600
