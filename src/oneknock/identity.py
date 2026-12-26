@@ -133,6 +133,8 @@ def _mask(s: str, keep: int = 2) -> str:
 def identify(raw: dict) -> tuple[list[Alias], list[str]]:
     """The usable identifiers in `raw` (keys: email, linkedin, x, name, org) and the fields that were ignored."""
     out: list[Alias] = []
+    if not isinstance(raw, dict):               # a list or a string where the identifiers belong: nothing usable
+        raw = {}
     ignored: list[str] = [k for k in FIELDS if isinstance(raw.get(k), str) and len(raw[k]) > MAX_TEXT]
 
     def text(key: str) -> str:

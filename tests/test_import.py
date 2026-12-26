@@ -118,3 +118,100 @@ def test_a_file_with_no_identifier_column_is_refused(tmp_path):
     f.write_text("segment,country\nfounder,India\n")
     with pytest.raises(ValueError):
         read_csv(str(f))
+
+
+# ---- files as spreadsheets really save them
+
+PEOPLE = [("Email", "Full Name", "Company", "Status", "Date"),
+          ("zoe.mueller@example.org", "Zoë Müller", "Beispiel GmbH", "sent", "21/12/2026"),
+          ("hana.ito@example.org", "Hana Ito", "Sample Clinic", "emailed", "03/04/2026"),
+          ("jo.lee@example.org", "Jo Lee", "Demo Labs", "sent", "Dec 5, 2026")]
+
+
+def _write(path, encoding, delimiter, rows=PEOPLE):
+    import csv
+    with open(path, "w", encoding=encoding, newline="") as f:
+        csv.writer(f, delimiter=delimiter).writerows(rows)
+    return str(path)
+
+
+def test_the_same_list_reads_alike_whatever_the_spreadsheet_saved_it_as(tmp_path):
+    files = [_write(tmp_path / "a.csv", "utf-8", ","), _write(tmp_path / "b.csv", "utf-8-sig", ","),
+             _write(tmp_path / "c.csv", "utf-16", "\t"), _write(tmp_path / "d.csv", "cp1252", ";"),
+             _write(tmp_path / "e.csv", "utf-16-le", ";")]
+    read = [read_csv(f, "email", "alice") for f in files]
+    assert all(r == read[0] for r in read)
+    rows, skipped = read[0]
+    assert [r["identifiers"]["name"] for r in rows] == ["Zoë Müller", "Hana Ito", "Jo Lee"] and skipped == []
+    # 21/12 can only be day first, so 03/04 in the same file is the third of April; a month's name needs no help
+    assert [r["sent_at"] for r in rows] == ["2026-12-21", "2026-04-03", "2026-12-05"]
+    assert not any("warnings" in r for r in rows)
+
+
+def test_a_date_that_could_mean_two_days_is_reported_not_guessed(tmp_path):
+    rows = [PEOPLE[0], PEOPLE[2],                                              # 03/04/2026 and nothing to settle it
+            ("chen.wei@example.org", "Chen Wei", "Demo Labs", "sent", "2026-12-01T09:30:00Z"),
+            ("dana.silva@example.org", "Dana Silva", "Mock Bio", "sent", ""), ("", "", "", "", ""),
+            ("emeka.obi@example.org", "Emeka Obi", "Test Diagnostics", "sent", "2026-02-31")]
+    got, _ = read_csv(_write(tmp_path / "f.csv", "utf-8", ",", rows), "email", "alice")
+    assert [r["sent_at"] for r in got] == [None, "2026-12-01T09:30:00+00:00", None, None]      # the blank line is gone
+    assert ["warnings" in r for r in got] == [True, False, False, True]
+    assert "03/04/2026" in got[0]["warnings"][0] and "2026-02-31" in got[3]["warnings"][0]
+    # an impossible day still shows which number is the day, but is not itself a date
+    rows = [PEOPLE[0], PEOPLE[2], ("ben.okoro@example.org", "Ben Okoro", "Sample Clinic", "sent", "31/02/2026")]
+    got, _ = read_csv(_write(tmp_path / "g.csv", "utf-8", ",", rows), "email", "alice")
+    assert [r["sent_at"] for r in got] == ["2026-04-03", None] and ["warnings" in r for r in got] == [False, True]
+
+
+def test_an_empty_file_says_so(tmp_path):
+    (tmp_path / "empty.csv").write_bytes(b"")
+    with pytest.raises(ValueError, match="empty"):
+        read_csv(str(tmp_path / "empty.csv"))
+    (tmp_path / "head.csv").write_text("email,name\n")
+    assert read_csv(str(tmp_path / "head.csv"), "email", "alice") == ([], [])
+
+
+def test_an_import_says_what_it_left_out_of_a_row_and_never_dates_a_message_in_the_future(reg, clock):
+    rows = [{"identifiers": {"email": "asha.rao@example.org,", "name": "Asha Rao", "org": "Example Health"},
+             "owner": "alice", "channel": "email", "sent_at": "2026-12-01"},
+            {"identifiers": {"email": "ben.okoro@example.org"}, "owner": "alice", "channel": "email",
+             "sent_at": "2999-01-01"}]
+    out = reg.import_rows("alice", rows, apply=True)
+    assert [r["outcome"] for r in out["rows"]] == ["imported", "imported"]
+    assert "email" in out["rows"][0]["notes"][0] and "future" in out["rows"][1]["notes"][0]
+    ben = reg.check({"email": "ben.okoro@example.org"}, viewer="bob")["matches"][0]
+    assert ben["sent_at"] <= reg.people()[0]["sent_at"] and ben["sent_at"].startswith("2027")      # the test clock's today
+    # the address that couldn't be used was not recorded: saying so is what lets a person fix the file
+    assert reg.check({"email": "asha.rao@example.org"}, viewer="bob")["verdict"] == "free"
+
+
+def test_a_malformed_row_is_an_invalid_row_not_a_crash(reg):
+    rows = ["not a row", None, 7, {"identifiers": "asha.rao@example.org", "owner": "alice", "channel": "email"},
+            {"identifiers": {"email": "a@example.org"}, "owner": 5, "channel": "email"},
+            {"identifiers": {"email": "a@example.org"}, "owner": "alice", "channel": ["email"]},
+            {"identifiers": {"email": 12}, "owner": "alice", "channel": "email"},
+            {"identifiers": {"email": "a@example.org"}, "owner": "alice", "channel": "email", "sent_at": {"y": 2026}},
+            {"identifiers": {"email": "fine@example.org"}, "owner": "alice", "channel": "email", "_reason": ["x"]}]
+    out = reg.import_rows("alice", rows, apply=True)
+    assert [r["outcome"] for r in out["rows"]] == ["invalid"] * 8 + ["imported"]
+    assert all(isinstance(r["reason"], str) and r["reason"] for r in out["rows"][:8])
+
+
+def test_a_file_longer_than_one_request_goes_up_in_parts(served, tmp_path, monkeypatch, capsys):
+    from oneknock import cli
+    base, reg = served
+    f = tmp_path / "long.csv"
+    f.write_text("email\n" + "".join(f"person{i}@example.org\n" for i in range(7)))
+    monkeypatch.setattr(cli, "CHUNK", 3)
+    monkeypatch.setenv("ONEKNOCK_URL", base)
+    monkeypatch.setenv("ONEKNOCK_OPERATOR", "alice")
+    monkeypatch.delenv("ONEKNOCK_TOKEN", raising=False)
+    args = ["import", str(f), "--channel", "email", "--owner", "alice"]
+    assert cli.main(args) == 0
+    preview = capsys.readouterr().out
+    assert "imported        7" in preview and "previewed in parts" in preview and reg.stats()["people"] == 0
+    assert cli.main([*args, "--apply"]) == 0 and "imported        7" in capsys.readouterr().out
+    assert reg.stats()["states"]["sent"] == 7
+    assert cli.main(["--json", *args, "--apply"]) == 0
+    again = __import__("json").loads(capsys.readouterr().out)
+    assert again["summary"] == {"unchanged": 7} and [r["row"] for r in again["rows"]] == list(range(1, 8))

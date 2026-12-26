@@ -87,7 +87,7 @@ def _iso(t: float | None) -> str | None:
 
 
 def clean_owner(name: str) -> str:
-    name = (name or "").strip()
+    name = name.strip() if isinstance(name, str) else ""
     if not _OWNER.match(name):
         raise Invalid("operator name must be 1 to 40 letters, digits, spaces, dots, dashes or underscores, or an email address")
     return name
@@ -521,7 +521,8 @@ class Registry(Store):
                 c.execute("BEGIN IMMEDIATE")
                 now = self.clock()
                 for n, row in enumerate(rows, 1):
-                    results.append(dict(self._import_one(c, actor, row, now), row=n))
+                    results.append(dict(self._import_one(c, actor, row, now) if isinstance(row, dict) else
+                                        {"outcome": "invalid", "reason": "this row is not a set of fields"}, row=n))
                 if apply:
                     self._event(c, now, actor, "import", None, rows=len(rows))
                 c.execute("COMMIT" if apply else "ROLLBACK")
@@ -537,18 +538,31 @@ class Registry(Store):
         return {"applied": bool(apply), "summary": summary, "rows": results}
 
     def _import_one(self, c, actor: str, row: dict, now: float) -> dict:
+        """One row's outcome, with "notes" for what a person should know that didn't stop the row."""
+        notes: list[str] = []
+        out = self._import_row(c, actor, row, now, notes)
+        return dict(out, notes=notes) if notes and out["outcome"] != "invalid" else out
+
+    def _import_row(self, c, actor: str, row: dict, now: float, notes: list[str]) -> dict:
         try:
             owner = clean_owner(row.get("owner") or "")
             channel = row.get("channel")
-            if channel not in CHANNELS:
+            if not isinstance(channel, str) or channel not in CHANNELS:
                 raise Invalid(f"channel must be one of {', '.join(CHANNELS)}")
-            fps, _ignored = self._aliases(row.get("identifiers") or {})
+            fps, ignored = self._aliases(row.get("identifiers") or {})
+            if ignored:                # recorded under what was usable; say so, or a later claim by the rest won't match
+                notes.append("not usable and left out: " + ", ".join(ignored))
             at = now
             if row.get("sent_at"):
                 d = datetime.fromisoformat(str(row["sent_at"]).strip())
                 at = (d if d.tzinfo else d.replace(tzinfo=timezone.utc)).timestamp()
-        except (Invalid, ValueError) as e:
-            return {"outcome": "invalid", "reason": row.get("_reason") or str(e)}
+                if at > now + 86400:   # tomorrow can be a time zone; next year is a typing mistake
+                    at = now
+                    notes.append("the date is in the future; today's date is recorded instead")
+        except (Invalid, ValueError, TypeError, AttributeError, OverflowError, OSError) as e:
+            reason = row.get("_reason") if isinstance(row.get("_reason"), str) else None
+            return {"outcome": "invalid", "reason": reason or (str(e) if isinstance(e, (Invalid, ValueError))
+                                                                else "this row has a field of the wrong kind")}
         strong, weak = self._matches(c, fps)
         if len(weak) > MAX_LOOKALIKES:
             return {"outcome": "invalid", "reason": _CROWD}

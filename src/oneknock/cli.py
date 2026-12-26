@@ -145,25 +145,47 @@ def _operator(a) -> int:
     return 0
 
 
+CHUNK = 5000        # the most rows the server takes in one request
+
+
 def _import(a, client: Client) -> int:
     from .importer import read_csv
     rows, skipped = read_csv(a.file, a.channel, a.owner)
     lines = [r.pop("line") for r in rows]
-    out = client.import_rows(rows, apply=a.apply)
+    notes = {i: list(r.pop("warnings")) for i, r in enumerate(rows) if "warnings" in r}
+    out: dict = {"applied": bool(a.apply), "summary": {}, "rows": []}
+    for start in range(0, len(rows), CHUNK):       # a long file goes up in parts; each part is all or nothing
+        part = client.import_rows(rows[start:start + CHUNK], apply=a.apply)
+        for k, n in part["summary"].items():
+            out["summary"][k] = out["summary"].get(k, 0) + n
+        out["rows"] += [dict(r, row=r["row"] + start) for r in part["rows"]]
+    for r in out["rows"]:
+        if r.get("notes"):
+            notes.setdefault(r["row"] - 1, []).extend(r["notes"])
     if a.json:
-        print(json.dumps({"skipped": skipped, **out}, indent=2))
+        print(json.dumps({"skipped": skipped, "notes": [{"line": lines[i], "notes": n} for i, n in sorted(notes.items())],
+                          **out}, indent=2))
         return 0
     print(("APPLIED" if out["applied"] else "PREVIEW (nothing written; add --apply to write)") + f": {a.file}")
+    if not rows:
+        print("  nothing to import: no row in this file is a sent message")
     for k in ("imported", "updated", "unchanged", "conflict", "review", "do_not_contact", "invalid"):
         if out["summary"].get(k):
             print(f"  {k.replace('_', ' '):15} {out['summary'][k]}")
     if skipped:
         print(f"  {'not sent, left out':15} {len(skipped)}")
+    if len(rows) > CHUNK and not out["applied"]:
+        print(f"  (previewed in parts of {CHUNK} rows: a person listed twice in different parts counts as new in both)")
     for r in out["rows"]:
         if r["outcome"] in ("conflict", "review", "invalid"):
             print(f"\n  line {lines[r['row'] - 1]}: {r['outcome'].upper()}: {r.get('reason', '')}")
             for m in r.get("matches") or []:
                 print("      " + _line(m))
+    shown = sorted(notes.items())[:20]
+    for i, texts in shown:
+        print(f"\n  line {lines[i]}: NOTE: " + "; ".join(texts))
+    if len(notes) > len(shown):
+        print(f"\n  ... and {len(notes) - len(shown)} more rows with a note (see them all with --json)")
     return 0
 
 
