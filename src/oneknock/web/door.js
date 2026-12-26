@@ -76,7 +76,6 @@ vec2 map(vec3 p) {
   float plate = box3(p - vec3(0., .905, FACE), vec3(.135, .034, .012), .010);                            // the letter plate and its flap
   plate = max(plate, -box3(p - vec3(0., .905, FACE + .014), vec3(.112, .0165, .006), .004));
   if (uBare < .5) r = U(r, min(plate, box3(p - vec3(0., .905, FACE + .003), vec3(.110, .0150, .006), .004)), 3.);
-  if (uBare < 1.5) r = U(r, max(length(p.xy - vec2(.392, 1.02)) - .034, abs(p.z - FACE) - .007) * .9, 3.);      // the plate behind the knob
   r = U(r, box3(p - vec3(0., -.045, .06), vec3(.70, .045, .150), .008), 5.);                             // the step
   return r;
 }
@@ -153,14 +152,17 @@ vec3 street(vec3 d, float blur) {
   return c * (1. - .60 * smoothstep(.05 + b, -.04 - b, you));
 }
 // The brass that stands out from the door, in the proportions of the mark: a stud, a ring that hangs from it, what it
-// strikes, and the knob. The point is measured from the stud, on the door's face.
+// strikes. The point is measured from the stud, on the door's face. Then the knob, its neck and the plate behind it.
 float brass(vec3 p, float swing) {
   float b = min(length(p - vec3(0., 0., .020)) - .033, max(length(p + vec3(0., 0., .040)) - .066, -p.z));
   vec3 s = p - vec3(0., -.006, .036); s.yz = rot(swing) * s.yz; s.y += .115;
   b = min(b, length(vec2(length(s.xy) - .082, s.z)) - .0185);
   return min(b, length(p - vec3(0., -.216, -.006)) - .026);
 }
-float knob(vec3 p) { return min(length(p - vec3(0., 0., .050)) - .029, max(length(p.xy) - .012, abs(p.z - .02) - .03)); }
+float knob(vec3 p) {
+  vec2 q = vec2(length(p.xy) - .030, abs(p.z) - .003); float plate = length(max(q, 0.)) + min(max(q.x, q.y), 0.) - .004;
+  return min(plate, min(length(p - vec3(0., 0., .050)) - .029, max(length(p.xy) - .012, abs(p.z - .02) - .03)));
+}
 
 struct Lit { vec3 sun, sky, lamp; vec4 tab; vec3 tint; };
 vec2 W0; float PX;                   // where on the whole wall this point is, and how much of it one dot of the screen covers
@@ -272,7 +274,7 @@ void main() {
         if (abs(kp.x) < .19 && kp.y > -.34 && kp.y < .17) {               // the knocker
           float swing = here ? uRing.x : 0., t = (ok.z - .27) / -d3.z, e1 = 1., best = 1., tb = t, near0 = min(.0004, px * .4); vec3 p;
           // reaching the metal covers the whole dot; passing close by covers some of it, which is what makes the edge smooth
-          for (int i = 0; i < 48; i++) { p = ok + d3 * t; e1 = brass(p, swing); if (e1 < best) { best = e1; tb = t; } if (e1 < near0) { best = 0.; break; } if (p.z < .0) break; t += e1 * .92; }
+          for (int i = 0; i < 48; i++) { p = ok + d3 * t; e1 = brass(p, swing); if (e1 < best) { best = e1; tb = t; } if (e1 < near0) { best = 0.; break; } if (p.z < .0) break; t += max(e1 * .92, px * .3); }
           float cover = smoothstep(px * .9, 0., best);
           if (cover > .002) {
             p = ok + d3 * tb;
@@ -287,10 +289,19 @@ void main() {
         }
         vec2 kq = cl - uKnob;
         if (abs(kq.x) < .07 && abs(kq.y) < .07) {
-          vec3 on = o3 - vec3(uKnob, FACE), p; float t = (on.z - .09) / -d3.z, e1 = 1., best = 1.;
-          for (int i = 0; i < 18; i++) { p = on + d3 * t; e1 = knob(p); best = min(best, e1); if (e1 < min(.0005, px * .4)) { best = 0.; break; } if (p.z < 0.) break; t += e1; }
+          vec3 on = o3 - vec3(uKnob, FACE), p; float t = (on.z - .09) / -d3.z, e1 = 1., best = 1., tb = t, near0 = min(.0004, px * .4);
+          for (int i = 0; i < 64; i++) { p = on + d3 * t; e1 = knob(p); if (e1 < best) { best = e1; tb = t; } if (e1 < near0) { best = 0.; break; } if (p.z < 0.) break; t += max(e1, px * .5); }
           float cover = smoothstep(px * .9, 0., best);
-          if (cover > .002) { vec3 n = normalize(p - vec3(0., 0., .046)); if (open > 0.) n.xz = rot(open) * n.xz; l.lamp = lampOn(p + vec3(uKnob, FACE), n, v, l); d = mix(d, brassy(n, v, kq, clamp(.3 + p.z * 12., 0., 1.), max(dot(n, uSun), 0.), l, paint, 34.), cover); }
+          if (cover > .002) {
+            p = on + d3 * tb;
+            const vec2 k3 = vec2(1, -1); const float e = .0012;
+            vec3 n = normalize(k3.xyy * knob(p + k3.xyy * e) + k3.yyx * knob(p + k3.yyx * e) + k3.yxy * knob(p + k3.yxy * e) + k3.xxx * knob(p + k3.xxx * e));
+            float sh = 1., st = .008; for (int i = 0; i < 6; i++) { float b = knob(p + n * .002 + uSun * st); sh = min(sh, 12. * b / st); st += clamp(b, .006, .03); }
+            float occ = clamp(knob(p + n * .014) / .014, .3, 1.) * clamp(.62 + p.z * 8., 0., 1.);
+            if (open > 0.) n.xz = rot(open) * n.xz;
+            l.lamp = lampOn(p + vec3(uKnob, FACE), n, v, l);
+            d = mix(d, brassy(n, v, kq, occ, max(dot(n, uSun), 0.) * smoothstep(0., 1., sh), l, paint, p.z > .009 ? 34. : length(p.xy) > .029 ? 230. : 12.), cover);
+          }
         }
         q = open > 0. ? mix(q, d, smoothstep(.457, .450, cl.x)) : d;
       }
@@ -425,7 +436,7 @@ void main() {
     async function bake(layout) {
       const out = [0, 1].map(() => texture(BW, BH, g.RGBA8, g.UNSIGNED_BYTE, MIP, EDGE)), f = target(...out);
       for (let i = 0; i < 8; i++) {
-        const s = use(made.bake, BW, BH, f); g.uniform2f(s.uCols, layout.cols, hang); g.uniform4fv(s.uRows, layout.rows.flat()); g.uniform1f(s.uBare, layout.knob === false ? 2 : layout.bare ? 1 : 0); g.uniform3f(s.uSun, ...SUN);
+        const s = use(made.bake, BW, BH, f); g.uniform2f(s.uCols, layout.cols, hang); g.uniform4fv(s.uRows, layout.rows.flat()); g.uniform1f(s.uBare, layout.bare ? 1 : 0); g.uniform3f(s.uSun, ...SUN);
         g.enable(g.SCISSOR_TEST); g.scissor(0, Math.floor(BH * i / 8), BW, Math.ceil(BH / 8) + 1); fill(); g.disable(g.SCISSOR_TEST);
         if (!opts.now) await later(0);
       }
