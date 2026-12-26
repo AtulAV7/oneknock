@@ -2,12 +2,14 @@
 import http.client
 import json
 import re
+import shutil
 import threading
 from collections import Counter
 from urllib.parse import urlparse
 
 import pytest
 
+from oneknock import server
 from oneknock.client import Client, ClientError
 from oneknock.registry import Registry
 from oneknock.server import make_server
@@ -126,6 +128,42 @@ def test_everything_the_dashboard_loads_is_there_and_allowed_by_its_own_policy(s
     assert loaded_by(base, "/app") == loaded_by(base, "/") - {"/"} | {"/app"}
     assert loaded_by(base, "/") == {"/", "/base.css", "/style.css", "/doorstep.woff2", "/door.js", "/scene.js", "/app.js",
                                     "/favicon.svg"}
+
+
+def test_browsers_keep_scripts_and_styles_and_ask_whether_they_have_changed(served, tmp_path, monkeypatch):
+    base, _ = served
+    tags = {}
+    for path in ("/door.js", "/style.css", "/doorstep.woff2", "/favicon.svg"):
+        code, data, headers = _raw(base, "GET", path)
+        tags[path] = tag = headers["ETag"]
+        assert code == 200 and data and headers["Cache-Controls"] == ["no-cache"]
+        code, data, headers = _raw(base, "GET", path, headers={"If-None-Match": tag})
+        assert (code, data, headers["ETag"], headers["Cache-Controls"]) == (304, b"", tag, ["no-cache"])
+        # A proxy that compresses adds its own mark to the tag, and a browser may hold more than one
+        for asked in (f'"{tag[1:-1]}-gzip"', f"W/{tag}", f'"another", {tag}'):
+            assert _raw(base, "GET", path, headers={"If-None-Match": asked})[0] == 304, asked
+        assert _raw(base, "GET", path, headers={"If-None-Match": '"another"'})[0] == 200
+    # several on one connection: the empty answer must not be mistaken for the start of the next one
+    u = urlparse(base)
+    c = http.client.HTTPConnection(u.hostname, u.port, timeout=10)
+    for _ in range(3):
+        c.request("GET", "/door.js", headers={"If-None-Match": tags["/door.js"]})
+        r = c.getresponse()
+        assert (r.status, r.read()) == (304, b"")
+        c.request("GET", "/api/health")
+        r = c.getresponse()
+        assert r.status == 200 and json.loads(r.read())["ok"]
+    c.close()
+    # a new version is taken at once
+    web = tmp_path / "web"
+    shutil.copytree(server.WEB, web)
+    (web / "door.js").write_text("// the next version")
+    monkeypatch.setattr(server, "WEB", web)
+    code, data, headers = _raw(base, "GET", "/door.js", headers={"If-None-Match": tags["/door.js"]})
+    assert (code, data) == (200, b"// the next version") and headers["ETag"] != tags["/door.js"]
+    # pages and answers are never kept: they are about whoever is signed in
+    for path in ("/", "/app", "/api/health", "/nothing-here"):
+        assert _raw(base, "GET", path)[2]["Cache-Controls"] == ["no-store"], path
 
 
 def test_the_totals_say_how_many_are_yours(served):

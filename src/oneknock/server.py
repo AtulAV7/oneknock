@@ -261,8 +261,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(length))
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
-        self.send_header("Cache-Control", "no-store")
-        for k, v in (extra or {}).items():
+        for k, v in {"Cache-Control": "no-store", **(extra or {})}.items():
             for one in v if isinstance(v, list) else [v]:       # two cookies are two headers of one name
                 self.send_header(k, one)
         if self._unsure or (self._unread() and not self._drain()):
@@ -496,6 +495,18 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         self._run(self._post)
 
+    def _page(self, name: str, ctype: str):
+        """One of our own files. A browser may keep a script, a style or the typeface, if it asks each time whether
+        that is still the one: a new version is taken at once, and an unchanged one isn't sent again. The pages
+        themselves are not kept, nor is any answer about people."""
+        body, extra = (WEB / name).read_bytes(), {"Content-Security-Policy": CSP}
+        if not ctype.startswith("text/html"):
+            mark = hashlib.sha256(body).hexdigest()[:32]
+            extra.update({"ETag": f'"{mark}"', "Cache-Control": "no-cache"})
+            if mark in (self.headers.get("If-None-Match") or ""):       # as we wrote it, or as a compressing proxy has
+                return self._head(304, len(body), ctype, extra)
+        self._send(200, body, ctype, extra)
+
     def _not_allowed(self):
         path = self._where().path
         allow = "POST" if path in POST_ONLY or path == "/mcp" else "GET, HEAD, POST"
@@ -511,8 +522,7 @@ class Handler(BaseHTTPRequestHandler):
         acc: Accounts | None = self.server.accounts
         pages = {**STATIC, **HOME} if self.server.hosted else STATIC
         if u.path in pages:
-            name, ctype = pages[u.path]
-            return self._send(200, (WEB / name).read_bytes(), ctype, {"Content-Security-Policy": CSP})
+            return self._page(*pages[u.path])
         if u.path == "/api/health":       # no auth: tells a client which mode it is talking to, nothing else
             more = {"hosted": True, "checkout": self.server.checkout, "repo": self.server.repo} if self.server.hosted else {}
             if acc and time.time() - self.server.mail_failed < MAIL_TROUBLE:
