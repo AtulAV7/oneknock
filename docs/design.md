@@ -90,7 +90,8 @@ had live holders. An import never merges; it reports `review` instead.
 
 A server started with `--accounts DIR` adds people and projects around the registry (`accounts.py`):
 
-- **Sign-in** is an eight-digit code sent by email: ten minutes, one use, five tries, five codes an hour per address.
+- **Sign-in** is an eight-digit code sent by email: ten minutes, one use, five tries. One mailbox gets
+  five codes an hour asked for from one network and ten in all; `+tags`, and dots at Gmail, count as the same mailbox.
   A code belongs to the browser that asked for it (a ten-minute cookie marks it), so somebody who only knows an
   address can neither use up the tries of a code its owner is waiting for nor replace it. A visitor gets 30 wrong
   codes an hour. A browser that has signed in keeps a mark for that address (a keyed hash, for about a year) and
@@ -160,7 +161,7 @@ With sign-in, `accounts.db` beside the projects:
 
 | Table | Holds |
 |---|---|
-| `users` | email address, when they first signed in, plan |
+| `users` | email address, when they were added or first signed in, plan. Somebody who was added to a project and never signed in is erased once they are in none |
 | `projects`, `members` | each project's name, who is in it and who owns it |
 | `sessions`, `tokens` | hashes of sign-in sessions and agent tokens, never the secrets |
 | `pending` | hashes of sign-in codes not yet used, for ten minutes |

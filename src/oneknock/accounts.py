@@ -27,17 +27,31 @@ from .registry import Gone, Invalid, Registry, Store, clean_owner, room, seal
 
 CODE_MINUTES, CODE_TRIES, SESSION_DAYS = 10, 5, 30
 CODES_PER_EMAIL, CODES_PER_IP, INVITES_PER_PERSON = 5, 30, 20        # per hour, per hour, per day
+CODES_TO_ONE = 10       # an hour, to one mailbox, whoever asks: five from each network, but no more than this in all
 CODES_IN_ALL = 300      # an hour, to addresses that are new here, so sign-ups can't be used to send mail in bulk
 LOGIN_FAILS = 30        # wrong codes an hour from one visitor, whatever addresses they were for
 CONSOLE = "console"     # who asked, for a code made on the server's own machine rather than by a browser
 MAX_PROJECT_BYTES = 100 * 1024 * 1024       # about 100,000 people; hosted service only, so nobody can fill the disk
 MAX_PROJECTS, MAX_TOKENS = 20, 20                                    # per person; per person and project
-PLANS = {"free": (1, 3), "team": (MAX_PROJECTS, 25)}                 # projects owned, people in each; hosted service only
+PLANS = {"free": (1, 3, 5), "team": (MAX_PROJECTS, 25, 50)}          # projects owned, people in each, people added
+#                                                                      a day (each is an email); hosted service only
 _EMAIL = re.compile(r"[a-z0-9][a-z0-9._%+'-]*@[a-z0-9-]+(\.[a-z0-9-]+)+")
+
+
+def _mailbox(email: str) -> str:
+    """The mailbox an address most likely belongs to: without its +tag and, at Gmail, without its dots. The number of
+    codes sent goes by this. Counted by address, one mailbox could be sent five an hour for every tag somebody made up."""
+    local, _, domain = email.partition("@")
+    local = local.split("+", 1)[0] or local
+    if domain in ("gmail.com", "googlemail.com"):
+        local, domain = local.replace(".", "") or local, "gmail.com"
+    return f"{local}@{domain}"
+
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users(email TEXT PRIMARY KEY, created_at REAL NOT NULL,
-  plan TEXT NOT NULL DEFAULT 'free');
+  plan TEXT NOT NULL DEFAULT 'free',
+  invited INTEGER NOT NULL DEFAULT 0);             -- put in a project by somebody, and hasn't signed in yet
 DROP TABLE IF EXISTS codes;
 CREATE TABLE IF NOT EXISTS pending(email TEXT NOT NULL, asker TEXT NOT NULL, hash TEXT NOT NULL,
   expires_at REAL NOT NULL, tries INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (email, asker));
@@ -45,6 +59,7 @@ CREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY, email TEXT NOT NULL, 
 CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS members(project_id TEXT NOT NULL REFERENCES projects(id), email TEXT NOT NULL,
   role TEXT NOT NULL CHECK (role IN ('owner', 'member')), added_at REAL NOT NULL, PRIMARY KEY (project_id, email));
+CREATE INDEX IF NOT EXISTS members_email ON members(email);
 CREATE TABLE IF NOT EXISTS tokens(id INTEGER PRIMARY KEY, hash TEXT NOT NULL UNIQUE, project_id TEXT NOT NULL,
   email TEXT NOT NULL, label TEXT, created_at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -89,7 +104,8 @@ def _hash(secret: str) -> str:
 
 class Accounts(Store):
     SCHEMA = SCHEMA
-    COLUMNS = (("users", "plan", "ALTER TABLE users ADD COLUMN plan TEXT NOT NULL DEFAULT 'free'"),)
+    COLUMNS = (("users", "plan", "ALTER TABLE users ADD COLUMN plan TEXT NOT NULL DEFAULT 'free'"),
+               ("users", "invited", "ALTER TABLE users ADD COLUMN invited INTEGER NOT NULL DEFAULT 0"))
 
     def __init__(self, folder, pepper: str | None = None, signup: str = "invite", clock=None,
                  plans: bool = False, signups_per_hour: int | None = None, sealing: bool = True):
@@ -143,12 +159,26 @@ class Accounts(Store):
             self._add(c, email)
         return email
 
-    def _add(self, c, email: str):
-        c.execute("INSERT OR IGNORE INTO users(email, created_at) VALUES (?,?)", (email, self.clock()))
+    def _add(self, c, email: str, invited: bool = False):
+        c.execute("INSERT OR IGNORE INTO users(email, created_at, invited) VALUES (?,?,?)",
+                  (email, self.clock(), int(invited)))
+        if not invited:         # they signed in, or whoever runs the server added them
+            c.execute("UPDATE users SET invited = 0 WHERE email = ? AND invited = 1", (email,))
+
+    @staticmethod
+    def _uninvite(c, emails):
+        """Somebody who was put in a project and never signed in isn't kept once they are in none. It may have been a
+        mistyped address, and a stranger's."""
+        for email in emails:
+            c.execute("DELETE FROM users WHERE email = ? AND invited = 1 AND NOT EXISTS (SELECT 1 FROM members "
+                      "WHERE members.email = users.email)", (email,))
 
     def remove_user(self, email: str):
         """Everything about one person: the projects they own, their places in others, sessions and tokens."""
         email = clean_email(email)
+        with self._tx() as c:           # their way in goes first, so that nothing new of theirs appears while the rest goes
+            for table in ("tokens", "sessions", "pending", "users"):
+                c.execute(f"DELETE FROM {table} WHERE email = ?", (email,))
         for p in self.projects(email):
             if p["role"] == "owner":
                 self.delete_project(p, p["name"])
@@ -162,7 +192,8 @@ class Accounts(Store):
         with self._tx() as c:
             for table in ("members", "tokens", "sessions", "pending", "users"):
                 c.execute(f"DELETE FROM {table} WHERE email = ?", (email,))
-            c.execute("DELETE FROM attempts WHERE who = ?", (email,))
+            for who in {email, _mailbox(email)}:        # as itself, and after a ">": asked for from here, invited to there
+                c.execute("DELETE FROM attempts WHERE who = ? OR substr(who, -length(?)) = ?", (who, ">" + who, ">" + who))
         self._settle()
 
     def plan(self, email: str) -> str:
@@ -197,9 +228,11 @@ class Accounts(Store):
         alone, and each browser has a code of its own: somebody else asking for a code for the same address neither
         replaces this one nor can use up its five tries.
 
+        Each network has five codes an hour for one mailbox, so a stranger who asks and asks for somebody's address
+        doesn't keep that person out; together they have CODES_TO_ONE, so nobody's inbox is flooded.
+
         `known` is the mark of a browser that has signed in before. One that carries the right mark for this address
-        has an allowance of its own, so a stranger who asks for five codes an hour for somebody's address can't keep
-        that person out of the browser they always use.
+        has an allowance of its own, which nobody else can use up, from however many networks they ask.
 
         asker="console" is the server's own machine (`oneknock user code`): no limits, since no email goes out, and
         a longer code that works in any browser and that wrong guesses can't use up."""
@@ -208,10 +241,13 @@ class Accounts(Store):
         with self._tx() as c:
             if not console:
                 self._limit(c, "code-ip", _visitor(ip), CODES_PER_IP, 3600)
-                trusted = bool(known) and hmac.compare_digest(known, self.known_mark(email))
-                self._limit(c, "code-known" if trusted else "code", email, CODES_PER_EMAIL, 3600,
-                            "too many codes were asked for this address in the last hour. Wait an hour, or ask whoever "
-                            "runs the server for one")
+                full = ("too many codes were asked for this address in the last hour. Wait an hour, or ask whoever runs "
+                        "the server for one")
+                if known and hmac.compare_digest(known, self.known_mark(email)):
+                    self._limit(c, "code-known", email, CODES_PER_EMAIL, 3600, full)
+                else:
+                    self._limit(c, "code-here", _visitor(ip) + ">" + _mailbox(email), CODES_PER_EMAIL, 3600, full)
+                    self._limit(c, "code", _mailbox(email), CODES_TO_ONE, 3600, full)
             if not c.execute("SELECT 1 FROM users WHERE email = ?", (email,)).fetchone():
                 if self.signup != "open":
                     return None
@@ -316,6 +352,8 @@ class Accounts(Store):
         most = PLANS[plan][0] if plan else MAX_PROJECTS
         room(self.folder / "projects" / "x")        # each project is a new file: none on a disk that is nearly full
         with self._tx() as c:
+            if not c.execute("SELECT 1 FROM users WHERE email = ?", (email,)).fetchone():
+                raise Refused(401, "sign in first")         # removed from the server since this request began
             if c.execute("SELECT COUNT(*) n FROM members WHERE email = ? AND role = 'owner'",
                          (email,)).fetchone()["n"] >= most:
                 if plan == "free":
@@ -338,8 +376,10 @@ class Accounts(Store):
             with self._tx() as c:
                 if actor is not None and self._role(c, project["id"], actor) != "owner":
                     raise Refused(403, "only the project's owner can delete it")
+                people = [r["email"] for r in c.execute("SELECT email FROM members WHERE project_id = ?", (project["id"],))]
                 for table, column in (("tokens", "project_id"), ("members", "project_id"), ("projects", "id")):
                     c.execute(f"DELETE FROM {table} WHERE {column} = ?", (project["id"],))
+                self._uninvite(c, people)
             self._open.pop(project["id"], None)
             for end in ("", "-wal", "-shm"):
                 (self.folder / "projects" / f"{project['id']}.db{end}").unlink(missing_ok=True)
@@ -371,10 +411,10 @@ class Accounts(Store):
             if plan and n >= PLANS[plan][1]:
                 raise Refused(402, "the free plan has three people in a project; the Team plan has more" if plan == "free"
                               else f"a project can have {PLANS[plan][1]} people; write to us if you need more")
-            self._limit(c, "invite", actor, INVITES_PER_PERSON, 86400,
-                        f"you can add {INVITES_PER_PERSON} people a day; add the rest tomorrow")
+            most = PLANS[plan][2] if plan else INVITES_PER_PERSON
+            self._limit(c, "invite", actor, most, 86400, f"you can add {most} people a day; add the rest tomorrow")
             now = self.clock()
-            self._add(c, email)
+            self._add(c, email, invited=True)
             c.execute("INSERT INTO members VALUES (?,?,'member',?)", (project["id"], email, now))
             # one invitation a day to an address from a project: adding, removing and adding again sends no more
             told = project["id"] + ">" + email
@@ -404,6 +444,7 @@ class Accounts(Store):
                 raise Refused(403, "only the project's owner can remove people")
             c.execute("DELETE FROM tokens WHERE project_id = ? AND email = ?", (project["id"], email))
             c.execute("DELETE FROM members WHERE project_id = ? AND email = ?", (project["id"], email))
+            self._uninvite(c, [email])
 
     def hand_over(self, actor: str, project: dict, email) -> str:
         """The owner makes somebody already in the project its owner, and stays in it as a member. A project whose
@@ -421,7 +462,7 @@ class Accounts(Store):
                 raise Refused(404, "that person isn't in this project; add them first")
             if self.plans:              # what a project may hold follows its owner's plan
                 r = c.execute("SELECT plan FROM users WHERE email = ?", (email,)).fetchone()
-                projects, people = PLANS[r["plan"] if r and r["plan"] in PLANS else "free"]
+                projects, people, _ = PLANS[r["plan"] if r and r["plan"] in PLANS else "free"]
                 owned = c.execute("SELECT COUNT(*) n FROM members WHERE email = ? AND role = 'owner'", (email,)).fetchone()["n"]
                 here = c.execute("SELECT COUNT(*) n FROM members WHERE project_id = ?", (project["id"],)).fetchone()["n"]
                 if owned >= projects or here > people:     # said without numbers: which plan somebody is on is theirs to tell

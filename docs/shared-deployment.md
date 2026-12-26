@@ -183,11 +183,12 @@ it refuses requests that arrive through a proxy.
 - A request is at most 2 MiB (an import of 5000 rows; the command line sends a longer file in parts) and everything
   else at most 64 KiB. Two imports or exports are worked on at once, eight may be arriving, and each person has one
   at a time. An export is written to disk and sent in pieces, so its size is not held in memory.
-- Sign-in: five codes an hour to one address, thirty from one network, thirty wrong codes an hour from one network,
-  and `ONEKNOCK_SIGNUPS_PER_HOUR` codes an hour to addresses that are new; past that, new sign-ups are paused and the
-  sign-in page says so. A browser that has signed in before has five codes an hour of its own, so a stranger asking
-  for somebody's codes can't keep them out of the browser they always use. On a new device they can be held up for
-  an hour; `oneknock user code` gets them in meanwhile.
+- Sign-in: from one network, five codes an hour for one mailbox and thirty in all, and thirty wrong codes an hour;
+  to one mailbox, ten codes an hour whoever asks (`+tags` count as the same mailbox); and
+  `ONEKNOCK_SIGNUPS_PER_HOUR` codes an hour to addresses that are new. Past that last one, new sign-ups are paused
+  and the sign-in page says so. A browser that has signed in before has five codes an hour of its own that nobody
+  else can use up. Somebody on a new device can still be held up by a stranger who keeps asking for their address
+  from several networks; `oneknock user code` gets them in meanwhile.
 
 ## Before real contacts go in
 

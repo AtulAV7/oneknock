@@ -9,7 +9,7 @@ from urllib.parse import urlparse
 
 import pytest
 
-from oneknock.accounts import Accounts
+from oneknock.accounts import Accounts, Refused
 from oneknock.client import Client, ClientError
 from oneknock.registry import Invalid
 from oneknock.server import make_server
@@ -1081,3 +1081,117 @@ def test_adding_removing_and_adding_again_sends_one_invitation(site, clock):
     site.post("/api/members/remove", {"email": BOB}, alice, p)
     site.post("/api/members", {"email": BOB}, alice, p)
     assert sent() == [BOB, BOB]
+
+
+def test_one_mailbox_has_one_allowance_of_codes_however_its_address_is_dressed_up(hosted):
+    """Where anybody may sign up, dana@ could be sent five codes an hour, dana+1@ five more, dana+2@ five more:
+    hundreds of emails an hour to one person who never asked for any."""
+    ask = lambda address: hosted.post("/auth/code", {"email": address})[0]        # noqa: E731
+    assert [ask(f"dana+{i}@example.org") for i in range(7)] == [200] * 5 + [429] * 2
+    assert ask("dana@example.org") == 429 and ask("dan@example.org") == 200
+    assert ask("da.na@example.org") == 200                                         # outside Gmail a dot is another mailbox
+    box = "notarealmailboxforoneknocktests"
+    gmail = [f"n.o.t.{box[3:]}@gmail.com", f"{box}@googlemail.com", f"{box}+x@gmail.com", f"{box}@gmail.com", f"not.{box[3:]}@gmail.com"]
+    assert [ask(a) for a in gmail] == [200] * 5 and ask(f"no.t{box[3:]}@gmail.com") == 429
+    # each code still belongs to the address it was asked for, and removing somebody clears what was counted for them
+    hosted.acc.add_user("erin+work@example.org")
+    cookie = hosted.sign_in("erin+work@example.org")
+    assert hosted.get("/api/me", cookie)[1]["operator"] == "erin+work@example.org"
+    hosted.acc.remove_user("erin+work@example.org")
+    with hosted.acc._tx(write=False) as c:
+        assert not c.execute("SELECT 1 FROM attempts WHERE who LIKE 'erin%'").fetchone()
+
+
+def test_a_stranger_on_one_network_cannot_keep_somebody_from_signing_in_on_a_new_device(site, clock):
+    """Five codes an hour for an address were five for everybody together: one person asking once a minute kept its
+    owner out of every new device for as long as they went on."""
+    def ask(ip):
+        return site.post("/auth/code", {"email": ALICE}, cookie="", **{"X-Forwarded-For": ip})[0]
+    for _ in range(3):                                      # hour after hour
+        assert [ask("203.0.113.66") for _ in range(7)] == [200] * 5 + [429] * 2
+        assert ask("198.51.100.5") == 200                   # Alice, from her own network
+        clock.forward(1.01)
+    # her inbox is still protected: ten an hour, from however many networks
+    sent = len(site.mail)
+    assert [ask(f"203.0.113.{i}") for i in range(12)] == [200] * 10 + [429] * 2 and len(site.mail) == sent + 10
+
+
+def test_removing_somebody_while_they_open_a_project_leaves_nothing_of_theirs(tmp_path):
+    """The removal went through the projects they had, and one opened a moment later stayed: a list nobody could open
+    or delete, or one under the address that was just erased."""
+    acc = Accounts(tmp_path / "data")
+    acc.add_user(BOB)
+    for round_ in range(12):
+        acc.add_user(ALICE)
+        acc.new_project(ALICE, "First")
+        stop, made = threading.Event(), []
+
+        def keep_opening():
+            while not stop.is_set():
+                try:
+                    made.append(acc.new_project(ALICE, f"More {round_}"))
+                except Refused as e:
+                    if e.code == 401:
+                        return
+        t = threading.Thread(target=keep_opening)
+        t.start()
+        acc.remove_user(ALICE)
+        stop.set()
+        t.join()
+        assert acc.projects(ALICE) == [] and acc.overview() == [] and list((tmp_path / "data/projects").glob("*.db")) == []
+    with pytest.raises(Refused, match="sign in first"):
+        acc.new_project(ALICE, "After")
+    assert acc.users() == [BOB]
+
+
+def test_a_stranger_added_by_mistake_is_not_kept_once_they_are_out(site):
+    """An address typed wrongly into "Add" is some stranger's. It stayed on the server for good, and on an
+    invitation-only server it stayed allowed to sign in."""
+    alice = site.sign_in(ALICE)
+    p, q = site.project(alice), site.project(alice, "Second")
+    add = lambda who, where: site.post("/api/members", {"email": who}, alice, where)[0]            # noqa: E731
+    drop = lambda who, where: site.post("/api/members/remove", {"email": who}, alice, where)[0]    # noqa: E731
+    assert add("strnager@example.org", p) == add("strnager@example.org", q) == 200
+    assert drop("strnager@example.org", p) == 200 and "strnager@example.org" in site.acc.users()   # still in the other
+    assert drop("strnager@example.org", q) == 200 and "strnager@example.org" not in site.acc.users()
+    assert site.post("/auth/code", {"email": "strnager@example.org"}, cookie="")[0] == 200 and site.mail[-1][0] == "strnager@example.org"
+    assert "added" in site.mail[-1][1]                      # the invitation, and no code after it
+    # somebody who has signed in stays, and so does somebody whoever runs the server added
+    add(BOB, p)
+    site.sign_in(BOB)
+    site.acc.add_user("carol@example.org")
+    add("carol@example.org", p), add("dave@example.org", p), add("erin@example.org", p)
+    site.acc.add_user("erin@example.org")                   # invited first, then added by whoever runs the server
+    assert site.post("/api/projects/delete", {"name": "Outreach"}, alice, p)[0] == 200
+    assert site.acc.users() == [ALICE, BOB, "carol@example.org", "erin@example.org"]
+
+
+def test_a_team_can_be_added_in_one_sitting_and_a_free_account_cannot_mail_strangers_in_bulk(hosted):
+    """Everybody could add twenty people a day: too few for a Team owner's first day, and a lot of invitations to
+    strangers for an account that cost nothing."""
+    alice = hosted.sign_in(ALICE)
+    p = hosted.project(alice)
+
+    def add(i):
+        status, body, _ = hosted.post("/api/members", {"email": f"mate{i}@example.org"}, alice, p)
+        if status == 200 and hosted.acc.plan(ALICE) == "free":
+            hosted.post("/api/members/remove", {"email": f"mate{i}@example.org"}, alice, p)
+        return status, body
+    assert [add(i)[0] for i in range(5)] == [200] * 5
+    status, body = add(5)
+    assert status == 429 and "5 people a day" in body["error"]
+    hosted.acc.set_plan(ALICE, "team")
+    assert [add(i)[0] for i in range(10, 34)] == [200] * 24 and add(99)[0] == 402          # 25 with Alice: the plan's size
+
+
+def test_a_database_from_before_invitations_were_marked_still_opens(tmp_path, clock):
+    acc = Accounts(tmp_path / "data", clock=clock)
+    acc.add_user(ALICE)
+    with acc._tx() as c:
+        c.execute("ALTER TABLE users DROP COLUMN invited")
+    again = Accounts(tmp_path / "data", clock=clock)
+    p = again.new_project(ALICE, "Outreach")
+    again.add_member(ALICE, p, BOB)
+    assert again.users() == [ALICE, BOB]
+    again.remove_member(ALICE, p, BOB)
+    assert again.users() == [ALICE]                         # and those who were there before are kept as they were

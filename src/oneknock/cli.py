@@ -315,7 +315,7 @@ def _user(a) -> int:
     if a.action == "remove":
         from .accounts import clean_email
         email = clean_email(a.email or "")
-        if email not in acc.users():
+        if email not in acc.users() and not acc.projects(email):       # (a removal that was cut short left the second)
             print(f"oneknock: nobody with the address {email} is here; nothing was removed", file=sys.stderr)
             return 1
         owned = [p["name"] for p in acc.projects(email) if p["role"] == "owner"]
