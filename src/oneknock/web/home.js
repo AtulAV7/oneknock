@@ -17,15 +17,33 @@
     W = root.clientWidth; H = root.classList.contains("live") ? document.querySelector(".pin").clientHeight : innerHeight; C = $("street").clientHeight || H;
     // The largest door on which everything fits: the sign, the line under its ring, and the words, which must stay on
     // the paint. A smaller door makes the words narrower and so taller, so this looks from the largest down; and where
-    // a window is too low for any, it looks again with smaller words.
-    const box = $("top"), words = $("words"), bar = wide() ? 74 : 60, tall = box.clientHeight; let k = 0, band = 0;
-    const room = (size) => { const pad = Math.max(wide() ? W * 0.05 : 20, W / 2 - 0.415 * size); words.style.paddingLeft = words.style.paddingRight = pad + "px"; band = tall - words.offsetHeight - bar; return Math.min(band * 2.53, (band / 2 - 26) / 0.167); };
-    for (const small of [1, 0.92, 0.84, 0.76, 0.68]) {
-      words.style.setProperty("--w", small); for (let size = Math.min(W * 1.074, 2600), least = small > 0.7 ? W * 0.6 : 220; size > least && !k; size *= 0.965) if (size <= room(size)) k = size;
-      if (k) break;
+    // a window is too low for any, it looks again with smaller words, and at last with the headline alone. Each line
+    // below is how large the words are, the smallest door to try them on as a part of the window, and whether that is so.
+    const TRY = [[1, 0.6], [0.92, 0.6], [0.84, 0.6], [0.76, 0.6], [0.68, 0.5], [0.84, 0.5, true], [0.68, 0.2, true]];
+    const box = $("top"), words = $("words"), say = $("say"), text = $("tell"), bar = !wide() ? 60 : H > 540 ? 74 : 58, tall = box.clientHeight; let k = 0, band = 0, cy = 0;
+    const room = (size) => { const pad = Math.max(wide() ? W * 0.05 : 20, W / 2 - 0.415 * size); words.style.paddingLeft = words.style.paddingRight = pad + "px"; band = tall - words.offsetHeight - bar;
+      return [...words.children].some((e) => e.scrollWidth > e.clientWidth + 1) ? 0 : Math.min(band * 2.53, (band / 2 - 26) / 0.167); };
+    const hang = () => {
+      k = 0;
+      for (const [small, least, brief] of TRY) {
+        words.style.setProperty("--w", small); words.classList.toggle("low", small < 1 && wide()); words.classList.toggle("brief", !!brief);
+        for (let size = Math.min(W * 1.074, 2600); size > W * least && !k; size *= 0.965) if (size <= room(size)) k = size;
+        if (k) break;
+      }
+      if (!k) { k = W * 0.5; room(k); }
+      cy = bar + band / 2 - 0.025 * k;
+    };
+    say.style.removeProperty("--h"); text.style.cssText = ""; words.classList.toggle("asked", !$("next").hidden); hang();
+    // The knob can be level with the words. The headline then stops short of it, and the lines of the text go round it.
+    const top = (e) => { let y = 0; for (let n = e; n && n !== box; n = n.offsetParent) y += n.offsetTop; return y; };
+    for (let i = 0, by = 1, was = ""; i < 4; i++) {
+      const edge = W / 2 + 0.364 * k - 10, high = cy + 0.4265 * k - 6, low = high + 0.072 * k + 12, beside = (e) => e.offsetHeight && top(e) < low && top(e) + e.offsetHeight > high;
+      const line = document.createRange(); line.selectNodeContents(say); const a = line.getBoundingClientRect(), b = text.getBoundingClientRect(); let round = "";
+      if (beside(say) && a.right > edge) by = Math.max(0.8, by * (edge - a.left) / a.width - 0.005);
+      if (beside(text) && b.right > edge) round = `--aw: ${Math.ceil(b.right - edge)}px; --at: ${Math.max(0, Math.round(high - top(text)))}px; --ah: ${Math.round(low - top(text))}px`;
+      if (was === by + round) break;
+      was = by + round; say.style.setProperty("--h", by); text.style.cssText = round; hang();
     }
-    if (!k) { k = 220; room(W); }
-    const cy = bar + band / 2 - 0.025 * k;
     box.style.setProperty("--k", k); box.style.setProperty("--cy", cy + "px");
     hero = { far: C / 2 / TAN / k - 0.08, y: SIGN.y - (C / 2 - cy) / k, k };
   }
@@ -121,7 +139,7 @@
   function struck() {
     if (!had.has(at)) {
       had.add(at); if (d) d.door(at, 0, { light: 1, tint: 0 }, 160);
-      granted(); $("next").hidden = false; $("nudge").textContent = "Now try it again."; $("nudge").classList.remove("gone");
+      $("next").hidden = false; $("nudge").textContent = "Now try it again."; $("nudge").classList.remove("gone"); granted();      // last: it measures them all
     }
   }
   function taken() {
@@ -142,8 +160,8 @@
   $("next").addEventListener("click", () => {
     at = (at + 1) % PEOPLE.length; $("ring").setAttribute("aria-label", `Knock on ${name()}'s door`);
     if (d) { d.set({ hereX: at }); scroll(); }
-    if (had.has(at)) taken(); else tell(`This door is ${name()}'s.`, `Nobody has asked about ${name()} yet. Go on, you get one here too.`);
     $("nudge").textContent = had.has(at) ? "" : "One knock."; $("nudge").classList.toggle("gone", had.has(at)); $("next").hidden = !had.has(at);
+    if (had.has(at)) taken(); else tell(`This door is ${name()}'s.`, `Nobody has asked about ${name()} yet. Go on, you get one here too.`);
   });
   const ring = $("ring"); let grip = null;
   ring.addEventListener("pointerdown", (e) => { if (e.button) return; grip = { x: e.clientX, y: e.clientY, far: 0 }; try { ring.setPointerCapture(e.pointerId); } catch { /* a pointer that is already gone */ } });
