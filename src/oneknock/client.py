@@ -18,7 +18,7 @@ from urllib.parse import urlencode, urlparse
 DEFAULT_URL = "http://127.0.0.1:8787"
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
 NOBODY = "Without the registry nobody can be claimed, so don't contact anyone."
-REFUSALS = {"taken", "already_contacted", "possible_match", "do_not_contact", "not_yours", "already_sent"}   # sent as 409
+REFUSALS = {"taken", "already_contacted", "possible_match", "do_not_contact", "not_yours", "already_sent", "too_late"}
 
 
 class ClientError(RuntimeError):
@@ -80,14 +80,18 @@ class Client:
         try:
             try:
                 with self._open(req, timeout=self.timeout) as r:
-                    status, raw = r.status, r.read()
+                    status, raw, kind = r.status, r.read(), r.headers.get("Content-Type") or ""
             except urllib.error.HTTPError as e:
-                status, raw = e.code, e.read()
+                status, raw, kind = e.code, e.read(), ""
         except ClientError:
             raise
         except (urllib.error.URLError, OSError, http.client.HTTPException) as e:
             raise ClientError(f"can't reach the registry at {self.url}: {getattr(e, 'reason', e) or type(e).__name__}. "
                               f"{NOBODY}") from None
+        if want == "csv" and status == 200:
+            if not kind.startswith("text/csv"):
+                raise strange
+            return {"csv": raw.decode("utf-8-sig", errors="replace")}
         try:
             out = json.loads(raw)
         except ValueError:
@@ -153,6 +157,10 @@ class Client:
 
     def stats(self) -> dict:
         return self._call("GET", "/api/stats", want="states")
+
+    def export(self) -> str:
+        """The whole list as CSV text: record numbers, labels, masked hints, who holds whom and since when."""
+        return self._call("GET", "/api/export", want="csv")["csv"]
 
     def import_rows(self, rows: list[dict], apply: bool = False) -> dict:
         return self._call("POST", "/api/import", {"rows": rows, "apply": apply}, "rows")

@@ -336,6 +336,55 @@ class Accounts(Store):
             if not c.execute("DELETE FROM members WHERE project_id = ? AND email = ?", (project["id"], email)).rowcount:
                 raise Refused(404, "that person isn't in this project")
 
+    def hand_over(self, actor: str, project: dict, email) -> str:
+        """The owner makes somebody already in the project its owner, and stays in it as a member. A project whose
+        only owner has moved on can otherwise never add or remove anybody again."""
+        email = clean_email(email)
+        if project["role"] != "owner":
+            raise Refused(403, "only the project's owner can hand it over")
+        if email == actor:
+            raise Invalid("you already own this project")
+        with self._tx() as c:
+            if not c.execute("SELECT 1 FROM members WHERE project_id = ? AND email = ? AND role = 'owner'",
+                             (project["id"], actor)).fetchone():       # handed over since this request began
+                raise Refused(403, "only the project's owner can hand it over")
+            if not c.execute("SELECT 1 FROM members WHERE project_id = ? AND email = ?", (project["id"], email)).fetchone():
+                raise Refused(404, "that person isn't in this project; add them first")
+            if self.plans:              # what a project may hold follows its owner's plan
+                r = c.execute("SELECT plan FROM users WHERE email = ?", (email,)).fetchone()
+                projects, people = PLANS[r["plan"] if r and r["plan"] in PLANS else "free"]
+                owned = c.execute("SELECT COUNT(*) n FROM members WHERE email = ? AND role = 'owner'", (email,)).fetchone()["n"]
+                here = c.execute("SELECT COUNT(*) n FROM members WHERE project_id = ?", (project["id"],)).fetchone()["n"]
+                if owned >= projects or here > people:
+                    raise Refused(402, "their plan doesn't have room for this project: it allows "
+                                       f"{projects} project(s) with {people} people in each")
+            self._own(c, project["id"], email)
+        return email
+
+    @staticmethod
+    def _own(c, project_id: str, email: str):
+        c.execute("UPDATE members SET role = 'member' WHERE project_id = ? AND role = 'owner'", (project_id,))
+        c.execute("UPDATE members SET role = 'owner' WHERE project_id = ? AND email = ?", (project_id, email))
+
+    def set_owner(self, project_id: str, email) -> str:
+        """For whoever runs the server: give a project to an address, when its owner can no longer sign in."""
+        email = clean_email(email)
+        with self._tx() as c:
+            if not c.execute("SELECT 1 FROM projects WHERE id = ?", (project_id,)).fetchone():
+                raise Invalid("there is no project with that id; see them with: oneknock project list")
+            self._add(c, email)
+            c.execute("INSERT OR IGNORE INTO members VALUES (?,?,'member',?)", (project_id, email, self.clock()))
+            self._own(c, project_id, email)
+        return email
+
+    def overview(self) -> list[dict]:
+        """Every project, for whoever runs the server: its id, name, owner and how many people are in it."""
+        with self._tx(write=False) as c:
+            return [dict(r) for r in c.execute(
+                "SELECT p.id, p.name, (SELECT o.email FROM members o WHERE o.project_id = p.id AND o.role = 'owner') "
+                "AS owner, (SELECT COUNT(*) FROM members m WHERE m.project_id = p.id) AS people FROM projects p "
+                "ORDER BY p.created_at, p.id")]
+
     # ---- agent tokens
 
     def new_token(self, email: str, project: dict, label) -> dict:

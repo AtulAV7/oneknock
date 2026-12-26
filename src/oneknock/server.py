@@ -24,8 +24,10 @@ import base64
 import binascii
 import csv
 import hashlib
+import io
 import ipaddress
 import json
+import re
 import secrets
 import sys
 import threading
@@ -59,12 +61,13 @@ MAX_CONNECTIONS = 512       # open at once; beyond that a connection is told 503
 READ_SECONDS = 20           # for a request's headers, and for its body, to arrive once it has begun
 MAIL_TROUBLE = 900          # seconds a failed email keeps /api/health saying that mail is failing
 ASK = "-ask"                # added to the session cookie's name: the cookie that marks a browser while it signs in
-POST_ONLY = {"/api/check", "/api/claim", "/api/sent", "/api/release", "/api/suppress", "/api/import", "/api/import/csv",
-             "/api/projects", "/api/projects/delete", "/api/members/remove", "/api/tokens/revoke",
-             "/auth/code", "/auth/login", "/auth/logout"}
+POST_ONLY = {"/api/check", "/api/claim", "/api/sent", "/api/unsend", "/api/renew", "/api/release", "/api/suppress",
+             "/api/import", "/api/import/csv", "/api/projects", "/api/projects/delete", "/api/members/remove",
+             "/api/members/owner", "/api/tokens/revoke", "/auth/code", "/auth/login", "/auth/logout"}
 PROXY_HEADERS = ("X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "Forwarded", "Via", "X-Real-IP")
-ACCOUNT_ROUTES = {"/api/projects", "/api/projects/delete", "/api/members", "/api/members/remove", "/api/tokens", "/api/tokens/revoke"}
-REFUSALS = {"taken", "already_contacted", "possible_match", "do_not_contact", "not_yours", "already_sent"}
+ACCOUNT_ROUTES = {"/api/projects", "/api/projects/delete", "/api/members", "/api/members/remove", "/api/members/owner",
+                  "/api/tokens", "/api/tokens/revoke"}
+REFUSALS = {"taken", "already_contacted", "possible_match", "do_not_contact", "not_yours", "already_sent", "too_late"}
 CSP = "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; frame-ancestors 'none'"
 
 
@@ -94,6 +97,12 @@ def _netloc_of(origin: str) -> str:
 _BUSY_BODY = b'{"error": "the server is busy; try again soon"}'
 _BUSY = (b"HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nContent-Length: %d\r\n"
          b"Retry-After: 5\r\nConnection: close\r\n\r\n" % len(_BUSY_BODY)) + _BUSY_BODY
+
+
+def _cell(value) -> str:
+    """A spreadsheet runs a cell that starts with = + - or @ as a formula, and a label is whatever somebody typed."""
+    text = str(value)
+    return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
 
 
 class Direct:
@@ -414,6 +423,8 @@ class Handler(BaseHTTPRequestHandler):
                                                          q.get("q") or None, q.get("limit") or 200)})
         if u.path == "/api/stats":
             return self._json(200, reg.stats())
+        if u.path == "/api/export":
+            return self._export(reg, project, agent)
         if u.path == "/api/events":
             return self._json(200, {"events": reg.events(q.get("limit") or 50)})
         raise Http(404, "not found")
@@ -456,6 +467,10 @@ class Handler(BaseHTTPRequestHandler):
                             DEFAULT_TTL_HOURS if b.get("ttl_hours") is None else b["ttl_hours"], b.get("same_as"))
         elif path == "/api/sent":
             out = reg.sent(me, b.get("person_id"), b.get("identifiers"), b.get("channel"), b.get("note"))
+        elif path == "/api/unsend":       # "Mark sent" pressed on the wrong row, within a few minutes
+            out = reg.unsend(me, b.get("person_id"))
+        elif path == "/api/renew":        # a claim of your own that ran out, taken up again from the list
+            out = reg.renew(me, b.get("person_id"), DEFAULT_TTL_HOURS if b.get("ttl_hours") is None else b["ttl_hours"])
         elif path == "/api/release":      # a project's owner can free a claim whose holder has left or gone quiet
             out = reg.release(me, b.get("person_id"), b.get("identifiers"),
                               force=bool(project) and project.get("role") == "owner" and not agent)
@@ -473,6 +488,22 @@ class Handler(BaseHTTPRequestHandler):
         code = 404 if out["outcome"] == "not_found" else 409 if out["outcome"] in REFUSALS else 200
         self._json(code, out)
 
+
+    def _export(self, reg: Registry, project: dict | None, agent: bool):
+        """The whole list as a CSV file: a project's people can take what they put in away with them."""
+        if agent:
+            raise Http(403, "an agent token can't take the whole list; sign in on the dashboard")
+        if not self.server.imports.acquire(blocking=False):         # it is the size of an import, so it queues with them
+            raise Http(429, "the server is busy; try again in a minute")
+        try:
+            text = io.StringIO()
+            csv.writer(text, lineterminator="\r\n").writerows([_cell(v) for v in row] for row in reg.export())
+            data = ("\ufeff" + text.getvalue()).encode()             # the mark tells Excel the file is UTF-8
+        finally:
+            self.server.imports.release()
+        name = re.sub(r"[^A-Za-z0-9]+", "-", project["name"] if project else "").strip("-")[:40] or "list"
+        self._send(200, data, "text/csv; charset=utf-8",
+                   {"Content-Disposition": f'attachment; filename="oneknock-{name}-{time.strftime("%Y-%m-%d")}.csv"'})
 
     def _own(self, rows: list, me: str) -> list:
         """History is imported by the operator it belongs to, as proven by their sign-in: a row can't name somebody
@@ -569,6 +600,8 @@ class Handler(BaseHTTPRequestHandler):
             acc.delete_project(project, b.get("name"))
         elif path == "/api/members/remove":
             acc.remove_member(me, project, b.get("email"))
+        elif path == "/api/members/owner":
+            acc.hand_over(me, project, b.get("email"))
         elif path == "/api/tokens":
             return self._json(200, acc.new_token(me, project, b.get("label")))
         else:

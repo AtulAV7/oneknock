@@ -818,3 +818,77 @@ def test_on_one_machine_a_code_is_not_tied_to_a_browser(tmp_path, clock):
     finally:
         httpd.shutdown()
         httpd.server_close()
+
+
+# ---- a project changes hands, and its people take their list with them
+
+def test_an_owner_hands_the_project_to_somebody_in_it(site):
+    alice = site.sign_in(ALICE)
+    p = site.project(alice)
+    site.post("/api/members", {"email": BOB}, alice, p)
+    bob = site.sign_in(BOB)
+    assert site.post("/api/members/owner", {"email": ALICE}, bob, p)[0] == 403                 # not his to give
+    assert site.post("/api/members/owner", {"email": EVE}, alice, p)[0] == 404                 # she isn't in it
+    assert site.post("/api/members/owner", {"email": ALICE}, alice, p)[0] == 400               # already hers
+    assert site.post("/api/members/owner", {"email": BOB}, alice, p)[0] == 200
+    roles = {m["email"]: m["role"] for m in site.get("/api/members", bob, p)[1]["members"]}
+    assert roles == {BOB: "owner", ALICE: "member"}
+    assert site.get("/api/me", alice)[1]["projects"][0] | {"role": "member", "owner": BOB} == site.get("/api/me", alice)[1]["projects"][0]
+    assert site.post("/api/members", {"email": EVE}, alice, p)[0] == 403                       # no longer the owner
+    assert site.post("/api/members", {"email": EVE}, bob, p)[0] == 200
+    assert site.post("/api/members/remove", {"email": ALICE}, alice, p)[0] == 200              # and she can leave now
+    token = site.post("/api/tokens", {"label": "x"}, bob, p)[1]["token"]
+    assert site.post("/api/members/owner", {"email": EVE}, None, p, Authorization="Bearer " + token)[0] == 403
+
+
+def test_on_the_hosted_service_a_project_goes_only_to_a_plan_with_room_for_it(hosted):
+    alice = hosted.sign_in(ALICE)
+    hosted.acc.set_plan(ALICE, "team")
+    p = hosted.project(alice)
+    for who in (BOB, EVE, "dan@example.org"):
+        assert hosted.post("/api/members", {"email": who}, alice, p)[0] == 200
+    code, out, _ = hosted.post("/api/members/owner", {"email": BOB}, alice, p)                 # free: three people
+    assert code == 402 and "plan" in out["error"]
+    hosted.acc.set_plan(BOB, "team")
+    assert hosted.post("/api/members/owner", {"email": BOB}, alice, p)[0] == 200
+
+
+def test_whoever_runs_the_server_can_list_projects_and_give_one_a_new_owner(tmp_path):
+    site = Site(tmp_path, None)
+
+    def cli(*args):
+        return subprocess.run([sys.executable, "-m", "oneknock.cli", *args], capture_output=True, text=True, timeout=30,
+                              cwd=tmp_path, env={"PYTHONPATH": SRC, "PATH": ""})
+    folder = str(site.acc.folder)
+    assert cli("project", "list", "--accounts", folder).stdout.strip() == "(no projects yet)"
+    alice = site.sign_in(ALICE)
+    p = site.project(alice, "Spring outreach")
+    listed = cli("project", "list", "--accounts", folder)
+    assert listed.returncode == 0 and p in listed.stdout and ALICE in listed.stdout and "Spring outreach" in listed.stdout
+    # the owner has left and nobody can sign in as her: the project goes to somebody who was never in it
+    moved = cli("project", "owner", p, "Carol@Example.org", "--accounts", folder)
+    assert moved.returncode == 0 and "carol@example.org now owns" in moved.stdout and ALICE in moved.stdout
+    carol = site.sign_in("carol@example.org")
+    roles = {m["email"]: m["role"] for m in site.get("/api/members", carol, p)[1]["members"]}
+    assert roles == {"carol@example.org": "owner", ALICE: "member"}
+    wrong = cli("project", "owner", "nosuchproject", BOB, "--accounts", folder)
+    assert wrong.returncode == 1 and "no project with that id" in wrong.stderr
+    assert cli("project", "owner", p, "--accounts", folder).returncode == 1
+    assert cli("project", "list", "--accounts", str(tmp_path / "typo")).returncode == 1
+    site.httpd.shutdown()
+
+
+def test_people_download_their_list_and_an_agent_cannot(site):
+    alice = site.sign_in(ALICE)
+    p = site.project(alice, "Spring / outreach: été")
+    site.post("/api/claim", {"identifiers": WHO, "channel": "email", "label": "Asha Rao"}, alice, p)
+    code, data, headers = _raw(site.base, "GET", "/api/export", headers={"Cookie": alice, "X-OneKnock-Project": p})
+    assert code == 200 and "Asha Rao" in data.decode("utf-8-sig") and "asha.rao@" not in data.decode("utf-8-sig")
+    assert re.fullmatch(r'attachment; filename="oneknock-Spring-outreach-t-\d{4}-\d\d-\d\d\.csv"',
+                        headers["Content-Disposition"])
+    token = site.post("/api/tokens", {"label": "x"}, alice, p)[1]["token"]
+    code, data, _ = _raw(site.base, "GET", "/api/export", headers={"Authorization": "Bearer " + token})
+    assert code == 403 and b"sign in on the dashboard" in data
+    assert _raw(site.base, "GET", "/api/export", headers={"Cookie": alice})[0] == 400          # which project?
+    with pytest.raises(ClientError, match="agent token"):
+        Client(site.base.replace("127.0.0.1", "localhost"), token=token).export()

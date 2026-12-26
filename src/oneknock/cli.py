@@ -8,11 +8,14 @@
   oneknock list [--mine] [--state sent] [--q text]
   oneknock stats
   oneknock import history.csv --channel email --owner alice         (a preview; add --apply to write)
+  oneknock export --out list.csv              the whole list as a spreadsheet file
   oneknock serve --accounts DIR               the same, with email sign-in and projects
   oneknock user add EMAIL --accounts DIR      let somebody sign in (on the server's machine)
+  oneknock project list --accounts DIR        every project, its owner and how many people are in it
+  oneknock project owner ID EMAIL --accounts DIR     give a project to somebody, when its owner can't sign in
   oneknock operator add NAME | remove NAME | list                  (on the server's machine, without email sign-in)
 
-Everything except `serve`, `user`, `operator` and `scrub` talks to the server at ONEKNOCK_URL; see client.py.
+Everything except `serve`, `user`, `project`, `operator` and `scrub` talks to the server at ONEKNOCK_URL; see client.py.
 Exit status: 0 go ahead; 2 don't contact (taken, already contacted, possible match, do not contact); 3 you already
 hold this person and no message is recorded (a run that stopped between its claim and its sent ends up here: find out
 whether the message went before sending again); 1 something is wrong, a mistyped command included. An import ends
@@ -251,6 +254,23 @@ def _user(a) -> int:
     return 0
 
 
+def _project(a) -> int:
+    acc = _accounts(a, new=False)
+    if a.action == "owner":
+        if not a.id or not a.email:
+            raise ValueError("give the project's id and the new owner's address: oneknock project owner ID EMAIL")
+        was = next((p["owner"] for p in acc.overview() if p["id"] == a.id), None)
+        email = acc.set_owner(a.id, a.email)
+        print(f"{email} now owns project {a.id}" + (f"; {was} stays in it as a member" if was and was != email else ""))
+        return 0
+    rows = acc.overview()
+    for p in rows:
+        _out(f"{p['id']}  {p['people']:>3} people  owner {p['owner'] or '(nobody)'}  {p['name']}")
+    if not rows:
+        print("(no projects yet)")
+    return 0
+
+
 def _operator(a) -> int:
     from .registry import Registry
     made = not os.path.exists(a.db)
@@ -394,6 +414,12 @@ def main(argv: list[str] | None = None) -> int:
     us.add_argument("--accounts", metavar="DIR", required=True)
     us.add_argument("--yes", action="store_true", help="for `remove`: really erase the person and the projects they own")
 
+    pr = sub.add_parser("project", help="the projects of a server with email sign-in")
+    pr.add_argument("action", choices=["list", "owner"])
+    pr.add_argument("id", nargs="?", help="for `owner`: the project's id, as `list` shows it")
+    pr.add_argument("email", nargs="?", help="for `owner`: who gets the project")
+    pr.add_argument("--accounts", metavar="DIR", required=True)
+
     sc = sub.add_parser("scrub", help="erase labels and hints older than N days (fingerprints stay)")
     sc.add_argument("--days", type=float, required=True)
     sc.add_argument("--db", default="oneknock.db")
@@ -423,6 +449,8 @@ def main(argv: list[str] | None = None) -> int:
     ls.add_argument("--q")
     ls.add_argument("--limit", type=int, default=200, help="how many to show, newest first (200; at most 1000)")
     sub.add_parser("stats", help="totals")
+    ex = sub.add_parser("export", help="the whole list as a CSV file (labels and masked hints; no addresses are kept)")
+    ex.add_argument("--out", metavar="FILE", help="write it here instead of printing it")
     im = sub.add_parser("import", help="bring past outreach in from a CSV (preview first)")
     im.add_argument("file")
     im.add_argument("--channel", choices=CHANNELS, help="for files with no channel column")
@@ -439,6 +467,8 @@ def main(argv: list[str] | None = None) -> int:
             return _serve(a)
         if a.cmd == "user":
             return _user(a)
+        if a.cmd == "project":
+            return _project(a)
         if a.cmd == "operator":
             if a.action != "list" and not a.name:
                 ap.error("give the operator's name")
@@ -478,6 +508,15 @@ def main(argv: list[str] | None = None) -> int:
                 if st["double_holds"]:
                     print(f"  {st['double_holds']} double hold(s): two operators were each told yes before the "
                           "registry learned they meant one person")
+            return 0
+        if a.cmd == "export":
+            text = client.export()
+            if a.out:
+                with open(a.out, "x", encoding="utf-8-sig", newline="") as f:      # never over a file that is there
+                    f.write(text)
+                print(f"wrote {max(text.count(chr(10)) - 1, 0)} records to {a.out}")
+            else:
+                sys.stdout.write(text)
             return 0
         if a.cmd == "import":
             return _import(a, client)

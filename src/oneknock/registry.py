@@ -25,6 +25,7 @@ from urllib.parse import quote
 from .identity import CHANNELS, FIELDS, Alias, fingerprint, identify
 
 DEFAULT_TTL_HOURS = 72
+UNDO_MINUTES = 15           # how long "sent" can be taken back by whoever recorded it; after that it is permanent
 _FIELD = {"email": "email address", "linkedin": "LinkedIn profile", "x": "X handle"}
 # A look-alike in one of these states is a question for a person. An expired claim counts: its holder can still record
 # a message, so a second operator must not be waved through without the question.
@@ -600,8 +601,68 @@ class Registry(Store):
                       "channel = CASE WHEN ? THEN ? ELSE channel END WHERE person_id = ?", (now, first, ch, pid))
             c.execute("INSERT INTO touches(person_id, owner, channel, note, at) VALUES (?,?,?,?,?)",
                       (pid, owner, ch, note, now))
-            self._event(c, now, owner, "sent", pid, channel=ch)
+            self._event(c, now, owner, "sent", pid, channel=ch, **({"first": True} if first else {}))
             return {"outcome": "recorded", "person": self._view(c, pid, now)}
+
+    def unsend(self, owner: str, person_id: int | None = None) -> dict:
+        """Take back a "sent" that was recorded by mistake: the wrong row, or a message that didn't go after all.
+
+        Only by whoever recorded it, and only for UNDO_MINUTES. The person is held again as an unused claim, so
+        nobody else is let in by the correction. After that a record of a message stays for good: it is what tells
+        the rest of the team this person has heard from us.
+          undone       the record is a claim again
+          too_late     it was recorded longer ago than that
+          not_yours    somebody else's, or nothing was recorded as sent
+        """
+        owner, person_id = clean_owner(owner), _record(person_id)
+        with self._tx() as c:
+            now = self.clock()
+            pid = self._locate(c, person_id, None, owner)
+            if pid is None:
+                return {"outcome": "not_found", "person": None}
+            v = self._view(c, pid, now)
+            h = c.execute("SELECT * FROM holds WHERE person_id = ?", (pid,)).fetchone()
+            if v["state"] != "sent" or v["owner"] != owner:
+                return {"outcome": "do_not_contact" if v["state"] == "do_not_contact" else "not_yours", "person": v}
+            # Only what "sent" itself recorded, at that moment. Imported history is dated by its file and stays.
+            pressed = any(json.loads(e["detail"] or "{}").get("first") for e in c.execute(
+                "SELECT detail FROM events WHERE person_id = ? AND actor = ? AND action = 'sent' AND at = ?",
+                (pid, owner, h["sent_at"])))
+            if not pressed or now - h["sent_at"] > UNDO_MINUTES * 60:
+                return {"outcome": "too_late", "person": v}
+            c.execute("UPDATE holds SET state = 'claimed', sent_at = NULL, expires_at = ? WHERE person_id = ?",
+                      (now + DEFAULT_TTL_HOURS * 3600, pid))
+            c.execute("DELETE FROM touches WHERE person_id = ? AND owner = ? AND at >= ?", (pid, owner, h["sent_at"]))
+            self._event(c, now, owner, "unsent", pid)
+            return {"outcome": "undone", "person": self._view(c, pid, now)}
+
+    def renew(self, owner: str, person_id: int | None = None, ttl_hours: float = DEFAULT_TTL_HOURS) -> dict:
+        """Hold again, by record number, a person whose claim of yours ran out unused or is about to. The list shows
+        no address to type a second time. Only your own claim: anybody else is claimed by their identifiers, so the
+        look-alike check runs.
+          granted            yours again, for `ttl_hours`
+          already_contacted  you have recorded a message to them
+          not_yours          somebody else holds them now, or you never did
+          do_not_contact     they said stop in the meantime
+        """
+        owner, person_id = clean_owner(owner), _record(person_id)
+        if isinstance(ttl_hours, bool) or not isinstance(ttl_hours, (int, float)) or not 0.1 <= ttl_hours <= 24 * 30:
+            raise Invalid("how long a claim lasts (hours, ttl_hours) must be a number from 0.1 to 720")
+        with self._tx() as c:
+            now = self.clock()
+            pid = self._locate(c, person_id, None, owner)
+            if pid is None:
+                return {"outcome": "not_found", "person": None}
+            v = self._view(c, pid, now)
+            if v["state"] == "do_not_contact":
+                return {"outcome": "do_not_contact", "person": v}
+            if v["owner"] != owner or v["state"] == "free":
+                return {"outcome": "not_yours", "person": v}
+            if v["state"] == "sent":
+                return {"outcome": "already_contacted", "person": v}
+            c.execute("UPDATE holds SET expires_at = MAX(expires_at, ?) WHERE person_id = ?", (now + ttl_hours * 3600, pid))
+            self._event(c, now, owner, "claim:granted", pid, channel=v["channel"], renewed=True)
+            return {"outcome": "granted", "person": self._view(c, pid, now)}
 
     def release(self, owner: str, person_id: int | None = None, raw: dict | None = None, force: bool = False) -> dict:
         """Give up a claim you haven't used, so somebody else can take the person. `force` is for whoever runs the
@@ -886,6 +947,24 @@ class Registry(Store):
             double = c.execute("SELECT COUNT(*) n FROM events WHERE action = 'double_hold'").fetchone()["n"]
             return {"people": total, "states": states, "owners": owners, "sent_by_channel": channels,
                     "double_holds": double}
+
+    def export(self) -> list[list]:
+        """Every record, oldest first, as rows for a spreadsheet: what a project's people can take away with them.
+        It holds what the list holds, so no addresses: labels, masked hints, and who did what when."""
+        head = ["record", "label", "known by", "state", "held by", "channel", "claimed at", "claim ends", "sent at"]
+        with self._tx(write=False) as c:
+            now, rows = self.clock(), [head]
+            for r in c.execute(
+                    "SELECT p.id, p.label, p.dnc, h.owner, h.channel, h.state, h.claimed_at, h.expires_at, h.sent_at, "
+                    "(SELECT GROUP_CONCAT(COALESCE(a.hint, a.kind), ' | ') FROM aliases a WHERE a.person_id = p.id "
+                    "AND a.kind != 'email_loose') AS known FROM persons p LEFT JOIN holds h ON h.person_id = p.id "
+                    "WHERE p.merged_into IS NULL ORDER BY p.id"):
+                state = ("do_not_contact" if r["dnc"] else "free" if r["owner"] is None else "sent"
+                         if r["state"] == "sent" else "claimed" if r["expires_at"] > now else "expired")
+                rows.append([r["id"], r["label"] or "", r["known"] or "", state, r["owner"] or "", r["channel"] or "",
+                             _iso(r["claimed_at"]) or "", (_iso(r["expires_at"]) if r["state"] == "claimed" else "") or "",
+                             _iso(r["sent_at"]) or ""])
+            return rows
 
     def events(self, limit: int = 50) -> list[dict]:
         limit = _count(limit, "limit")

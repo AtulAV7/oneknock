@@ -592,3 +592,93 @@ def test_one_mailbox_is_one_owner_however_it_is_capitalised(reg):
     assert reg.claim("Alice@Example.org", ASHA_EMAIL, "email")["outcome"] == "already_yours"
     assert reg.sent(" ALICE@example.org ", raw=ASHA_EMAIL)["outcome"] == "recorded"
     assert len(reg.people(owner="alice@example.org")) == 1 and list(reg.stats()["owners"]) == ["alice@example.org"]
+
+
+# ---- corrections a person makes: a "sent" pressed by mistake, a claim that ran out, taking the list away
+
+ASHA = {"email": "asha.rao@example.org"}
+
+
+def test_a_sent_recorded_by_mistake_can_be_taken_back_for_a_while_by_whoever_recorded_it(reg, clock):
+    """Pressing Mark sent on the wrong row left a person recorded as contacted for good, and the teammate who
+    should have written to them was told Taken."""
+    pid = reg.claim("alice", ASHA, "email")["person"]["person_id"]
+    reg.sent("alice", pid, note="intro")
+    clock.forward(0.1)
+    assert reg.unsend("bob", pid)["outcome"] == "not_yours"                    # only whoever recorded it
+    out = reg.unsend("alice", pid)
+    assert out["outcome"] == "undone" and out["person"]["state"] == "claimed" and out["person"]["sent_at"] is None
+    assert out["person"]["owner"] == "alice" and out["person"]["expires_at"] is not None
+    assert reg.claim("bob", ASHA, "linkedin")["outcome"] == "taken"            # the correction lets nobody else in
+    assert reg.stats()["states"]["sent"] == 0 and reg.stats()["sent_by_channel"] == {}
+    assert reg.unsend("alice", pid)["outcome"] == "not_yours"                  # nothing is recorded as sent now
+    assert [e["action"] for e in reg.events(9) if e["actor"] == "alice"] == ["unsent", "sent", "claim:granted"]
+    # sent again, and left alone: after the window it is permanent
+    reg.sent("alice", pid)
+    clock.forward(0.3)
+    late = reg.unsend("alice", pid)
+    assert late["outcome"] == "too_late" and late["person"]["state"] == "sent"
+    assert reg.unsend("alice", 999)["outcome"] == "not_found"
+    for wrong in (True, "1", 1.5, None):
+        with pytest.raises(Invalid):
+            reg.unsend("alice", wrong)
+
+
+def test_history_and_a_stopped_person_are_never_undone(reg, clock):
+    reg.import_rows("alice", [{"identifiers": ASHA, "owner": "alice", "channel": "email"}], apply=True)   # dated today
+    pid = reg.people()[0]["person_id"]
+    assert reg.unsend("alice", pid)["outcome"] == "too_late"                   # an import is not a pressed button
+    reg.sent("alice", pid, note="a follow-up")                                 # a second message changes nothing here
+    assert reg.unsend("alice", pid)["outcome"] == "too_late" and reg.people()[0]["state"] == "sent"
+    other = reg.claim("alice", {"x": "@example_gita"}, "x")["person"]["person_id"]
+    reg.sent("alice", other)
+    reg.suppress("bob", other)
+    assert reg.unsend("alice", other)["outcome"] == "do_not_contact"
+    assert reg.people(state="do_not_contact")[0]["person_id"] == other
+
+
+def test_a_claim_that_ran_out_is_taken_up_again_by_its_record_number(reg, clock):
+    pid = reg.claim("alice", ASHA, "email", ttl_hours=1)["person"]["person_id"]
+    clock.forward(2)
+    assert reg.people()[0]["state"] == "expired"
+    assert reg.renew("bob", pid)["outcome"] == "not_yours"                     # never held by bob: he claims by address
+    again = reg.renew("alice", pid)
+    assert again["outcome"] == "granted" and again["person"]["state"] == "claimed" and again["person"]["owner"] == "alice"
+    assert reg.claim("bob", ASHA, "email")["outcome"] == "taken"
+    # a claim that is still running is never cut short by renewing it for less
+    until = reg.renew("alice", pid, ttl_hours=0.5)["person"]["expires_at"]
+    assert until == again["person"]["expires_at"]
+    # once somebody else has taken the person, the old holder cannot take them back by number
+    clock.forward(100)
+    assert reg.claim("bob", ASHA, "linkedin")["outcome"] == "granted"
+    assert reg.renew("alice", pid)["outcome"] == "not_yours"
+    reg.sent("bob", pid)
+    assert reg.renew("bob", pid)["outcome"] == "already_contacted"
+    reg.suppress("alice", pid)
+    assert reg.renew("bob", pid)["outcome"] == "do_not_contact"
+    assert reg.renew("alice", 999)["outcome"] == "not_found"
+    for wrong in (0, -1, True, "soon", float("nan"), 1000):
+        with pytest.raises(Invalid):
+            reg.renew("alice", pid, ttl_hours=wrong)
+    freed = reg.claim("alice", {"x": "@example_gita"}, "x")["person"]["person_id"]
+    reg.release("alice", freed)
+    assert reg.renew("alice", freed)["outcome"] == "not_yours"                 # released: claimed afresh, by handle
+
+
+def test_the_export_holds_what_the_list_holds_and_no_address(reg, clock):
+    reg.claim("alice", {**ASHA, "linkedin": "in/asha-rao-example"}, "email", label="Asha Rao")
+    reg.sent("alice", 1)
+    reg.claim("bob", {"x": "@example_gita"}, "x", ttl_hours=1)
+    reg.claim("bob", {"email": "stop@example.org"}, "email", label="Wants no mail")
+    reg.suppress("bob", 3)
+    reg.claim("alice", {"email": "free@example.org"}, "email")
+    reg.release("alice", 4)
+    clock.forward(2)
+    rows = reg.export()
+    assert rows[0] == ["record", "label", "known by", "state", "held by", "channel", "claimed at", "claim ends", "sent at"]
+    by = {r[0]: r for r in rows[1:]}
+    assert [by[n][3] for n in (1, 2, 3, 4)] == ["sent", "expired", "do_not_contact", "free"]
+    assert by[1][1] == "Asha Rao" and by[1][4:6] == ["alice", "email"] and by[1][8].startswith("2027-")
+    assert "a•••@example.org" in by[1][2] and "asha.rao" not in str(rows) and "stop@example.org" not in str(rows)
+    assert by[3][1] == "" and by[2][7] != "" and by[1][7] == ""
+    assert len(rows) == 5 == reg.stats()["people"] + 1

@@ -1,6 +1,7 @@
 """The HTTP server, as two laptops would use it: separate clients, one registry. Loopback only, synthetic people."""
 import http.client
 import json
+import re
 import threading
 from collections import Counter
 from urllib.parse import urlparse
@@ -500,3 +501,35 @@ def test_the_dashboard_import_says_how_each_status_was_read_and_takes_the_files_
     assert code == 200 and out["summary"] == {"imported": 3, "do_not_contact": 1}
     assert reg.stats()["states"] == {"claimed": 0, "sent": 3, "do_not_contact": 1, "free": 0, "expired": 0}
     assert _csv(base, text, sent="Nurture")[1]["summary"] == {"unchanged": 1, "do_not_contact": 1}      # not a list: ignored
+
+
+# ---- corrections from the list: undo a "sent", take up a claim that ran out, download the list
+
+def test_undo_renew_and_export_over_http(served):
+    import csv as csvlib
+    import io
+    base, reg = served
+    h = {"X-OneKnock-Operator": "alice"}
+    pid = _post(base, "/api/claim", {"identifiers": {"email": "asha.rao@example.org"}, "channel": "email",
+                                     "label": "=HYPERLINK(\"http://evil.example.org\")"})[1]["person"]["person_id"]
+    assert _post(base, "/api/sent", {"person_id": pid})[0] == 200
+    code, out = _post(base, "/api/unsend", {"person_id": pid}, "bob")
+    assert code == 409 and out["outcome"] == "not_yours"
+    code, out = _post(base, "/api/unsend", {"person_id": pid})
+    assert code == 200 and out["outcome"] == "undone" and out["person"]["state"] == "claimed"
+    assert _post(base, "/api/unsend", {"person_id": 999})[0] == 404
+    assert _post(base, "/api/unsend", {"person_id": "1"})[0] == 400
+    code, out = _post(base, "/api/renew", {"person_id": pid, "ttl_hours": 100})
+    assert code == 200 and out["outcome"] == "granted"
+    assert _post(base, "/api/renew", {"person_id": pid}, "bob")[1]["outcome"] == "not_yours"
+    assert _post(base, "/api/renew", {"person_id": pid, "ttl_hours": "soon"})[0] == 400
+    for path in ("/api/unsend", "/api/renew"):
+        assert _raw(base, "GET", path, headers=h)[0] == 405
+    code, data, headers = _raw(base, "GET", "/api/export", headers=h)
+    assert code == 200 and headers["Content-Type"] == "text/csv; charset=utf-8" and data.startswith(b"\xef\xbb\xbf")
+    assert re.fullmatch(r'attachment; filename="oneknock-list-\d{4}-\d\d-\d\d\.csv"', headers["Content-Disposition"])
+    rows = list(csvlib.reader(io.StringIO(data.decode("utf-8-sig"))))
+    assert rows[0][:4] == ["record", "label", "known by", "state"] and len(rows) == 2
+    assert rows[1][1].startswith("'=HYPERLINK") and rows[1][3] == "claimed" and rows[1][4] == "alice"
+    assert _raw(base, "GET", "/api/export")[0] == 401
+    assert Client(base, operator="alice").export().splitlines()[0].startswith("record,label,")
