@@ -5,6 +5,7 @@
   const state = { auth: "open", me: null, project: null, projects: [], filter: "all", q: "", busy: false };
   const CHANNEL = { email: "Email", linkedin: "LinkedIn", x: "X", other: "Other" };
   const STATE = { claimed: "Claimed", sent: "Contacted", do_not_contact: "Do not contact", free: "Free", expired: "Claim expired" };
+  const LIMIT = 200;        // the server's default page: the latest 200
 
   function el(tag, props = {}, ...kids) {
     const n = document.createElement(tag);
@@ -44,7 +45,8 @@
     try {
       const h = await (await fetch("/api/health")).json();
       state.auth = h.auth; state.health = h;
-    } catch { conn("Can't reach the registry", "bad"); return; }
+    } catch { conn("Can't reach the registry", "bad"); state.down = true; return; }
+    state.down = false;
     if (state.auth === "email") {
       if (state.health.signup === "open") { $("sent-a").textContent = "We sent a code to "; $("sent-b").textContent = "."; }
       $("agree").hidden = !state.health.hosted;
@@ -80,9 +82,11 @@
     try { me = await api("/api/me"); } catch (e) {
       state.me = null; state.project = null; $("account").hidden = true;
       conn(e.status === 401 ? "Signed out" : "Can't reach the registry", e.status === 401 ? "" : "bad");
+      state.down = e.status !== 401;
       if (e.status === 401) { screen("signin"); for (const d of document.querySelectorAll("dialog[open]")) d.close(); }
       return;
     }
+    state.down = false;
     state.me = me.operator; state.projects = me.projects; state.plan = me.plan;
     const want = pick || localStorage.getItem("oneknock.project");
     state.project = me.projects.find((p) => p.id === want) || me.projects[0] || null;
@@ -113,7 +117,9 @@
   function backToEmail() { $("f-code").reset(); $("f-code").hidden = true; $("f-email").hidden = false; say($("signin-msg"), ""); }
   onSubmit($("f-code"), $("signin-msg"), async (f) => { await api("/auth/login", { email, code: f.get("code") }); backToEmail(); await enter(); });
   $("btn-back").addEventListener("click", () => { backToEmail(); $("f-email").elements.email.focus(); });
-  $("btn-out").addEventListener("click", async () => { try { await api("/auth/logout", {}); } finally { clearForm(); enter(); } });
+  $("btn-out").addEventListener("click", async () => {
+    try { await api("/auth/logout", {}); } finally { clearForm(); $("f-email").reset(); email = ""; enter(); }
+  });
 
   function clearForm() { $("knock").reset(); $("q").value = state.q = ""; state.sig = null; $("rows").replaceChildren(); }
   for (const b of document.querySelectorAll("[data-close]")) b.addEventListener("click", () => b.closest("dialog").close());
@@ -180,7 +186,7 @@
 
   // ---- the list
   function describe(p) {
-    const hints = p.known_by.map((k) => k.hint || k.kind.replace("name_org", "name")).join("  ·  ");
+    const hints = [...new Set(p.known_by.map((k) => k.hint || k.kind.replace("name_org", "name")))].join("  ·  ");
     if (p.state === "do_not_contact") return { title: "Details erased", sub: "Record " + p.person_id + ": only fingerprints are kept", erased: true };
     return { title: p.label || hints || "Record " + p.person_id, sub: p.label ? hints : "" };
   }
@@ -191,31 +197,35 @@
     if (p.state === "claimed") return "until " + (long ? fmt(p.expires_at) : day(p.expires_at));
     return "";
   }
-  async function act(kind, p) {
+  async function act(kind, p, btn) {
     if (kind === "suppress" && !confirm("Mark this person do not contact? Nobody on the team will be able to claim them again, and their label is erased. This can't be undone here.")) return;
+    const buttons = btn ? [...btn.closest("td").querySelectorAll("button")] : [];
+    for (const b of buttons) b.disabled = true;          // one click, one request
     try {
       const out = await api("/api/" + kind, { person_id: p.person_id });
       if (out.outcome === "not_yours" || out.outcome === "already_sent") show("stop", "That didn't go through", "This record is no longer yours to change. The list has been refreshed.");
-    } catch (e) { show("stop", "That didn't go through", e.message); }
-    refresh();
+      else $("result").hidden = true;                    // what the last claim said is no longer the latest news
+    } catch (e) { show("stop", "That didn't go through", e.message); for (const b of buttons) b.disabled = false; }
+    state.sig = null; refresh();
   }
   function row(p) {
     const d = describe(p), mine = state.me && p.owner === state.me && (p.state === "claimed" || p.state === "sent");
     const acts = el("td", { class: "acts" });
     if (mine && p.state === "claimed") {
-      acts.append(el("button", { class: "primary", type: "button", text: "Mark sent", onclick: () => act("sent", p) }),
-                  el("button", { class: "ghost", type: "button", text: "Release", onclick: () => act("release", p) }));
+      acts.append(el("button", { class: "primary", type: "button", text: "Mark sent", onclick: (ev) => act("sent", p, ev.currentTarget) }),
+                  el("button", { class: "ghost", type: "button", text: "Release", onclick: (ev) => act("release", p, ev.currentTarget) }));
     }
     if (state.me && p.state !== "do_not_contact") {
-      acts.append(el("button", { class: "quiet", type: "button", text: "Said stop", onclick: () => act("suppress", p) }));
+      acts.append(el("button", { class: "quiet", type: "button", text: "Said stop", onclick: (ev) => act("suppress", p, ev.currentTarget) }));
     }
     const held = p.state === "claimed" || p.state === "sent";
-    return el("tr", { class: mine ? "me" : "" },
-      el("td", { class: "person" + (d.erased ? " erased" : "") }, el("b", { text: d.title }), d.sub ? el("small", { text: d.sub }) : null),
-      el("td", {}, el("span", { class: "pill " + p.state, text: STATE[p.state] || p.state })),
-      el("td", { class: "held" }, held ? el("b", { text: p.owner === state.me ? "You" : p.owner }) : null,
+    acts.setAttribute("role", "cell");
+    return el("tr", { class: mine ? "me" : "", role: "row" },
+      el("td", { class: "person" + (d.erased ? " erased" : ""), role: "cell" }, el("b", { text: d.title }), d.sub ? el("small", { text: d.sub }) : null),
+      el("td", { class: "status", role: "cell" }, el("span", { class: "pill " + p.state, text: STATE[p.state] || p.state })),
+      el("td", { class: "held", role: "cell" }, held ? el("b", { text: p.owner === state.me ? "You" : p.owner, title: p.owner }) : null,
         held ? el("small", { text: "on " + (CHANNEL[p.channel] || p.channel) }) : null),
-      el("td", { class: "when", text: when(p), title: when(p, true) }), acts);
+      el("td", { class: "when", text: when(p), title: when(p, true), role: "cell" }), acts);
   }
   async function refresh() {
     if (!state.me) { state.sig = null; $("rows").replaceChildren(); $("empty").hidden = false; $("empty").textContent = "Say who you are (top right) to see the registry."; return; }
@@ -228,6 +238,7 @@
       if (sig !== state.sig) { state.sig = sig; $("rows").replaceChildren(...people.people.map(row)); }   // leave buttons alone when nothing changed
       $("empty").hidden = people.people.length > 0;
       $("empty").textContent = state.q ? "Nobody matches that search." : "Nobody here yet.";
+      $("more").hidden = people.people.length < LIMIT;
       $("n-claimed").textContent = st.states.claimed; $("n-sent").textContent = st.states.sent; $("n-dnc").textContent = st.states.do_not_contact;
       const names = Object.keys(st.owners).sort();
       $("owners").replaceChildren(...(names.length ? names.map((n) => el("span", {}, el("strong", { text: n }), el("i", { text: `  ${st.owners[n].claimed} claimed · ${st.owners[n].sent} contacted` }))) : [el("i", { text: "No claims yet" })]));
@@ -257,15 +268,17 @@
     // The outcome must never be below the fold: bring it into view and move focus to it, so the next Tab
     // lands on its buttons and a keyboard or screen-reader user is told what happened.
     box.focus({ preventScroll: true });
-    const r = box.getBoundingClientRect(), top = document.querySelector(".top").getBoundingClientRect().bottom;
-    if (r.top < top + 8 || r.bottom > innerHeight - 8) {
-      const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
-      box.scrollIntoView({ block: r.height > innerHeight - top - 16 ? "start" : "nearest", behavior: calm ? "auto" : "smooth" });
-    }
+    // The header's height changes with the screen and the sign-in mode, so measure it: a fixed margin once hid the
+    // whole answer behind it on a phone. Below a header that has scrolled away, the top of the window is the edge.
+    const r = box.getBoundingClientRect(), top = Math.max(0, document.querySelector(".top").getBoundingClientRect().bottom);
+    let dy = 0;
+    if (r.top < top + 8) dy = r.top - top - 8;
+    else if (r.bottom > innerHeight - 8) dy = Math.min(r.bottom - innerHeight + 8, r.top - top - 8);
+    if (dy) scrollBy({ top: dy, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   }
   function matchLine(m) {
     const d = describe(m);
-    const what = m.state === "do_not_contact" ? "do not contact" : `${m.state === "sent" ? "contacted" : "claimed"} by ${m.owner} on ${CHANNEL[m.channel] || m.channel}`;
+    const what = m.state === "do_not_contact" ? "do not contact" : `${m.state === "sent" ? "contacted" : "claimed"} by ${m.owner === state.me ? "you" : m.owner} on ${CHANNEL[m.channel] || m.channel}`;
     return `#${m.person_id}  ${d.title}: ${what}`;
   }
   function form() {
@@ -313,5 +326,9 @@
   });
 
   identify();
-  setInterval(() => { if (!document.hidden && state.me && (state.auth !== "email" || state.project)) refresh(); }, 4000);
+  setInterval(() => {
+    if (document.hidden) return;
+    if (state.down) identify();                    // the first load failed: keep trying, don't wait for a reload
+    else if (state.me && (state.auth !== "email" || state.project)) refresh();
+  }, 4000);
 })();

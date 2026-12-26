@@ -103,12 +103,13 @@
           <button role="tab" data-f="do_not_contact" aria-selected="false">Do not contact</button>
         </div>
         <div class="tablewrap">
-          <table>
-            <thead><tr><th>Person</th><th>Status</th><th>Held by</th><th>When</th><th><span class="sr">Actions</span></th></tr></thead>
-            <tbody id="rows"></tbody>
+          <table role="table">
+            <thead role="rowgroup"><tr role="row"><th role="columnheader">Person</th><th role="columnheader">Status</th><th role="columnheader">Held by</th><th role="columnheader">When</th><th role="columnheader"><span class="sr">Actions</span></th></tr></thead>
+            <tbody id="rows" role="rowgroup"></tbody>
           </table>
           <p id="empty" class="empty" hidden>Nobody here yet.</p>
         </div>
+        <p id="more" class="foot" hidden>Showing the latest 200. Search to find anybody older.</p>
         <p class="foot">The registry keeps fingerprints of addresses and handles, not the addresses themselves. What you see here are labels and masked hints.</p>
       </section>
     </div>
