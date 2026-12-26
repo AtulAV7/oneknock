@@ -1,0 +1,6 @@
+# TLS for the registry. Every proxy that can receive this name sends it to the one machine that runs OneKnock.
+knock.example.com {
+	encode gzip
+	header Strict-Transport-Security "max-age=31536000"
+	reverse_proxy 10.0.0.4:8787
+}
