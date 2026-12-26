@@ -312,7 +312,10 @@
     const act = (text, ask, path, body, after) => el("button", { class: "quiet", type: "button", text, "aria-label": `${text}: ${body.email || body.label || ""}`, onclick: async () => {
       if (!confirm(ask)) return;
       say($("team-msg"), "");            // what an earlier press said is not about this one
-      try { await api(path, body); await (after || team)(); } catch (e) {
+      try {
+        await api(path, body); await (after || team)();
+        if ($("d-team").open && !$("d-team").contains(document.activeElement)) $("h-team").focus();      // the button went with its row
+      } catch (e) {
         say($("team-msg"), e.message);
         if (e.status === 402 && state.health.hosted) $("team-msg").append(" ", el("a", { href: "/#pricing", text: "See the Team plan" }));
         $("team-msg").scrollIntoView({ block: "nearest" });
@@ -587,6 +590,7 @@
   const listKey = () => [state.auth, state.me, here(), state.filter, state.q].join("\n");
   async function refresh(poll) {
     if (!ready()) {                                     // nobody is identified: nothing of the last person's stays up
+      $("result").hidden = true; state.answer = null;
       clearRows(state.auth === "email" ? "" : (state.auth === "token" ? "Enter your token" : "Say who you are") + " (top right) to see the registry.");
       return;
     }
@@ -602,9 +606,7 @@
       state.gone = null;
       const sig = JSON.stringify([people.people, state.me, state.project && state.project.role, people.people.map(canUndo), [...state.acting]]);
       if (sig !== state.sig) { state.sig = sig; draw(people.people); }      // leave buttons alone when nothing changed
-      // An answer still on screen says "yours". If the list now shows that record in other hands, it is no longer true.
-      const shown = state.answer && people.people.find((p) => p.person_id === state.answer);
-      if (shown && !(shown.owner === state.me && shown.state === "claimed")) { $("result").hidden = true; state.answer = null; }
+      recheck(people.people);
       $("empty").hidden = people.people.length > 0;
       $("empty").textContent = state.q ? "Nobody matches that search. A label is found by any part of it; an address, profile or handle only when typed in full." : state.filter === "all" ? "Nobody here yet." : "Nobody here.";
       $("more").hidden = people.people.length < LIMIT;
@@ -687,12 +689,14 @@
   });
 
   // ---- check and claim
-  function show(kind, title, text, extra) {
+  // `quiet`: for news that comes by itself. It is announced, but whoever is typing keeps the focus and their place.
+  function show(kind, title, text, extra, quiet) {
     const box = $("result");
     state.answer = null;
     box.className = "result " + kind; box.hidden = false;
     box.setAttribute("role", kind === "stop" ? "alert" : "status");     // refusals and errors interrupt a screen reader
     box.replaceChildren(el("h3", { text: title }), el("p", { text }), ...(extra || []));
+    if (quiet) return;
     // The outcome must never be below the fold: bring it into view and move focus to it, so the next Tab
     // lands on its buttons and a keyboard or screen-reader user is told what happened.
     box.focus({ preventScroll: true });
@@ -703,6 +707,19 @@
     if (r.top < top + 8) dy = r.top - top - 8;
     else if (r.bottom > innerHeight - 8) dy = Math.min(r.bottom - innerHeight + 8, r.top - top - 8);
     if (dy) scrollBy({ top: dy, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  }
+  // "Granted" is true only while they stay yours. When the list says otherwise, the answer still on screen is replaced
+  // by what has changed: somebody may be about to write on the strength of it.
+  function recheck(list) {
+    const a = state.answer, p = a && list.find((x) => x.person_id === a.id);
+    if (!a || (p && p.owner === state.me && p.state === "claimed")) return;
+    // Not in the list at all: only the whole list can tell, and a claim just made is at the top of it.
+    if (!p && (state.filter !== "all" || state.q || !(a.fresh || list.length < LIMIT))) return;
+    if (p && p.owner === state.me && p.state === "sent") { $("result").hidden = true; state.answer = null; return; }     // recorded by you, in another tab or by your agent
+    if (!p) return show("ask", "This has changed. Look before you write.", `${a.who}: this record was joined with another one, or taken back, since you claimed it. The list shows who holds them now.`, null, true);
+    show("stop", "This has changed. Don't contact them.", `${a.who}: ` + (p.state === "do_not_contact" ? "somebody has recorded that they asked not to be contacted."
+      : p.state === "expired" ? "your claim ran out. Claim them again first." : p.owner ? `${p.owner} ${p.state === "sent" ? "has contacted them" : "holds them now"}.`
+        : "your claim was released. Claim them again first."), null, true);
   }
   function matchLine(m) {
     const d = describe(m), who = m.owner === state.me ? "you" : m.owner;
@@ -768,7 +785,7 @@
         show("ask", "Possible match. Nothing reserved yet.", `Someone who looks like ${who} is already in the registry, but nothing proves it's them. Look, then decide:`, [list,
           el("div", { class: "row" }, el("button", { class: "ghost", type: "button", text: "None of these: a different person", onclick: () => claim({ override_weak: true }, f) }))]);
       }
-      if (["granted", "already_yours"].includes(out.outcome)) state.answer = p.person_id;      // true only while they stay yours
+      if (["granted", "already_yours"].includes(out.outcome)) state.answer = { id: p.person_id, who, fresh: out.outcome === "granted" };     // see recheck()
     }, "Couldn't claim");
     state.sig = null; refresh();
   }
