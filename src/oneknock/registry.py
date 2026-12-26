@@ -526,14 +526,17 @@ class Registry(Store):
                 else:
                     pid = c.execute("INSERT INTO persons(created_at) VALUES (?)", (now,)).lastrowid
                 self._attach(c, pid, [(a, fp) for a, fp in fps if a.strong] or fps, now)
-            c.execute("UPDATE persons SET dnc = 1, label = NULL WHERE id = ?", (pid,))
-            c.execute("UPDATE aliases SET hint = NULL WHERE person_id = ?", (pid,))
-            c.execute("UPDATE touches SET note = NULL WHERE person_id = ? AND note NOT LIKE 'imported by %'", (pid,))
-            c.execute("DELETE FROM holds WHERE person_id = ? AND state = 'claimed'", (pid,))
-            self._event(c, now, actor, "suppress", pid)
+            self._stop(c, actor, pid, now)
             out = {"outcome": "suppressed", "person": self._view(c, pid, now)}
         self._settle()
         return out
+
+    def _stop(self, c, actor: str, pid: int, now: float) -> None:
+        c.execute("UPDATE persons SET dnc = 1, label = NULL WHERE id = ?", (pid,))
+        c.execute("UPDATE aliases SET hint = NULL WHERE person_id = ?", (pid,))
+        c.execute("UPDATE touches SET note = NULL WHERE person_id = ? AND note NOT LIKE 'imported by %'", (pid,))
+        c.execute("DELETE FROM holds WHERE person_id = ? AND state = 'claimed'", (pid,))
+        self._event(c, now, actor, "suppress", pid)
 
     # ---- history: outreach that happened before the registry existed
 
@@ -585,6 +588,23 @@ class Registry(Store):
         return dict(out, notes=notes) if notes and out["outcome"] != "invalid" else out
 
     def _import_row(self, c, actor: str, row: dict, now: float, notes: list[str]) -> dict:
+        if row.get("stop") is True:                 # the file says they asked not to be contacted
+            try:
+                fps, _ = self._aliases(row.get("identifiers") or {})
+            except Invalid as e:
+                return {"outcome": "invalid", "reason": str(e)}
+            strong, _weak = self._matches(c, fps)
+            if len(strong) > 1:
+                return {"outcome": "review", "reason": "these identifiers belong to two existing records",
+                        "matches": [self._view(c, p, now) for p in sorted(strong)]}
+            pid = next(iter(strong)) if strong else None
+            if pid is None:
+                pid = c.execute("INSERT INTO persons(created_at) VALUES (?)", (now,)).lastrowid
+            new = not c.execute("SELECT dnc FROM persons WHERE id = ?", (pid,)).fetchone()["dnc"]
+            self._attach(c, pid, [(a, fp) for a, fp in fps if a.strong] or fps, now)
+            if new:
+                self._stop(c, actor, pid, now)
+            return {"outcome": "do_not_contact", "person_id": pid, "recorded": new}
         try:
             owner = clean_owner(row.get("owner") or "")
             channel = row.get("channel")

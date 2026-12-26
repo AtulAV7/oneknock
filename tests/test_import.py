@@ -220,3 +220,56 @@ def test_a_file_longer_than_one_request_goes_up_in_parts(served, tmp_path, monke
     assert cli.main(["--json", *args, "--apply"]) == 0
     again = __import__("json").loads(capsys.readouterr().out)
     assert again["summary"] == {"unchanged": 7} and [r["row"] for r in again["rows"]] == list(range(1, 8))
+
+
+def test_a_status_is_read_by_whole_words_and_never_guessed(tmp_path):
+    from oneknock.importer import _NOT_SENT, _SENT, _STOP
+
+    def kind(s):
+        return "stop" if _STOP.search(s) else "sent" if s and not _NOT_SENT.search(s) and _SENT.search(s) else "left out"
+    sent = ["sent", "emailed 2026-12-01", "Contacted", "replied", "done", "sent - no reply", "contacted, not replied",
+            "followed up", "connected", "delivered", "resent", "no reply", "not interested", "opened"]
+    left = ["not contacted", "not emailed yet", "unsent", "to be contacted", "abandoned", "undelivered", "queued", "draft",
+            "pending", "not sent", "never contacted", "will be emailed", "scheduled", "Emailed (bounced)", "warm", "yes",
+            "condone", "present", "sentiment: good", "nonstop"]
+    stop = ["unsubscribed", "Unsubscribe", "do not contact", "opted out", "opt-out", "DNC", "sent, then unsubscribed",
+            "asked us to stop", "STOP"]
+    assert [s for s in sent if kind(s) != "sent"] == []
+    assert [s for s in left if kind(s) != "left out"] == []       # "abandoned" contains "done": it used to count as sent
+    assert [s for s in stop if kind(s) != "stop"] == []
+    f = tmp_path / "s.csv"
+    f.write_text("email,status\na@example.org,sent\nb@example.org,\nc@example.org,unsubscribed\nd@example.org,abandoned\n")
+    rows, skipped = read_csv(str(f), "email", "alice")
+    assert [(r["identifiers"]["email"], r.get("stop", False)) for r in rows] == [("a@example.org", False),
+                                                                                 ("c@example.org", True)]
+    assert [(s["line"], s["reason"][:9]) for s in skipped] == [(3, "no status"), (5, "status 'a")]
+    f.write_text("email\nb@example.org\n")                       # no status column at all: every row is history
+    assert len(read_csv(str(f), "email", "alice")[0]) == 1
+
+
+def test_the_email_column_is_the_one_called_email_not_a_postal_address(tmp_path):
+    f = tmp_path / "h.csv"
+    f.write_text("Name,Address,Email,Company\nAsha Rao,12 Example Street,asha.rao@example.org,Example Health\n")
+    rows, _ = read_csv(str(f), "email", "alice")
+    assert rows[0]["identifiers"]["email"] == "asha.rao@example.org"
+    f.write_text("Name,Address\nAsha Rao,asha.rao@example.org\n")          # with nothing better, "Address" is still read
+    assert read_csv(str(f), "email", "alice")[0][0]["identifiers"]["email"] == "asha.rao@example.org"
+
+
+def test_an_opt_out_in_the_file_becomes_do_not_contact(reg):
+    reg.claim("bob", {"email": "ben.okoro@example.org"}, "email", label="Ben Okoro")
+    reg.suppress("bob", raw={"email": "chen.wei@example.org"})
+    rows = [{"identifiers": {"email": "asha.rao@example.org"}, "stop": True},
+            {"identifiers": {"email": "ben.okoro@example.org"}, "stop": True, "owner": "alice", "channel": "email"},
+            {"identifiers": {"email": "chen.wei@example.org"}, "stop": True},
+            {"identifiers": {"email": "nobody"}, "stop": True}]
+    preview = reg.import_rows("alice", rows)
+    assert [r["outcome"] for r in preview["rows"]] == ["do_not_contact"] * 3 + ["invalid"]
+    assert reg.check({"email": "asha.rao@example.org"}, viewer="bob")["verdict"] == "free"        # a preview writes nothing
+    out = reg.import_rows("alice", rows, apply=True)
+    assert [r.get("recorded") for r in out["rows"]] == [True, True, False, None]
+    for who in ("asha.rao", "ben.okoro", "chen.wei"):
+        assert reg.check({"email": f"{who}@example.org"}, viewer="bob")["verdict"] == "do_not_contact"
+        assert reg.claim("bob", {"email": f"{who}@example.org"}, "email")["outcome"] == "do_not_contact"
+    assert reg.stats()["states"] == {"claimed": 0, "sent": 0, "do_not_contact": 3, "free": 0}
+    assert all(p["label"] is None for p in reg.people())

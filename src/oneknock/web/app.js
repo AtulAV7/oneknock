@@ -194,7 +194,7 @@
     ["unchanged", "already in the list: nothing to change", "already in the list: nothing changed"],
     ["conflict", "already claimed or contacted by a teammate: left as they are", "already claimed or contacted by a teammate: left as they are"],
     ["review", "look like somebody already here: claim them one by one, so you can decide", "look like somebody already here: claim them one by one, so you can decide"],
-    ["do_not_contact", "asked not to be contacted: left out", "asked not to be contacted: left out"],
+    ["do_not_contact", "asked not to be contacted: nobody will be able to claim them", "asked not to be contacted: nobody can claim them"],
     ["invalid", "can't be used", "couldn't be used"],
   ];
   let picked = null;

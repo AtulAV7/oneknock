@@ -15,8 +15,12 @@ Columns are matched by name, case and punctuation ignored. Any of these work:
   same_as    same_as                    a record number, to settle a row the preview sent to review
   distinct   distinct                   yes, to say a look-alike is a different person
 
-A row with no status column counts as contacted. A row whose status says queued, pending, draft or similar is
-skipped: history is what was sent, not what was planned.
+In a file with no status column every row counts as contacted. With one, each row's status decides:
+  - "sent", "emailed", "contacted", "replied" and the like: imported as contacted;
+  - "unsubscribed", "opted out", "do not contact", "stop": recorded as do not contact, so the opt-out isn't lost;
+  - "queued", "draft", "not sent", "unsent", "to be contacted", "bounced", an empty cell, or anything else: left out
+    and reported, because history is what was sent, not what was planned, and a person wrongly marked as contacted
+    is blocked for the whole team.
 
 Files are read the way spreadsheets write them: UTF-8 with or without a mark, UTF-16 ("Unicode text"), or the Windows
 code page; separated by commas, semicolons or tabs. A date that isn't ISO is read when it can only mean one day
@@ -48,8 +52,15 @@ _COLUMNS = {
     "same_as": ("sameas",),
     "distinct": ("distinct",),
 }
-_SENT = re.compile(r"sent|emailed|contacted|requested|connected|posted|replied|messaged|done|delivered", re.I)
-_NOT_SENT = re.compile(r"queued|pending|draft|planned|todo|to do|not sent|skipped|rejected|failed|bounced", re.I)
+_VERB = r"(?:sent|emailed|e-mailed|mailed|contacted|messaged|reached|delivered|done|posted|requested|connected|called)"
+_STOP = re.compile(r"\b(?:unsubscribed?|opt(?:ed)?[ -]?out|do[ -]not[ -]contact|don'?t contact|dnc|"
+                   r"asked (?:us )?to stop|said stop|stop)\b", re.I)
+_NOT_SENT = re.compile(r"\b(?:queued?|pending|drafts?|planned|scheduled|todo|to[ -]do|skipped|rejected|failed|bounced|"
+                       r"abandoned|cancell?ed|unsent|undelivered|uncontacted|unmessaged|"
+                       r"(?:not|never|no|to be|will be|yet to be|wasn't|isn't|hasn't been|haven't)(?: yet)?(?: been)? "
+                       + _VERB + r")\b", re.I)
+_SENT = re.compile(r"\b(?:" + _VERB[3:-1] + r"|resent|re-sent|replied|responded|followed up|reached out|booked|opened|"
+                   r"clicked|interested|no (?:reply|response|answer)|awaiting (?:reply|response))\b", re.I)
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)?")
 
 
@@ -154,10 +165,12 @@ def parse_csv(data: bytes, default_channel: str | None = None, default_owner: st
     rows, skipped = [], []
     reader = csv.DictReader(io.StringIO(text, newline=""), delimiter=_delimiter(text))
     found = {}
-    for h in reader.fieldnames or []:
-        for field, names in _COLUMNS.items():
-            if h and _key(h) in [_key(n) for n in names] and field not in found:
-                found[field] = h
+    for field, names in _COLUMNS.items():       # the first name listed wins: "Email" over a postal "Address"
+        for want in names:
+            hit = next((h for h in reader.fieldnames or [] if h and _key(h) == _key(want)), None)
+            if hit:
+                found[field] = hit
+                break
     if not any(k in found for k in ("email", "linkedin", "x", "name", "first")):
         raise ValueError("no column this importer recognises as an identifier (email, linkedin, x, name)")
     lines = list(enumerate(reader, 2))
@@ -169,10 +182,16 @@ def parse_csv(data: bytes, default_channel: str | None = None, default_owner: st
     for line, r in lines:
         if not any((v or "").strip() for v in r.values() if isinstance(v, str)):
             continue                                 # a blank line in the middle of the file
-        status = get(r, "status")
-        if status and (_NOT_SENT.search(status) or not _SENT.search(status)):
-            skipped.append({"line": line, "reason": f"status {status[:30]!r} is not a sent message"})
-            continue
+        status, stop = get(r, "status"), False
+        if "status" in found:
+            if _STOP.search(status):
+                stop = True
+            elif not status:
+                skipped.append({"line": line, "reason": "no status in this row, so it isn't known to be sent"})
+                continue
+            elif _NOT_SENT.search(status) or not _SENT.search(status):
+                skipped.append({"line": line, "reason": f"status {status[:30]!r} is not a sent message"})
+                continue
         when, understood = _date(get(r, "sent_at"), day_first)
         if not when and understood:
             when, understood = _date(status, day_first)
@@ -189,7 +208,9 @@ def parse_csv(data: bytes, default_channel: str | None = None, default_owner: st
             "same_as": get(r, "same_as") or None,
             "distinct": get(r, "distinct") or None,
         }
-        if not understood:
+        if stop:
+            row["stop"] = True          # they asked not to be contacted: carried over, whoever wrote to them
+        elif not understood:
             row["warnings"] = [f"the date {(get(r, 'sent_at') or status)[:30]!r} could be read two ways or not at all; "
                                "today's date is recorded instead"]
         rows.append(row)
