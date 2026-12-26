@@ -78,7 +78,8 @@ h1 { font-size: calc(clamp(42px, min(6.1vw, 9.6vh), 104px) * var(--w, 1)); }    
 
 /* ---- the rooms: each is entered through a doorway that widens as you come to it */
 .room { position: relative; --g: 1; padding: clamp(110px, 20vh, 190px) 0 clamp(80px, 13vh, 130px); }
-.live .room { --in: calc((1 - var(--g)) * 33vw); margin-top: -34vh; padding-bottom: calc(34vh + clamp(80px, 13vh, 130px)); clip-path: inset(0 var(--in) 0 var(--in) round var(--in) var(--in) 0 0); }
+.live .room { --in: calc((1 - var(--g)) * 33vw); --across: min(var(--in), 49.9% - var(--in)); --down: min(var(--in), 49.9vw - var(--in)); margin-top: -34vh; padding-bottom: calc(34vh + clamp(80px, 13vh, 130px)); 
+  clip-path: inset(0 var(--in) 0 var(--in) round var(--across) var(--across) 0 0 / var(--down) var(--down) 0 0); }      /* never rounder than fits: Safari then squares the corners off */
 .live .race { margin-top: -74vh; clip-path: none; }        /* you walk into this one: its colour has already filled the page */
 .room::before {                 /* the sun, through the fanlight you came in by */
   content: ""; position: absolute; right: 4%; top: 9%; width: min(74vw, 980px); aspect-ratio: 490 / 252; background: #fff; opacity: .2; pointer-events: none;
