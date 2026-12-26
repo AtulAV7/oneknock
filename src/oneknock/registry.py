@@ -103,7 +103,19 @@ class Store:
         c.row_factory = sqlite3.Row
         c.execute("PRAGMA busy_timeout=30000")
         c.execute("PRAGMA foreign_keys=ON")
+        c.execute("PRAGMA secure_delete=ON")     # what is erased is overwritten in the file, on any SQLite build
         return c
+
+    def _settle(self) -> None:
+        """After erasing: fold the write-ahead log into the database file and empty it, so the erased text isn't
+        left behind in old pages there. Best effort: a busy database does it at its next quiet checkpoint."""
+        c = self._connect()
+        try:
+            c.execute("PRAGMA busy_timeout=250")
+            with contextlib.suppress(sqlite3.Error):
+                c.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
+        finally:
+            c.close()
 
     @contextlib.contextmanager
     def _tx(self, write: bool = True):
@@ -442,7 +454,9 @@ class Registry(Store):
             c.execute("UPDATE aliases SET hint = NULL WHERE person_id = ?", (pid,))
             c.execute("DELETE FROM holds WHERE person_id = ? AND state = 'claimed'", (pid,))
             self._event(c, now, actor, "suppress", pid)
-            return {"outcome": "suppressed", "person": self._view(c, pid, now)}
+            out = {"outcome": "suppressed", "person": self._view(c, pid, now)}
+        self._settle()
+        return out
 
     # ---- history: outreach that happened before the registry existed
 
@@ -631,7 +645,8 @@ class Registry(Store):
             for pid in ids:
                 c.execute("UPDATE persons SET label = NULL WHERE id = ?", (pid,))
                 c.execute("UPDATE aliases SET hint = NULL WHERE person_id = ?", (pid,))
-            return len(ids)
+        self._settle()
+        return len(ids)
 
     def forget(self, owner: str, name: str = "former member"):
         """Take a person who left the service out of the history. What they held stays held."""

@@ -240,3 +240,29 @@ def test_a_crowd_sharing_one_name_is_refused_not_compared(reg):
         reg.claim("bob", who, "email")
     assert reg.claim("bob", {"email": who["email"]}, "email")["outcome"] == "granted"
     assert reg.suppress("bob", raw=dict(who, email="third@example.org"))["outcome"] == "suppressed"      # stop always works
+
+
+def test_erased_text_is_gone_from_the_database_file_not_only_from_the_answers(tmp_path, clock):
+    """Erasing has to hold on disk too. SQLite builds differ: without secure_delete a label set to NULL stays
+    readable in the file's unused space, and old pages stay in the -wal file while other connections are open."""
+    from oneknock.registry import Registry
+    path = tmp_path / "registry.db"
+    reg = Registry(path, clock=clock)
+    other = sqlite3.connect(path)                # like another request thread: it keeps the -wal file alive
+    other.execute("SELECT COUNT(*) FROM persons").fetchone()
+    labels = [f"Invented Person {i:02d} of Example Org" for i in range(20)]
+    for i, label in enumerate(labels):
+        reg.claim("alice", {"email": f"person{i:02d}@example.org", "linkedin": f"in/person-{i:02d}-example"},
+                  "email", label)
+
+    def on_disk():
+        return b"".join(p.read_bytes() for p in (path, tmp_path / "registry.db-wal") if p.exists())
+
+    reg.suppress("bob", raw={"email": "person03@example.org"})       # do-not-contact erases one label at once
+    assert labels[3].encode() not in on_disk()
+    clock.forward(24)
+    assert reg.scrub(0.5) == 20
+    raw = on_disk()
+    other.close()
+    assert [label for label in labels if label.encode() in raw] == []
+    assert "•••@example.org".encode() not in raw and b"in/per" not in raw
