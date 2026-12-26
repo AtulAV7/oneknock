@@ -18,7 +18,7 @@ import secrets
 import threading
 from pathlib import Path
 
-from .registry import Invalid, Registry, Store, clean_owner, seal
+from .registry import Gone, Invalid, Registry, Store, clean_owner, seal
 
 CODE_MINUTES, CODE_TRIES, SESSION_DAYS = 10, 5, 30
 CODES_PER_EMAIL, CODES_PER_IP, INVITES_PER_PERSON = 5, 30, 20        # per hour, per hour, per day
@@ -62,7 +62,7 @@ def clean_email(raw) -> str:
 
 def _text(raw, limit: int) -> str:
     """One line of plain text: it ends up in email subjects and on other people's screens."""
-    return " ".join("".join(ch if ch.isprintable() else " " for ch in raw).split())[:limit] if isinstance(raw, str) else ""
+    return " ".join("".join(ch if ch.isprintable() else " " for ch in raw).split())[:limit].strip() if isinstance(raw, str) else ""
 
 
 def _visitor(ip: str) -> str:
@@ -96,13 +96,14 @@ class Accounts(Store):
     def _opened(self, c) -> None:
         seal(c, self.pepper)        # every project's list is keyed by it, so the wrong one is caught at the start
 
-    def _limit(self, c, kind: str, who: str, most: int, seconds: float):
+    def _limit(self, c, kind: str, who: str, most: int, seconds: float, say: str | None = None):
         now = self.clock()
         c.execute("DELETE FROM attempts WHERE at < ?", (now - 86400,))
+        c.execute("DELETE FROM codes WHERE expires_at < ?", (now,))        # a code nobody used goes with its ten minutes
         n = c.execute("SELECT COUNT(*) n FROM attempts WHERE kind = ? AND who = ? AND at > ?",
                       (kind, who, now - seconds)).fetchone()["n"]
         if n >= most:
-            raise Refused(429, "too many requests; wait a while and try again")
+            raise Refused(429, say or "too many requests; wait a while and try again")
         c.execute("INSERT INTO attempts VALUES (?,?,?)", (kind, who, now))
 
     # ---- people and signing in
@@ -125,7 +126,10 @@ class Accounts(Store):
         with self._tx(write=False) as c:
             others = [r["id"] for r in c.execute("SELECT id FROM projects")]
         for pid in others:                  # every project, since they may have left some earlier
-            self.registry({"id": pid}).forget(email)
+            try:
+                self.registry({"id": pid}).forget(email)
+            except Gone:                    # a list whose file is missing has nothing of theirs to take out
+                pass
         with self._tx() as c:
             for table in ("members", "tokens", "sessions", "codes", "users"):
                 c.execute(f"DELETE FROM {table} WHERE email = ?", (email,))
@@ -134,7 +138,8 @@ class Accounts(Store):
 
     def plan(self, email: str) -> str:
         with self._tx(write=False) as c:
-            return c.execute("SELECT plan FROM users WHERE email = ?", (email,)).fetchone()["plan"]
+            r = c.execute("SELECT plan FROM users WHERE email = ?", (email,)).fetchone()
+            return r["plan"] if r and r["plan"] in PLANS else "free"
 
     def set_plan(self, email: str, plan: str):
         email = clean_email(email)
@@ -203,7 +208,8 @@ class Accounts(Store):
     def projects(self, email: str) -> list[dict]:
         with self._tx(write=False) as c:
             return [dict(r) for r in c.execute(
-                "SELECT p.id, p.name, m.role FROM members m JOIN projects p ON p.id = m.project_id "
+                "SELECT p.id, p.name, m.role, (SELECT o.email FROM members o WHERE o.project_id = p.id AND "
+                "o.role = 'owner') AS owner FROM members m JOIN projects p ON p.id = m.project_id "
                 "WHERE m.email = ? ORDER BY p.created_at, p.id", (email,))]
 
     def project(self, email: str, project_id: str) -> dict:
@@ -214,13 +220,20 @@ class Accounts(Store):
         raise Refused(404, "no such project, or you aren't in it")
 
     def registry(self, project: dict) -> Registry:
-        """Pass a project that `project()` or `token()` returned: its id is never taken from the request."""
+        """Pass a project that `project()` or `token()` returned: its id is never taken from the request.
+
+        The list's file is made once, when the project is, and never again. A request can still be holding a project
+        a moment after its owner deleted it, and a file can be lost in a bad restore: either way the answer is `Gone`,
+        not a new empty list that says everybody is free."""
+        return self._registry(project["id"], make=False)
+
+    def _registry(self, project_id: str, make: bool) -> Registry:
         with self._lock:
-            if project["id"] not in self._open:
-                self._open[project["id"]] = Registry(self.folder / "projects" / f"{project['id']}.db",
-                                                     pepper=self.pepper, clock=self.clock,
-                                                     max_bytes=MAX_PROJECT_BYTES if self.plans else None)
-            return self._open[project["id"]]
+            if project_id not in self._open:
+                self._open[project_id] = Registry(self.folder / "projects" / f"{project_id}.db", pepper=self.pepper,
+                                                  clock=self.clock, create=make,
+                                                  max_bytes=MAX_PROJECT_BYTES if self.plans else None)
+            return self._open[project_id]
 
     def new_project(self, email: str, name) -> dict:
         name = _text(name, 60)
@@ -237,7 +250,8 @@ class Accounts(Store):
             pid, now = secrets.token_hex(8), self.clock()
             c.execute("INSERT INTO projects VALUES (?,?,?)", (pid, name, now))
             c.execute("INSERT INTO members VALUES (?,?,'owner',?)", (pid, email, now))
-        return {"id": pid, "name": name, "role": "owner"}
+        self._registry(pid, make=True)
+        return {"id": pid, "name": name, "role": "owner", "owner": email}
 
     def delete_project(self, project: dict, name):
         """The project and its whole list, for good. The owner types the name, so it can't happen by a slip."""
@@ -245,13 +259,14 @@ class Accounts(Store):
             raise Refused(403, "only the project's owner can delete it")
         if name != project["name"]:
             raise Invalid("that isn't the project's name, so nothing was deleted")
-        with self._tx() as c:
-            for table, column in (("tokens", "project_id"), ("members", "project_id"), ("projects", "id")):
-                c.execute(f"DELETE FROM {table} WHERE {column} = ?", (project["id"],))
-        with self._lock:
+        with self._lock:                # nothing can open, or make, this project's list while it is being removed
+            with self._tx() as c:
+                for table, column in (("tokens", "project_id"), ("members", "project_id"), ("projects", "id")):
+                    c.execute(f"DELETE FROM {table} WHERE {column} = ?", (project["id"],))
             self._open.pop(project["id"], None)
-        for end in ("", "-wal", "-shm"):
-            (self.folder / "projects" / f"{project['id']}.db{end}").unlink(missing_ok=True)
+            for end in ("", "-wal", "-shm"):
+                (self.folder / "projects" / f"{project['id']}.db{end}").unlink(missing_ok=True)
+        self._settle()
 
     def members(self, project: dict) -> list[dict]:
         with self._tx(write=False) as c:
@@ -270,7 +285,8 @@ class Accounts(Store):
             if plan and n >= PLANS[plan][1]:
                 raise Refused(402, "the free plan has three people in a project; the Team plan has more" if plan == "free"
                               else f"a project can have {PLANS[plan][1]} people; write to us if you need more")
-            self._limit(c, "invite", actor, INVITES_PER_PERSON, 86400)
+            self._limit(c, "invite", actor, INVITES_PER_PERSON, 86400,
+                        f"you can add {INVITES_PER_PERSON} people a day; add the rest tomorrow")
             now = self.clock()
             self._add(c, email)
             c.execute("INSERT INTO members VALUES (?,?,'member',?)", (project["id"], email, now))
@@ -320,3 +336,8 @@ class Accounts(Store):
                           "JOIN members m ON m.project_id = t.project_id AND m.email = t.email WHERE t.hash = ?",
                           (_hash(token),)).fetchone()
             return (r["email"], {"id": r["id"], "name": r["name"], "role": r["role"]}) if r else None
+
+    def here(self, project: dict) -> bool:
+        """Whether a project a request started with still exists."""
+        with self._tx(write=False) as c:
+            return c.execute("SELECT 1 FROM projects WHERE id = ?", (project["id"],)).fetchone() is not None

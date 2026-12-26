@@ -20,6 +20,7 @@ import sqlite3
 import threading
 import time
 from datetime import datetime, timezone
+from urllib.parse import quote
 
 from .identity import CHANNELS, Alias, fingerprint, identify
 
@@ -85,6 +86,10 @@ class Invalid(ValueError):
     """The request can't be acted on as given (no usable identifier, unknown channel, bad operator name)."""
 
 
+class Gone(Exception):
+    """The database file is no longer there: a project that was deleted, or a file removed under a running server."""
+
+
 class WrongPepper(ValueError):
     """This database was made with another ONEKNOCK_PEPPER, so nothing in it would match."""
 
@@ -133,11 +138,16 @@ class Store:
     SCHEMA = SCHEMA
     COLUMNS: tuple = ()      # (table, column, "ALTER TABLE ... ADD COLUMN ..."): CREATE TABLE IF NOT EXISTS adds none
 
-    def __init__(self, path, clock=time.time):
+    def __init__(self, path, clock=time.time, create: bool = True):
+        """The file is made here, when `create` allows, and never afterwards: a connection that found it missing
+        used to make an empty one in its place, which answers "free" for everybody and, for a project that had just
+        been deleted, left a new list behind."""
         self.path, self.clock = str(path), clock
         new = not os.path.exists(self.path)
+        if new and not create:
+            raise Gone(self.path)
         with _writer(self.path):
-            c = self._connect()
+            c = self._connect(make=new)
             try:
                 if new:      # ours alone from the start; SQLite gives its -wal and -shm files the same permissions
                     with contextlib.suppress(OSError):
@@ -159,8 +169,14 @@ class Store:
     def _opened(self, c) -> None:
         """Last step of opening, inside the same transaction as the schema: a place to refuse the file."""
 
-    def _connect(self) -> sqlite3.Connection:
-        c = sqlite3.connect(self.path, timeout=30, isolation_level=None)
+    def _connect(self, make: bool = False) -> sqlite3.Connection:
+        uri = "file:" + quote(os.path.abspath(self.path)) + ("?mode=rwc" if make else "?mode=rw")
+        try:
+            c = sqlite3.connect(uri, uri=True, timeout=30, isolation_level=None)
+        except sqlite3.OperationalError:
+            if not make and not os.path.exists(self.path):
+                raise Gone(self.path) from None
+            raise
         c.row_factory = sqlite3.Row
         c.execute("PRAGMA busy_timeout=30000")
         c.execute("PRAGMA foreign_keys=ON")
@@ -197,10 +213,10 @@ class Store:
 
 class Registry(Store):
     def __init__(self, path, pepper: str | None = None, clock=time.time, max_bytes: int | None = None,
-                 check_pepper: bool = True):
+                 check_pepper: bool = True, create: bool = True):
         """`check_pepper=False` is for upkeep that never reads or writes a fingerprint (erasing old labels)."""
         self.pepper, self.max_bytes, self._check_pepper = pepper or None, max_bytes, check_pepper
-        super().__init__(path, clock)
+        super().__init__(path, clock, create)
 
     def _opened(self, c) -> None:
         if self._check_pepper:
@@ -210,6 +226,8 @@ class Registry(Store):
 
     def _room(self):
         """Before anything that makes the file grow. Not before `suppress`: "stop" must always be recorded."""
+        if self.max_bytes and not os.path.exists(self.path):
+            raise Gone(self.path)
         if self.max_bytes and os.path.getsize(self.path) > self.max_bytes:
             raise Invalid("this project's list is full; delete the project or write to us")
 

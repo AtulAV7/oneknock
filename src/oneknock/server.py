@@ -37,7 +37,7 @@ from .accounts import CODE_MINUTES, SESSION_DAYS, Accounts, Refused
 from .importer import parse_csv
 from .mail import console_mailer
 from .mcp_server import handle as mcp_handle
-from .registry import DEFAULT_TTL_HOURS, Invalid, Registry, clean_owner
+from .registry import DEFAULT_TTL_HOURS, Gone, Invalid, Registry, clean_owner
 
 WEB = Path(__file__).parent / "web"
 STATIC = {"/": ("index.html", "text/html; charset=utf-8"), "/app": ("index.html", "text/html; charset=utf-8"),
@@ -234,6 +234,13 @@ class Handler(BaseHTTPRequestHandler):
             self._json(e.code, {"error": e.message})
         except Invalid as e:
             self._json(400, {"error": str(e)})
+        except Gone:
+            if self.server.accounts:
+                self._json(404, {"error": "this project was deleted, or its list is missing on the server"})
+            else:
+                sys.stderr.write("oneknock: the registry's database file is missing\n")
+                self._json(503, {"error": "the registry's database is missing on the server; nothing can be "
+                                          "claimed or checked until it is restored"})
         except (BrokenPipeError, ConnectionResetError):
             pass
         except Exception as e:   # noqa: BLE001  never leak a traceback to a client

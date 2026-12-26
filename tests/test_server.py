@@ -296,3 +296,19 @@ def test_a_file_the_dashboard_cannot_use_gets_a_plain_answer_not_an_error_page(s
     assert code == 400 and "channel" in out["error"]
     assert _csv(base, "email\na@example.org\n", channel=["email"])[0] == 200         # no usable default: rows say so
     assert reg.stats()["people"] == 0
+
+
+def test_a_registry_file_removed_under_a_running_server_is_not_replaced_by_an_empty_one(served):
+    import os
+    base, reg = served
+    alice = Client(base, operator="alice")
+    assert alice.claim({"email": "asha.rao@example.org"}, "email")["outcome"] == "granted"
+    for end in ("", "-wal", "-shm"):
+        if os.path.exists(reg.path + end):
+            os.remove(reg.path + end)
+    code, data, _ = _raw(base, "POST", "/api/check", {"identifiers": {"email": "asha.rao@example.org"}},
+                         {"Content-Type": "application/json", "X-OneKnock-Operator": "bob"})
+    assert code == 503 and "missing" in json.loads(data)["error"]          # not 200 "free"
+    with pytest.raises(ClientError, match="missing"):
+        Client(base, operator="bob").claim({"email": "asha.rao@example.org"}, "email")
+    assert not os.path.exists(reg.path)

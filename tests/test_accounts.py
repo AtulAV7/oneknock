@@ -561,3 +561,40 @@ def test_starting_beside_a_registry_from_before_sign_in_says_it_is_not_used(tmp_
     finally:
         p.terminate()
     assert "holds 1 people from before email sign-in and is NOT used" in p.communicate(timeout=10)[1]
+
+
+def test_a_deleted_projects_list_is_never_made_again(site):
+    """A request can be holding the project a moment after its owner deletes it. It used to leave a new file behind,
+    sometimes a whole list with a claim granted after the deletion."""
+    from oneknock.registry import Gone
+    alice = site.sign_in(ALICE)
+    p = site.project(alice, "Launch")
+    project = site.acc.project(ALICE, p)
+    held = site.acc.registry(project)                    # what a request already under way is holding
+    assert held.claim(ALICE, WHO, "email")["outcome"] == "granted"
+    folder = site.acc.folder / "projects"
+    assert (folder / f"{p}.db").exists()
+    site.acc.delete_project(project, "Launch")
+    for late in (lambda: held.claim(ALICE, {"email": "ben.okoro@example.org"}, "email"),
+                 lambda: held.check(WHO, viewer=ALICE), lambda: held.people(), lambda: held.stats(),
+                 lambda: site.acc.registry(project)):
+        with pytest.raises(Gone):
+            late()
+    assert list(folder.iterdir()) == []
+    assert site.get("/api/people", alice, p)[0] == 404
+
+
+def test_a_list_whose_file_is_lost_is_reported_not_replaced_by_an_empty_one(site):
+    """After a bad restore the people in it would all have read as free, with nothing to show anything was wrong."""
+    alice = site.sign_in(ALICE)
+    p = site.project(alice)
+    assert site.post("/api/claim", {"identifiers": WHO, "channel": "email"}, alice, p)[0] == 200
+    site.acc._open.clear()                               # as after a restart
+    for f in (site.acc.folder / "projects").iterdir():
+        f.unlink()
+    code, out = site.get("/api/people", alice, p)
+    assert code == 404 and "missing on the server" in out["error"]
+    assert site.post("/api/claim", {"identifiers": WHO, "channel": "email"}, alice, p)[0] == 404
+    assert list((site.acc.folder / "projects").iterdir()) == []
+    mine = site.project(alice, "A new one")              # making a project still makes its list
+    assert site.post("/api/claim", {"identifiers": WHO, "channel": "email"}, alice, mine)[0] == 200
