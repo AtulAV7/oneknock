@@ -378,7 +378,7 @@ def test_a_hosted_project_cannot_fill_the_disk(hosted, site, monkeypatch):
     alice = hosted.sign_in(ALICE)
     p = hosted.project(alice)
     status, body, _ = hosted.post("/api/claim", {"identifiers": WHO, "channel": "email"}, alice, p)
-    assert status == 400 and "full" in body["error"]
+    assert status == 507 and "full" in body["error"]            # no room, which is not a mistake in what was typed
     assert hosted.post("/api/suppress", {"identifiers": WHO}, alice, p)[0] == 200          # stop always works
     assert hosted.get("/api/people", alice, p)[0] == 200
     alice = site.sign_in(ALICE)

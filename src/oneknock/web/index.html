@@ -9,7 +9,7 @@
 </head>
 <body>
   <header class="top">
-    <a class="brand" href="/">
+    <a id="brand" class="brand" href="/">
       <img src="/logo.svg" alt="" width="40" height="40">
       <span class="word">OneKnock</span>
       <span class="tag">One person, one knock.</span>
@@ -61,7 +61,7 @@
       <div class="tile"><b id="n-dnc">–</b><span>do not contact</span></div>
       <div class="tile wide"><div id="owners" class="owners">–</div><span>by operator</span></div>
     </section>
-    <p id="double" class="warn" hidden><span id="double-text"></span><button id="btn-double" class="link" type="button">See what happened</button></p>
+    <p id="double" class="warn" hidden><span id="double-text"></span><button id="btn-double" class="link" type="button">See what happened</button> <button id="btn-double-ok" class="link" type="button">Dismiss</button></p>
 
     <div class="cols">
       <section class="card" aria-labelledby="h-knock">
@@ -96,7 +96,7 @@
       <section class="card grow" aria-labelledby="h-people">
         <div class="listhead">
           <h2 id="h-people">Who's been knocked on</h2>
-          <input id="q" type="search" placeholder="Search a label, or an exact address, profile or @handle" aria-label="Search">
+          <input id="q" type="search" maxlength="200" placeholder="Search a label, or an exact address, profile or @handle" aria-label="Search">
           <button id="btn-import" class="ghost" type="button" disabled>Import a CSV</button>
         </div>
         <div id="tabs" class="tabs" role="group" aria-label="Show">
@@ -106,6 +106,7 @@
           <button type="button" data-f="sent" aria-pressed="false">Contacted</button>
           <button type="button" data-f="do_not_contact" aria-pressed="false">Do not contact</button>
         </div>
+        <p id="list-msg" class="done" role="status" tabindex="-1" hidden></p>
         <div class="tablewrap">
           <table role="table">
             <thead role="rowgroup"><tr role="row"><th role="columnheader">Person</th><th role="columnheader">Status</th><th role="columnheader">Held by</th><th role="columnheader">When</th><th role="columnheader"><span class="sr">Actions</span></th></tr></thead>
@@ -115,7 +116,7 @@
         </div>
         <p id="more" class="foot" hidden>Showing the latest 200. Search to find anybody older.</p>
         <p class="foot">The registry keeps fingerprints of addresses and handles, not the addresses themselves. What you see here are labels and masked hints.</p>
-        <p class="foot links"><button id="btn-export" class="link" type="button">Download this list as a CSV</button><button id="btn-activity" class="link" type="button">Recent activity</button></p>
+        <p class="foot links"><button id="btn-export" class="link" type="button">Download the whole list as a CSV</button><button id="btn-activity" class="link" type="button">Recent activity</button></p>
       </section>
     </div>
   </main>
@@ -154,7 +155,7 @@
 
   <dialog id="d-activity" aria-labelledby="h-activity">
     <div class="dhead"><h2 id="h-activity">Recent activity</h2><button class="quiet" type="button" data-close>Close</button></div>
-    <p class="sub">The latest 200 things done in this list, newest first. People are named by their record number.</p>
+    <p id="activity-sub" class="sub"></p>
     <ul id="events" class="lines"></ul>
   </dialog>
 
@@ -186,10 +187,10 @@
     </div>
     <details id="danger">
       <summary>Delete this project</summary>
-      <p class="sub">This deletes the list, the agents' tokens and everyone's access. It can't be undone.</p>
+      <p class="sub">This deletes the list, the agents' tokens and everyone's access. It can't be undone. Type the project's name to confirm.</p>
       <form id="f-delete" class="inline">
-        <label class="sr" for="delete-name">Type the project's name to confirm</label>
-        <input id="delete-name" name="name" type="text" required maxlength="60" autocomplete="off" placeholder="Type the project's name">
+        <label class="sr" for="delete-name">The project's name, to confirm</label>
+        <input id="delete-name" name="name" type="text" required maxlength="60" autocomplete="off" placeholder="Its name">
         <button class="ghost" type="submit">Delete for good</button>
       </form>
     </details>

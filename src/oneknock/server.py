@@ -41,7 +41,7 @@ from .accounts import CODE_MINUTES, SESSION_DAYS, Accounts, Refused
 from .importer import parse_csv
 from .mail import console_mailer
 from .mcp_server import handle as mcp_handle
-from .registry import DEFAULT_TTL_HOURS, Gone, Invalid, Registry, clean_owner
+from .registry import DEFAULT_TTL_HOURS, Full, Gone, Invalid, Registry, clean_owner
 
 WEB = Path(__file__).parent / "web"
 STATIC = {"/": ("index.html", "text/html; charset=utf-8"), "/app": ("index.html", "text/html; charset=utf-8"),
@@ -344,6 +344,8 @@ class Handler(BaseHTTPRequestHandler):
                 fn()
             except Http as e:
                 self._json(e.code, {"error": e.message})
+            except Full as e:                   # not a mistake in what was typed: there is no room for it
+                self._json(507, {"error": str(e)})
             except Invalid as e:
                 self._json(400, {"error": str(e)})
             except (UnicodeEncodeError, OverflowError):      # half of a character pair, a number no column can hold
@@ -432,7 +434,7 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/export":
             return self._export(reg, project, agent)
         if u.path == "/api/events":
-            return self._json(200, {"events": reg.events(q.get("limit") or 50)})
+            return self._json(200, {"events": reg.events(q.get("limit") or 50, q.get("action") or None)})
         raise Http(404, "not found")
 
     def _post(self):

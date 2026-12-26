@@ -101,6 +101,9 @@ def _show(out: dict, as_json: bool) -> int:
             _out(f"  DOUBLE HOLD: before the registry learned these were one person, {d.get('kept')} and "
                  f"{d.get('lost')} had both been told yes ({d.get('lost')} had "
                  f"{'contacted' if d.get('lost_state') == 'sent' else 'claimed'} them). Talk before either of you writes.")
+        if isinstance(out.get("lapsed"), dict):
+            _out(f"  NOTE: {out['lapsed'].get('owner')} held this person before you and the claim ran out with no "
+                 "message recorded. If one may have gone anyway, ask them before you write.")
         if word == "possible_match":
             print("  Nothing was reserved. If it is the same person: --same-as <number>. If not: --different-person.")
         if word in HELD:

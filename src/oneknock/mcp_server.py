@@ -110,6 +110,8 @@ _ARGS = {t["name"]: set(t["inputSchema"]["properties"]) for t in TOOLS}
 
 _DOUBLE = ("NOTE: before the registry knew these identifiers were one person, a teammate had also been cleared to "
            "contact them (see double_hold). Tell the user before sending anything.")
+_LAPSED = ("NOTE: a teammate held this person before you and let the claim run out without recording a message "
+           "(see lapsed). The registry can't know that none went. Tell the user, so they can ask that teammate first.")
 
 _ADVICE = {
     "granted": "Granted: you may contact this person now. Call oneknock_sent as soon as the message is out.",
@@ -174,7 +176,8 @@ def handle(client_factory, msg: dict, about: str = "") -> dict | None:
                        "isError": True})
         word = out.get("outcome") or out.get("verdict") or ""
         text = "\n".join(x for x in (_ADVICE.get(word, "") if isinstance(word, str) else "",
-                                      _DOUBLE if out.get("double_hold") else "", json.dumps(out, indent=2)) if x)
+                                      _DOUBLE if out.get("double_hold") else "",
+                                      _LAPSED if out.get("lapsed") else "", json.dumps(out, indent=2)) if x)
         return ok({"content": [{"type": "text", "text": text}], "structuredContent": out,
                    "isError": False})
     return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": f"method not found: {method}"}}

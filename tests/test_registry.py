@@ -726,3 +726,39 @@ def test_an_answer_from_before_likenesses_were_kept_still_stands_for_all_of_them
     reg = Registry(path, clock=clock)
     tagged = {"linkedin": "in/asha-rao-99zz", "email": "asha.rao+news@example.org", **name}
     assert reg.claim("bob", tagged, "linkedin")["outcome"] == "already_yours"     # nobody is asked again after an upgrade
+
+
+def test_a_grant_over_a_teammates_lapsed_claim_says_whose_it_was(reg, clock):
+    """Alice claimed Asha and let it run out. Bob was then told "granted" as if nobody had ever held her, though
+    nothing says Alice never wrote. He is told, so he can ask first."""
+    reg.claim("alice", ASHA, "email", ttl_hours=1)
+    clock.forward(2)
+    seen = reg.check(ASHA, viewer="bob")
+    assert seen["verdict"] == "free" and seen["matches"][0]["state"] == "expired" and seen["matches"][0]["owner"] == "alice"
+    out = reg.claim("bob", ASHA, "linkedin")
+    assert out["outcome"] == "granted" and out["lapsed"]["owner"] == "alice" and out["lapsed"]["channel"] == "email"
+    assert out["lapsed"]["expired_at"].startswith("2027-") and reg.events(1)[0]["detail"]["after"] == "alice"
+    # taking up a claim of your own that ran out is nobody else's business
+    clock.forward(100)
+    again = reg.claim("bob", ASHA, "linkedin")
+    assert again["outcome"] == "granted" and "lapsed" not in again
+    assert "lapsed" not in reg.claim("bob", {"x": "@example_new"}, "x")
+
+
+def test_search_finds_a_person_the_way_the_list_and_people_write_them(reg):
+    reg.claim("alice", {"linkedin": "https://www.linkedin.com/in/Kiran-Desai-example/"}, "linkedin")
+    reg.claim("alice", {"x": "@Kiran_Builds"}, "x")
+    reg.claim("alice", {"email": "kiran@example.org"}, "email", label="Kiran Desai")
+    for q in ("in/kiran-desai-example", "/in/kiran-desai-example", "kiran-desai-example", "KIRAN-DESAI-EXAMPLE",
+              "linkedin.com/in/kiran-desai-example", "https://uk.linkedin.com/in/kiran-desai-example?utm=1"):
+        assert [p["person_id"] for p in reg.people(q=q)] == [1], q
+    for q in ("@kiran_builds", "kiran_builds", "x.com/kiran_builds", "https://twitter.com/Kiran_Builds"):
+        assert [p["person_id"] for p in reg.people(q=q)] == [2], q
+    assert [p["person_id"] for p in reg.people(q="kiran@example.org")] == [3]
+    assert [p["person_id"] for p in reg.people(q="kiran des")] == [3]               # a label, by any part of it
+    assert reg.people(q="kiran-desai") == [] and reg.people(q="kiran_build") == []     # a profile is matched whole
+    assert [e["action"] for e in reg.events(10, action="claim:granted")] == ["claim:granted"] * 3
+    assert reg.events(10, action="double_hold") == []
+    for wrong in ("x; DROP", 7, ["a"]):
+        with pytest.raises(Invalid):
+            reg.events(10, action=wrong)

@@ -80,6 +80,7 @@ main { max-width: 1320px; margin: 0 auto; padding: 22px 28px 48px; }
 .tile b { display: block; font-size: 34px; line-height: 1.1; font-weight: 800; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
 .tile span { color: var(--ink-2); font-size: 13px; }
 .owners { display: flex; flex-wrap: wrap; gap: 6px 16px; min-height: 37px; align-items: center; font-size: 14px; }
+.owners span { min-width: 0; overflow-wrap: anywhere; }
 .owners i { font-style: normal; color: var(--ink-2); }
 .owners strong { font-weight: 700; }
 .warn { margin: 14px 0 0; padding: 10px 14px; border-radius: 10px; background: var(--ask-bg); color: var(--ask); font-size: 14px; }
@@ -96,7 +97,7 @@ label > span.cap { display: block; }
 input[type=text], input[type=email], input[type=search], input[type=password], select, .who input {
   font: inherit; font-weight: 400; color: var(--ink); padding: 9px 11px; border: 1px solid var(--field);
   border-radius: 9px; background: #fff; min-width: 0; width: 100%; }
-input:focus-visible, select:focus-visible, button:focus-visible { outline: 2px solid var(--knock); outline-offset: 2px; }
+input:focus-visible, select:focus-visible, button:focus-visible { outline: 2px solid var(--knock-btn); outline-offset: 2px; }
 input::placeholder { color: #776c65; opacity: 1; }
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .pair label:last-child { grid-column: 1 / -1; }
@@ -106,7 +107,7 @@ input::placeholder { color: #776c65; opacity: 1; }
 .seg input { position: absolute; opacity: 0; pointer-events: none; }
 .seg span { display: block; text-align: center; padding: 8px 4px; border: 1px solid var(--field); border-radius: 9px; cursor: pointer; background: #fff; color: var(--ink); }
 .seg input:checked + span { background: var(--ink); color: #fff; border-color: var(--ink); }
-.seg input:focus-visible + span { outline: 2px solid var(--knock); outline-offset: 2px; }
+.seg input:focus-visible + span { outline: 2px solid var(--knock-btn); outline-offset: 2px; }
 
 button { font: inherit; font-weight: 700; cursor: pointer; border-radius: 9px; padding: 9px 16px; border: 1px solid transparent; }
 button:disabled { opacity: .5; cursor: default; }
@@ -158,11 +159,11 @@ td.person { min-width: 200px; max-width: 340px; }
 td.person.erased b { font-weight: 500; color: var(--ink-3); font-style: italic; }
 td.person b { display: block; font-weight: 700; overflow-wrap: anywhere; }
 td.person small { color: var(--ink-2); font-size: 12.5px; overflow-wrap: anywhere; }
-td.held b { display: block; font-weight: 600; max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+td.held b { display: block; font-weight: 600; max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 td.held small { color: var(--ink-2); font-size: 12.5px; }
 td.when { color: var(--ink-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
-td.acts { text-align: right; white-space: nowrap; }
-td.acts button { padding: 5px 9px; font-size: 13px; margin-left: 2px; }
+td.acts { text-align: right; }                 /* its buttons go onto a second line before the table grows past its card */
+td.acts button { padding: 5px 9px; font-size: 13px; margin: 2px 0 2px 2px; white-space: nowrap; }
 tr.me td:first-child { box-shadow: inset 3px 0 0 var(--knock); }
 .pill { display: inline-block; padding: 2px 10px; border-radius: 99px; font-size: 12.5px; font-weight: 700; white-space: nowrap; }
 .pill.claimed { background: var(--ask-bg); color: var(--ask); }
@@ -185,6 +186,8 @@ tr.me td:first-child { box-shadow: inset 3px 0 0 var(--knock); }
 .lines li.flag { color: #7d1a14; }
 #events { max-height: 62vh; }
 #knock-msg { margin: 0; }
+.done { margin: 10px 0 0; padding: 8px 12px; border-radius: 9px; background: var(--go-bg); color: #0a5133; font-size: 14px; }
+.done:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 #import-status { margin: 12px 0 0; }
 
 @media (max-width: 1180px) {
@@ -206,16 +209,21 @@ tr.me td:first-child { box-shadow: inset 3px 0 0 var(--knock); }
   .tile.wide { grid-column: 1 / -1; }
   .tag { display: none; }
 }
-/* Narrow screens: the header scrolls away instead of covering a fifth of the screen, and each person becomes a
-   small card, so Mark sent, Release and Said stop are in sight instead of off to the right of a wide table. */
+/* Narrow screens: the header scrolls away instead of covering a fifth of the screen. */
 @media (max-width: 980px) {
   .top { position: static; }
+}
+/* Wherever the list has less room than a full row needs (a phone, and also a laptop where the form sits beside it),
+   each person becomes a small card, so Mark sent, Release and Said stop are in sight instead of off to the right of a
+   table that scrolls sideways. It goes by the width of the list itself, not of the window. */
+.card.grow { container: list / inline-size; }
+@container list (max-width: 800px) {
   table, tbody { display: block; }
   thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
   tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 12px; padding: 12px 2px 12px 12px; border-bottom: 1px solid #efe7da; }
   tbody tr:last-child { border-bottom: 0; }
   tbody td { padding: 0; border: 0; min-width: 0; }
-  td.person { grid-column: 1; grid-row: 1; max-width: none; }
+  td.person { grid-column: 1; grid-row: 1; max-width: none; min-width: 0; }
   td.status { grid-column: 2; grid-row: 1; justify-self: end; }
   td.held { grid-column: 1; grid-row: 2; display: flex; flex-wrap: wrap; gap: 0 6px; align-items: baseline; }
   td.held b { max-width: 100%; }

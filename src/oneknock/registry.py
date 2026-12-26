@@ -95,6 +95,10 @@ class Gone(Exception):
     """The database file is no longer there: a project that was deleted, or a file removed under a running server."""
 
 
+class Full(Invalid):
+    """A hosted project's list has reached its size limit. Nothing is wrong with what was sent."""
+
+
 class WrongPepper(ValueError):
     """This database was made with another ONEKNOCK_PEPPER, so nothing in it would match."""
 
@@ -287,7 +291,7 @@ class Registry(Store):
         if self.max_bytes and not os.path.exists(self.path):
             raise Gone(self.path)
         if self.max_bytes and os.path.getsize(self.path) > self.max_bytes:
-            raise Invalid("this project's list is full; delete the project or write to us")
+            raise Full("this project's list is full; delete the project or write to us")
 
     def _aliases(self, raw: dict, strict: bool = False) -> tuple[list[tuple[Alias, str]], list[str]]:
         """`strict` is for asking and claiming: an address or profile that was given but can't be used is an error
@@ -547,6 +551,7 @@ class Registry(Store):
         label = _line(label, "label", 120)
         fps, ignored = self._aliases(raw, strict=True)
         doubles: list[dict] = []
+        lapsed: dict | None = None
         with self._tx() as c:
             now = self.clock()
             strong, weak = self._matches(c, fps)
@@ -599,16 +604,23 @@ class Registry(Store):
                     c.execute("UPDATE holds SET expires_at = MAX(expires_at, ?) WHERE person_id = ?",
                               (now + ttl_hours * 3600, pid))
             else:
+                if v["state"] == "expired" and v["owner"] != owner:
+                    # Somebody else held them and let the claim run out. Nothing says a message never went, so the
+                    # new holder is told whose claim it was and can ask before writing.
+                    lapsed = {"owner": v["owner"], "channel": v["channel"], "expired_at": v["expires_at"]}
                 c.execute("DELETE FROM holds WHERE person_id = ?", (pid,))      # an expired claim, if any
                 c.execute("INSERT INTO holds(person_id, owner, channel, state, claimed_at, expires_at) "
                           "VALUES (?,?,?,?,?,?)", (pid, owner, channel, "claimed", now, now + ttl_hours * 3600))
                 outcome = "granted"
             if label and outcome in ("granted", "already_yours", "already_contacted"):
                 c.execute("UPDATE persons SET label = COALESCE(label, ?) WHERE id = ?", (label, pid))
-            self._event(c, now, owner, "claim:" + outcome, pid, channel=channel)
+            self._event(c, now, owner, "claim:" + outcome, pid, channel=channel,
+                        **({"after": lapsed["owner"]} if lapsed else {}))
             out = {"outcome": outcome, "person": self._view(c, pid, now), "matches": [], "ignored": ignored}
             if doubles:         # this claim is what showed two operators had both been cleared for one person
                 out["double_hold"] = doubles
+            if lapsed:
+                out["lapsed"] = lapsed
             return out
 
     def sent(self, owner: str, person_id: int | None = None, raw: dict | None = None, channel: str | None = None,
@@ -936,9 +948,15 @@ class Registry(Store):
         order = "COALESCE(h.sent_at, h.claimed_at, p.created_at) DESC, p.id DESC"
         if q:
             # an email address, profile link or handle typed into search finds the person by fingerprint
-            aliases, _ = identify({"email": q, "linkedin": q if "linkedin.com" in q.lower() else "",
-                                   "x": q if q.startswith("@") or "x.com/" in q or "twitter.com/" in q else ""})
-            fps = [fingerprint(a, self.pepper) for a in aliases]
+            # The same text is tried as each kind of identifier, the way somebody would type it from memory or from
+            # the list's own hints: "in/asha-rao", "asha-rao", "@asha_builds", "asha_builds".
+            low, bare = q.lower(), re.fullmatch(r"[A-Za-z0-9_%.-]{1,100}", q) is not None
+            fps = []
+            for tries in ({"email": q}, {"linkedin": q if "linkedin.com" in low else q.lstrip("/") if
+                                         low.startswith(("in/", "/in/")) else "in/" + q if bare else ""},
+                          {"x": q if q.startswith("@") or "x.com/" in low or "twitter.com/" in low else
+                                "@" + q if bare else ""}):
+                fps += [fingerprint(a, self.pepper) for a in identify(tries)[0]]
             marks = ", ".join(f":fp{i}" for i in range(len(fps)))
             args.update({f"fp{i}": fp for i, fp in enumerate(fps)})
             args["like"] = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
@@ -997,12 +1015,17 @@ class Registry(Store):
                              _iso(r["sent_at"]) or ""])
             return rows
 
-    def events(self, limit: int = 50) -> list[dict]:
+    def events(self, limit: int = 50, action: str | None = None) -> list[dict]:
+        """The latest events, newest first; `action` keeps one kind ("double_hold")."""
         limit = _count(limit, "limit")
+        if action is not None and not (isinstance(action, str) and re.fullmatch(r"[a-z_:]{1,40}", action)):
+            raise Invalid("action must be the name of a kind of event")
         with self._tx(write=False) as c:
             return [{"at": _iso(r["at"]), "actor": r["actor"], "action": r["action"], "person_id": r["person_id"],
                      "detail": json.loads(r["detail"]) if r["detail"] else None}
-                    for r in c.execute("SELECT * FROM events ORDER BY id DESC LIMIT ?", (max(1, min(limit, 500)),))]
+                    for r in c.execute("SELECT * FROM events WHERE (:action IS NULL OR action = :action) "
+                                       "ORDER BY id DESC LIMIT :limit",
+                                       {"action": action, "limit": max(1, min(limit, 500))})]
 
     def scrub(self, older_than_days: float) -> int:
         """Retention: erase labels and hints of people first seen more than N days ago. Fingerprints stay, so the
