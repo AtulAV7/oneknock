@@ -83,3 +83,20 @@ def test_fingerprint_depends_on_kind_and_pepper():
 def test_an_overlong_identifier_is_ignored_not_worked_on():
     aliases, ignored = identify({"email": "<" * 300_000, "x": "@example_asha"})      # took minutes before
     assert [a.kind for a in aliases] == ["x"] and "email" in ignored
+
+
+def test_what_a_spreadsheet_cell_leaves_around_an_address_is_not_part_of_it():
+    """A trailing comma or full stop, brackets, quotes, a non-breaking or zero-width space: none of them can be part
+    of the address, so none of them makes it a different person or an unusable one."""
+    plain = norm_email("asha.rao@example.org")
+    for written in ("asha.rao@example.org,", "asha.rao@example.org;", "asha.rao@example.org.", " asha.rao@example.org\u00a0",
+                    "\u200basha.rao@example.org\ufeff", "<asha.rao@example.org>", "(asha.rao@example.org)",
+                    '"asha.rao@example.org"', "'asha.rao@example.org'", "Asha Rao <Asha.Rao@Example.org>,",
+                    "mailto:asha.rao@example.org?subject=hi", "asha.rao@example.org:"):
+        assert norm_email(written) == plain, written
+    # and nothing that could be a different mailbox is folded in
+    for other in ("asharao@example.org", "asha.rao+x@example.org", "asha.rao@example.com", "o'asha.rao@example.org",
+                  "asha.rao@example.org.uk", "'asha.rao@example.org"):
+        assert norm_email(other) != plain, other
+    for junk in ("asha.rao at example.org", "asha.rao@", "@example.org", "asha rao@example.org", ",", ""):
+        assert norm_email(junk) is None, junk

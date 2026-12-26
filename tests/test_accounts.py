@@ -447,3 +447,40 @@ def test_a_file_imported_in_the_dashboard_is_recorded_under_the_person_signed_in
     owners = {x["owner"] for x in site.get("/api/people", alice, p)[1]["people"]}
     assert owners == {ALICE}
     assert site.post("/api/import/csv", body)[0] == 401                       # nobody signed in
+
+
+def test_another_sites_odd_cookie_does_not_sign_anybody_out(site):
+    """Cookies set for the parent domain reach the registry's subdomain too, in any order and with any value."""
+    alice = site.sign_in(ALICE)
+    for others in ("theme=dark; {}", "note=a b; {}", 'prefs={{"a":1,"b":2}}; {}', "name=Jos\u00e9; {}".encode().decode("latin-1"),
+                   "flag; {}", '{}; prefs={{"a":1}}', "=; ; {};", "x=1;{}"):
+        code, me = site.get("/api/me", others.format(alice))
+        assert code == 200 and me["operator"] == ALICE, others
+    name = alice.split("=")[0]
+    for wrong in (f"x{name}=abc", f"{name}x=abc; other=1", f"{name}=wrong", name, ""):
+        assert site.get("/api/me", wrong)[0] == 401, wrong
+
+
+def test_an_empty_listen_address_is_refused_not_taken_for_every_interface(tmp_path):
+    from oneknock.registry import Registry
+    reg = Registry(tmp_path / "r.db")
+    reg.add_operator("alice")
+    for host in ("", "  "):
+        with pytest.raises(SystemExit, match="--host is empty"):
+            make_server(reg, host, 0, behind_tls=True)
+
+
+def test_a_shared_server_with_nobody_registered_never_calls_itself_open(tmp_path):
+    from oneknock.registry import Registry
+    reg = Registry(tmp_path / "r.db")
+    reg.add_operator("alice")
+    httpd = make_server(reg, "127.0.0.1", 0, shared=True)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{httpd.server_address[1]}"
+    try:
+        reg.remove_operator("alice")
+        assert json.loads(_raw(base, "GET", "/api/health")[1])["auth"] == "token"
+        assert _raw(base, "GET", "/api/me", headers={"X-OneKnock-Operator": "alice"})[0] == 503
+    finally:
+        httpd.shutdown()
+        httpd.server_close()

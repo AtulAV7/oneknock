@@ -27,7 +27,6 @@ import ipaddress
 import json
 import sys
 import threading
-from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -160,11 +159,15 @@ class Handler(BaseHTTPRequestHandler):
             raise Http(401, "say who you are: set the X-OneKnock-Operator header") from None
 
     def _cookie(self) -> str:
-        try:
-            jar = SimpleCookie(self.headers.get("Cookie") or "")
-        except CookieError:
-            return ""
-        return jar[self.server.cookie].value if self.server.cookie in jar else ""
+        """Our cookie's value, found by its name. A full cookie parser gives up on the whole header when some other
+        cookie on the same domain has a space, JSON or an accent in it, and the person is then signed out for no
+        reason they can see, with a valid code sending them straight back to the sign-in screen."""
+        for header in self.headers.get_all("Cookie") or []:
+            for part in header.split(";"):
+                name, eq, value = part.strip().partition("=")
+                if eq and name.strip() == self.server.cookie:
+                    return value.strip().strip('"')
+        return ""
 
     def _set_cookie(self, value: str, seconds: int) -> dict:
         secure = "; Secure" if self.server.shared else ""
@@ -257,7 +260,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {"ok": True, "name": "oneknock", "version": __version__, **more,
                                     **({"signup": acc.signup} if acc else {}),
                                     "auth": "email" if self.server.accounts else
-                                    "token" if self.server.token_mode() else "open"})
+                                    "token" if self.server.token_mode() or self.server.shared else "open"})
         if u.path == "/mcp":              # the spec's answer from a server that never pushes a stream
             return self._send(405, b"", "application/json", {"Allow": "POST"})
         if not u.path.startswith("/api/"):
@@ -432,6 +435,10 @@ def make_server(registry: Registry | None, host: str = "127.0.0.1", port: int = 
                 verbose: bool = False, shared: bool = False, accounts: Accounts | None = None, mailer=None,
                 public_url: str | None = None, hosted: bool = False, checkout: str | None = None,
                 repo: str | None = None) -> Server:
+    if not host or not host.strip():
+        # an unset variable in a service file arrives as an empty --host, which would mean every interface
+        raise SystemExit("--host is empty. Give the address to listen on, for example 127.0.0.1 behind a proxy on "
+                         "the same machine (in the systemd unit that is ONEKNOCK_BIND).")
     loopback = is_loopback(host)
     shared = shared or not loopback
     if accounts and shared and not mailer:

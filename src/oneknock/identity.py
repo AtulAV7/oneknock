@@ -51,14 +51,22 @@ class Alias:
     hint: str       # masked, safe to show
 
 
+_AROUND = " \t\r\n\u00a0\u200b\u200e\u200f\ufeff"      # spaces, and the invisible marks a copy from a web page brings
+
+
 def norm_email(raw: str) -> str | None:
-    s = raw.strip().lower()
+    s = raw.strip(_AROUND).lower()
     if s.startswith("mailto:"):
         s = s[7:]
     m = re.search(r"<([^>]+)>", s)          # "Name <a@example.org>"
     if m:
-        s = m.group(1).strip()
+        s = m.group(1).strip(_AROUND)
     s = s.split("?")[0]
+    # What a spreadsheet cell or a pasted sentence leaves around an address is not part of it: a comma, a full stop,
+    # a bracket, a pair of quotes. None of these can end a domain or (for the opening ones) start a mailbox name.
+    if len(s) > 2 and s[0] == s[-1] and s[0] in "\"'":
+        s = s[1:-1]
+    s = s.rstrip(",;:.)>" + _AROUND).lstrip("(<" + _AROUND)
     if not _EMAIL.match(s):
         return None
     local, domain = s.rsplit("@", 1)

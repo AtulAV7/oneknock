@@ -384,3 +384,23 @@ def test_a_new_database_file_is_readable_by_its_owner_only(tmp_path):
         assert stat.S_IMODE(os.stat(shared).st_mode) == 0o640
     finally:
         os.umask(old)
+
+
+def test_an_address_that_cannot_be_used_stops_the_claim_instead_of_being_left_out(reg):
+    """Left out, the claim would rest on the name alone: "granted" for the one asking, and "free" for a teammate who
+    asks by the right address a minute later."""
+    who = {"email": "ben.okoro at example.org", "name": "Ben Okoro", "org": "Sample Clinic"}
+    for ask in (lambda: reg.claim("alice", who, "email"), lambda: reg.check(who, viewer="alice")):
+        with pytest.raises(Invalid, match="email address"):
+            ask()
+    assert reg.stats()["people"] == 0
+    with pytest.raises(Invalid, match="LinkedIn profile"):
+        reg.claim("alice", {"email": "ben.okoro@example.org", "linkedin": "linkedin.com/company/sample-clinic"}, "linkedin")
+    with pytest.raises(Invalid, match="X handle"):
+        reg.check({"x": "@" + "x" * 40, "email": "ben.okoro@example.org"})
+    # a name without an organisation is only ever a hint, so it is still left out with a word about it
+    got = reg.claim("alice", {"email": "ben.okoro@example.org", "name": "Ben"}, "email")
+    assert got["outcome"] == "granted" and got["ignored"] == ["name+org"]
+    # "they said stop" is recorded on whatever is usable: it must never be refused over a second, broken field
+    assert reg.suppress("bob", raw={"email": "dana.silva@example.org", "x": "not a handle!"})["outcome"] == "suppressed"
+    assert reg.sent("alice", raw={"email": "ben.okoro@example.org", "linkedin": "nope nope"})["outcome"] == "recorded"

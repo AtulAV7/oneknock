@@ -172,17 +172,22 @@ def test_an_empty_file_says_so(tmp_path):
 
 
 def test_an_import_says_what_it_left_out_of_a_row_and_never_dates_a_message_in_the_future(reg, clock):
-    rows = [{"identifiers": {"email": "asha.rao@example.org,", "name": "Asha Rao", "org": "Example Health"},
+    rows = [{"identifiers": {"email": "asha.rao at example.org", "name": "Asha Rao", "org": "Example Health"},
              "owner": "alice", "channel": "email", "sent_at": "2026-12-01"},
-            {"identifiers": {"email": "ben.okoro@example.org"}, "owner": "alice", "channel": "email",
-             "sent_at": "2999-01-01"}]
+            {"identifiers": {"email": "ben.okoro@example.org", "name": "Ben"}, "owner": "alice", "channel": "email",
+             "sent_at": "2999-01-01"},
+            {"identifiers": {"email": " chen.wei@example.org, "}, "owner": "alice", "channel": "email"}]
     out = reg.import_rows("alice", rows, apply=True)
-    assert [r["outcome"] for r in out["rows"]] == ["imported", "imported"]
-    assert "email" in out["rows"][0]["notes"][0] and "future" in out["rows"][1]["notes"][0]
+    # an address that can't be used stops the row: recorded under her name alone, a teammate asking by the right
+    # address would be told she is free
+    assert [r["outcome"] for r in out["rows"]] == ["invalid", "imported", "imported"]
+    assert "email address" in out["rows"][0]["reason"] and reg.stats()["people"] == 2
+    assert out["rows"][1]["notes"] == ["not usable and left out: name+org",
+                                       "the date is in the future; today's date is recorded instead"]
     ben = reg.check({"email": "ben.okoro@example.org"}, viewer="bob")["matches"][0]
-    assert ben["sent_at"] <= reg.people()[0]["sent_at"] and ben["sent_at"].startswith("2027")      # the test clock's today
-    # the address that couldn't be used was not recorded: saying so is what lets a person fix the file
-    assert reg.check({"email": "asha.rao@example.org"}, viewer="bob")["verdict"] == "free"
+    assert ben["sent_at"].startswith("2027")                                  # the test clock's today, not 2999
+    assert "notes" not in out["rows"][2]                                       # a stray comma is not part of an address
+    assert reg.check({"email": "chen.wei@example.org"}, viewer="bob")["verdict"] == "taken"
 
 
 def test_a_malformed_row_is_an_invalid_row_not_a_crash(reg):

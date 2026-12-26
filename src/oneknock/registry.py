@@ -23,6 +23,7 @@ from datetime import datetime, timezone
 from .identity import CHANNELS, Alias, fingerprint, identify
 
 DEFAULT_TTL_HOURS = 72
+_FIELD = {"email": "email address", "linkedin": "LinkedIn profile", "x": "X handle"}
 MAX_LOOKALIKES = 50     # each one is compared with the others, so a crowd of them would stall the server
 _CROWD = "too many people here share this name and organisation to compare; leave out the name"
 _OWNER = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9 ._-]{0,39}|[A-Za-z0-9._%+'-]*@[A-Za-z0-9.-]{1,190})$")
@@ -180,8 +181,15 @@ class Registry(Store):
         if self.max_bytes and os.path.getsize(self.path) > self.max_bytes:
             raise Invalid("this project's list is full; delete the project or write to us")
 
-    def _aliases(self, raw: dict) -> tuple[list[tuple[Alias, str]], list[str]]:
+    def _aliases(self, raw: dict, strict: bool = False) -> tuple[list[tuple[Alias, str]], list[str]]:
+        """`strict` is for asking and claiming: an address or profile that was given but can't be used is an error
+        there, not something to leave out. Left out, the claim would rest on whatever else was typed (a name, say),
+        the person would be told "granted", and a teammate asking by the right address would be told "free"."""
         aliases, ignored = identify(raw or {})
+        bad = [_FIELD[k] for k in ignored if k in _FIELD] if strict else []
+        if bad:
+            raise Invalid("can't use the " + " or the ".join(bad) + " as written, so nothing was done for this "
+                          "person: correct it, or leave it out")
         if not aliases:
             raise Invalid("give at least one usable identifier: an email address, a LinkedIn profile, an X handle, "
                           "or a full name together with an organisation")
@@ -321,7 +329,7 @@ class Registry(Store):
 
     def check(self, raw: dict, viewer: str | None = None) -> dict:
         """Read-only: is this person free? Never reserves anything; use `claim` before contacting."""
-        fps, ignored = self._aliases(raw)
+        fps, ignored = self._aliases(raw, strict=True)
         with self._tx(write=False) as c:
             now = self.clock()
             strong, weak = self._matches(c, fps)
@@ -369,8 +377,8 @@ class Registry(Store):
         if not 0 < float(ttl_hours) <= 24 * 30:
             raise Invalid("ttl_hours must be between 0 and 720")
         self._room()
-        label = (label or "").strip()[:120] or None
-        fps, ignored = self._aliases(raw)
+        label = (label.strip()[:120] or None) if isinstance(label, str) else None
+        fps, ignored = self._aliases(raw, strict=True)
         with self._tx() as c:
             now = self.clock()
             strong, weak = self._matches(c, fps)
@@ -549,8 +557,8 @@ class Registry(Store):
             channel = row.get("channel")
             if not isinstance(channel, str) or channel not in CHANNELS:
                 raise Invalid(f"channel must be one of {', '.join(CHANNELS)}")
-            fps, ignored = self._aliases(row.get("identifiers") or {})
-            if ignored:                # recorded under what was usable; say so, or a later claim by the rest won't match
+            fps, ignored = self._aliases(row.get("identifiers") or {}, strict=True)
+            if ignored:                # only a name without an organisation gets this far
                 notes.append("not usable and left out: " + ", ".join(ignored))
             at = now
             if row.get("sent_at"):

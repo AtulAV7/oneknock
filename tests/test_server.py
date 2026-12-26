@@ -262,13 +262,14 @@ def test_the_dashboard_imports_a_file_the_way_the_command_line_does(served):
             "ben.okoro@example.org;Ben Okoro;Sample Clinic;emailed;03/04/2026\r\n"
             "chen.wei@example.org;Chen Wei;Demo Labs;queued;\r\n"
             "not-an-address;;;sent;\r\n"
-            "jo.lee@example.org,;Jo Lee;Demo Labs;sent;2026-12-05\r\n")
+            "jo.lee@example.org,;Jo Lee;Demo Labs;sent;2999-12-05\r\n")
     code, out = _csv(base, text, encoding="cp1252")
     assert code == 200 and out["applied"] is False and reg.stats()["states"]["sent"] == 0
     assert out["summary"] == {"imported": 2, "conflict": 1, "invalid": 1}
     assert [(r["line"], r["outcome"]) for r in out["rows"]] == [(2, "imported"), (3, "conflict"), (5, "invalid"),
                                                                  (6, "imported")]
-    assert "bob already claimed" in out["rows"][1]["reason"] and "email" in out["rows"][3]["notes"][0]
+    assert "bob already claimed" in out["rows"][1]["reason"] and "future" in out["rows"][3]["notes"][0]
+    assert "email address" in out["rows"][2]["reason"]
     assert [s["line"] for s in out["skipped"]] == [4]
     code, done = _csv(base, text, encoding="cp1252", apply=True)
     assert code == 200 and done["applied"] is True and done["summary"] == out["summary"]
