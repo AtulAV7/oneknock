@@ -72,7 +72,7 @@
         : (tried ? "That name can't be used" : "Say who you are to start"), "bad");
     }
     $("knock").querySelector(".primary").disabled = !state.me;
-    $("btn-check").disabled = !state.me;
+    $("btn-check").disabled = $("btn-import").disabled = !state.me;
     refresh();
   }
   // ---- email sign-in, projects, people and agents (state.auth === "email")
@@ -99,7 +99,7 @@
     $("account").hidden = false; $("project").hidden = $("btn-team").hidden = !state.project;
     conn("Signed in", "ok");
     screen(state.project ? "main" : "first");
-    $("knock").querySelector(".primary").disabled = $("btn-check").disabled = false;
+    $("knock").querySelector(".primary").disabled = $("btn-check").disabled = $("btn-import").disabled = false;
     if (state.project) refresh();
   }
   function onSubmit(form, box, fn) {
@@ -178,6 +178,61 @@
     setTimeout(() => { $(btn).textContent = was; }, 1800);
   });
   copy("copy-cmd", () => $("made-cmd").textContent); copy("copy-token", () => made);
+
+  // ---- bringing in past outreach: the server reads the file, so the dashboard and the command line agree
+  const COUNTS = [
+    ["imported", "will be recorded as contacted by you", "recorded as contacted by you"],
+    ["updated", "already yours: will be brought up to date", "already yours: brought up to date"],
+    ["unchanged", "already in the list: nothing to change", "already in the list: nothing changed"],
+    ["conflict", "already claimed or contacted by a teammate: left as they are", "already claimed or contacted by a teammate: left as they are"],
+    ["review", "look like somebody already here: claim them one by one, so you can decide", "look like somebody already here: claim them one by one, so you can decide"],
+    ["do_not_contact", "asked not to be contacted: left out", "asked not to be contacted: left out"],
+    ["invalid", "can't be used", "couldn't be used"],
+  ];
+  let picked = null;
+  function importForm() {
+    picked = null; $("f-import").reset(); say($("f-import").querySelector(".msg"), ""); say($("import-msg"), "");
+    $("f-import").hidden = false; $("import-out").hidden = true;
+  }
+  async function base64(file) {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    let text = "";
+    for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    return btoa(text);
+  }
+  function importResult(out) {
+    const n = (k) => out.summary[k] || 0, done = out.applied;
+    $("import-title").textContent = done ? "Done" : n("imported") + n("updated") ? "Nothing is saved yet. This is what would happen:" : "Nothing in this file would change the list";
+    const counts = COUNTS.filter(([k]) => n(k)).map(([k, will, did]) => el("li", {}, el("b", { text: String(n(k)) }), el("span", { text: done ? did : will })));
+    if (out.skipped.length) counts.push(el("li", {}, el("b", { text: String(out.skipped.length) }), el("span", { text: "not a sent message (queued, draft and the like): left out" })));
+    $("import-counts").replaceChildren(...(counts.length ? counts : [el("li", { class: "none", text: "The file has no rows." })]));
+    const told = out.rows.filter((r) => ["conflict", "review", "invalid"].includes(r.outcome) || (r.notes && r.notes.length));
+    const line = (r) => el("li", {}, el("b", { text: "Line " + r.line + ": " }),
+      [["conflict", "review", "invalid"].includes(r.outcome) ? (r.reason || r.outcome) : "", ...(r.notes || [])].filter(Boolean).join("; "));
+    $("import-lines").replaceChildren(...told.slice(0, 50).map(line),
+      ...(told.length > 50 ? [el("li", { text: `… and ${told.length - 50} more lines like these.` })] : []));
+    const save = n("imported") + n("updated");
+    $("btn-apply").hidden = done || !save;
+    $("btn-apply").textContent = `Import ${save} ${save === 1 ? "person" : "people"}`;
+    $("btn-again").textContent = done ? "Import another file" : "Pick another file";
+    $("f-import").hidden = true; $("import-out").hidden = false; $("import-title").focus();
+  }
+  $("btn-import").addEventListener("click", () => { importForm(); $("d-import").showModal(); });
+  $("btn-again").addEventListener("click", importForm);
+  onSubmit($("f-import"), $("f-import").querySelector(".msg"), async (f) => {
+    const file = f.get("file");
+    if (!file || !file.size) throw new Error("That file is empty.");
+    if (file.size > 1400000) throw new Error("That file is too big for the dashboard (1.4 MB at most). Split it in two, or use the command line.");
+    picked = { file: await base64(file), channel: f.get("channel"), labels: f.get("labels") === "on" };
+    importResult(await api("/api/import/csv", { ...picked, apply: false }));
+  });
+  $("btn-apply").addEventListener("click", async () => {
+    if (!picked) return;
+    $("btn-apply").disabled = true; say($("import-msg"), "");
+    try { importResult(await api("/api/import/csv", { ...picked, apply: true })); state.sig = null; refresh(); }
+    catch (e) { say($("import-msg"), e.message + " Nothing was imported."); if (e.status === 401 && state.auth === "email") enter(); }
+    $("btn-apply").disabled = false;
+  });
 
   $("who").addEventListener("submit", (ev) => {
     ev.preventDefault();

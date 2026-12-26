@@ -20,6 +20,9 @@ arrived through a proxy, so a loopback trial server put behind a reverse proxy b
 """
 from __future__ import annotations
 
+import base64
+import binascii
+import csv
 import ipaddress
 import json
 import sys
@@ -31,6 +34,7 @@ from urllib.parse import parse_qs, urlparse
 
 from . import __version__
 from .accounts import CODE_MINUTES, SESSION_DAYS, Accounts, Refused
+from .importer import parse_csv
 from .mail import console_mailer
 from .mcp_server import handle as mcp_handle
 from .registry import DEFAULT_TTL_HOURS, Invalid, Registry, clean_owner
@@ -44,6 +48,7 @@ HOME = {"/": ("home.html", "text/html; charset=utf-8"), "/home.css": ("home.css"
         "/home.js": ("home.js", "text/javascript; charset=utf-8"), "/privacy": ("privacy.html", "text/html; charset=utf-8"),
         "/terms": ("terms.html", "text/html; charset=utf-8")}      # the hosted service's own site, not for other servers
 MAX_BODY = 2 * 1024 * 1024
+MAX_ROWS = 5000             # in one import request; the write lock is held for the whole batch
 PROXY_HEADERS = ("X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "Forwarded", "Via", "X-Real-IP")
 ACCOUNT_ROUTES = {"/api/projects", "/api/projects/delete", "/api/members", "/api/members/remove", "/api/tokens", "/api/tokens/revoke"}
 REFUSALS = {"taken", "already_contacted", "possible_match", "do_not_contact", "not_yours", "already_sent"}
@@ -301,21 +306,55 @@ class Handler(BaseHTTPRequestHandler):
             out = reg.suppress(me, b.get("person_id"), b.get("identifiers"))
         elif path == "/api/import":
             rows = b.get("rows")
-            if not isinstance(rows, list) or len(rows) > 5000:
-                raise Http(400, "rows must be a list of at most 5000")
-            if self.server.accounts or self.server.token_mode():      # history is imported by the operator it belongs to, as proven
-                for r in rows:                # by their token: a row can't name somebody else as its owner
-                    if isinstance(r, dict) and (r.get("owner") or me) != me:
-                        r["owner"] = ""
-                        r["_reason"] = f"you are signed in as {me}; you can only import your own history"
-                    elif isinstance(r, dict):
-                        r["owner"] = me
-            return self._json(200, reg.import_rows(me, rows, apply=b.get("apply") is True))
+            if not isinstance(rows, list) or len(rows) > MAX_ROWS:
+                raise Http(400, f"rows must be a list of at most {MAX_ROWS}")
+            return self._json(200, reg.import_rows(me, self._own(rows, me), apply=b.get("apply") is True))
+        elif path == "/api/import/csv":
+            return self._json(200, self._import_file(me, reg, b))
         else:
             raise Http(404, "not found")
         code = 404 if out["outcome"] == "not_found" else 409 if out["outcome"] in REFUSALS else 200
         self._json(code, out)
 
+
+    def _own(self, rows: list, me: str) -> list:
+        """History is imported by the operator it belongs to, as proven by their sign-in: a row can't name somebody
+        else as its owner. A server with no sign-in (one machine, open mode) takes the file's word."""
+        for r in rows:
+            if not isinstance(r, dict):
+                continue
+            named = r.get("owner").strip() if isinstance(r.get("owner"), str) else ""
+            if not (self.server.accounts or self.server.token_mode()):
+                r["owner"] = named or me
+            elif named and named.lower() != me.lower():
+                r["owner"] = ""
+                r["_reason"] = f"you are signed in as {me}; you can only import your own history"
+            else:
+                r["owner"] = me
+        return rows
+
+    def _import_file(self, me: str, reg: Registry, b: dict) -> dict:
+        """A CSV picked in the dashboard. It is read here, by the code the command line uses, so the two agree."""
+        try:
+            data = base64.b64decode(b.get("file") if isinstance(b.get("file"), str) else "", validate=True)
+        except (binascii.Error, ValueError):
+            raise Http(400, "send the file as base64 text") from None
+        channel = b.get("channel") if isinstance(b.get("channel"), str) else None
+        try:
+            rows, skipped = parse_csv(data, channel or None, name_labels=b.get("labels") is True)
+        except (ValueError, csv.Error) as e:       # empty, no column we know, a cell too long to be a CSV cell
+            raise Http(400, str(e)) from None
+        if len(rows) > MAX_ROWS:
+            raise Http(400, f"this file has {len(rows)} rows and the dashboard takes {MAX_ROWS} at a time; "
+                            "split it, or use the command line, which sends a long file in parts")
+        lines = [r.pop("line") for r in rows]
+        warnings = [r.pop("warnings", []) for r in rows]
+        out = reg.import_rows(me, self._own(rows, me), apply=b.get("apply") is True)
+        for r, line, w in zip(out["rows"], lines, warnings):
+            r["line"] = line
+            if w and r["outcome"] != "invalid":
+                r["notes"] = w + r.get("notes", [])
+        return {**out, "skipped": skipped}
 
     def _account(self, path: str):
         """Signing in, projects, people and tokens. A person does these in the browser; an agent token can't."""

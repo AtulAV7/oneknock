@@ -242,3 +242,56 @@ def test_http_mcp_reports_bad_calls_and_offers_no_stream(token_server):
     code, r = _rpc(base, "tools/call", {"name": "oneknock_claim", "arguments": "x"}, tokens["alice"])
     assert code == 200 and r["error"]["code"] == -32602
     assert _raw(base, "GET", "/mcp", headers={"Authorization": "Bearer " + tokens["alice"]})[0] == 405
+
+
+# ---- a CSV picked in the dashboard: read on the server, by the code the command line uses
+
+def _csv(base, text, who="alice", encoding="utf-8", **body):
+    import base64
+    h = {"Content-Type": "application/json", "X-OneKnock-Operator": who}
+    code, data, _ = _raw(base, "POST", "/api/import/csv",
+                         {"file": base64.b64encode(text.encode(encoding)).decode(), "channel": "email", **body}, h)
+    return code, json.loads(data)
+
+
+def test_the_dashboard_imports_a_file_the_way_the_command_line_does(served):
+    base, reg = served
+    Client(base, operator="bob").claim({"email": "ben.okoro@example.org"}, "linkedin")
+    text = ("E-mail;Full Name;Company;Status;Date\r\n"
+            "zoe.mueller@example.org;Zoë Müller;Beispiel GmbH;sent;21/12/2026\r\n"
+            "ben.okoro@example.org;Ben Okoro;Sample Clinic;emailed;03/04/2026\r\n"
+            "chen.wei@example.org;Chen Wei;Demo Labs;queued;\r\n"
+            "not-an-address;;;sent;\r\n"
+            "jo.lee@example.org,;Jo Lee;Demo Labs;sent;2026-12-05\r\n")
+    code, out = _csv(base, text, encoding="cp1252")
+    assert code == 200 and out["applied"] is False and reg.stats()["states"]["sent"] == 0
+    assert out["summary"] == {"imported": 2, "conflict": 1, "invalid": 1}
+    assert [(r["line"], r["outcome"]) for r in out["rows"]] == [(2, "imported"), (3, "conflict"), (5, "invalid"),
+                                                                 (6, "imported")]
+    assert "bob already claimed" in out["rows"][1]["reason"] and "email" in out["rows"][3]["notes"][0]
+    assert [s["line"] for s in out["skipped"]] == [4]
+    code, done = _csv(base, text, encoding="cp1252", apply=True)
+    assert code == 200 and done["applied"] is True and done["summary"] == out["summary"]
+    zoe = reg.check({"email": "ZOE.MUELLER@example.org"}, viewer="bob")["matches"][0]
+    assert zoe["owner"] == "alice" and zoe["sent_at"].startswith("2026-12-21")
+    assert _csv(base, text, encoding="cp1252", apply=True)[1]["summary"] == {"unchanged": 2, "conflict": 1, "invalid": 1}
+    assert zoe["label"] is None                    # names stay out of the list unless the person importing asks
+    more = "email,name,company,label\nhana.ito@example.org,Hana Ito,Sample Clinic,\nivan.p@example.org,Ivan Petrov,,VIP\n"
+    assert _csv(base, more, apply=True, labels=True)[1]["summary"] == {"imported": 2}
+    assert {p["label"] for p in reg.people() if p["label"]} == {"Hana Ito, Sample Clinic", "VIP"}
+
+
+def test_a_file_the_dashboard_cannot_use_gets_a_plain_answer_not_an_error_page(served):
+    base, reg = served
+    h = {"Content-Type": "application/json", "X-OneKnock-Operator": "alice"}
+    for text, words in (("", "empty"), ("notes,when\nhello,2026-12-01\n", "no column"),
+                        ("email\n" + "p@example.org\n" * 5001, "5000 at a time")):
+        code, out = _csv(base, text)
+        assert code == 400 and words in out["error"], (code, out)
+    for file in ("not base64 !!", None, 7, ["x"]):
+        code, data, _ = _raw(base, "POST", "/api/import/csv", {"file": file}, h)
+        assert code == 400, (file, code, data)
+    code, out = _csv(base, "email\na@example.org\n", channel="pigeon")
+    assert code == 400 and "channel" in out["error"]
+    assert _csv(base, "email\na@example.org\n", channel=["email"])[0] == 200         # no usable default: rows say so
+    assert reg.stats()["people"] == 0

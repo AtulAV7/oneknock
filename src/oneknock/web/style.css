@@ -130,6 +130,17 @@ button:disabled { opacity: .5; cursor: default; }
 
 .listhead { display: flex; gap: 16px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
 .listhead input { max-width: 400px; flex: 1 1 240px; }
+.listhead .ghost { white-space: nowrap; padding: 8px 12px; font-size: 14px; }
+#f-import { display: grid; gap: 12px; }
+#f-import input[type=file] { font: inherit; font-weight: 400; color: var(--ink); max-width: 100%; }
+.tick { display: flex; gap: 8px; align-items: flex-start; font-weight: 400; }
+.tick input { margin-top: 3px; flex: none; }
+#import-out h3 { margin-top: 0; font-size: 17px; }
+#import-out .plain li { min-height: 36px; justify-content: flex-start; }
+#import-out .plain b { min-width: 3.2em; text-align: right; font-variant-numeric: tabular-nums; }
+.lines { list-style: none; margin: 12px 0 0; padding: 0; max-height: 32vh; overflow-y: auto; font-size: 13.5px; color: var(--ink-2); }
+.lines li { padding: 6px 0; border-bottom: 1px solid #efe7da; overflow-wrap: anywhere; }
+.lines b { color: var(--ink); }
 .tabs { display: flex; gap: 4px; margin: 14px 0 6px; flex-wrap: wrap; }
 .tabs button { background: transparent; color: var(--ink-2); font-weight: 600; padding: 6px 12px; border-radius: 99px; }
 .tabs button:hover { background: var(--paper); }

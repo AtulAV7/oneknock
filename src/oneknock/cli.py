@@ -18,6 +18,7 @@ Exit status: 0 go ahead, 2 don't contact (taken, already contacted, possible mat
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import os
 import sys
@@ -150,7 +151,7 @@ CHUNK = 5000        # the most rows the server takes in one request
 
 def _import(a, client: Client) -> int:
     from .importer import read_csv
-    rows, skipped = read_csv(a.file, a.channel, a.owner)
+    rows, skipped = read_csv(a.file, a.channel, a.owner, a.name_labels)
     lines = [r.pop("line") for r in rows]
     notes = {i: list(r.pop("warnings")) for i, r in enumerate(rows) if "warnings" in r}
     out: dict = {"applied": bool(a.apply), "summary": {}, "rows": []}
@@ -251,6 +252,8 @@ def main(argv: list[str] | None = None) -> int:
     im.add_argument("--channel", choices=CHANNELS, help="for files with no channel column")
     im.add_argument("--owner", help="for files with no owner column")
     im.add_argument("--apply", action="store_true", help="write it (without this, nothing changes)")
+    im.add_argument("--name-labels", action="store_true",
+                    help="label each person 'Name, Company' from the file, to recognise them in the list")
 
     a = ap.parse_args(argv)
     try:
@@ -299,7 +302,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if a.cmd == "import":
             return _import(a, client)
-    except (ClientError, ValueError, OSError) as e:
+    except (ClientError, ValueError, OSError, csv.Error) as e:
         print(f"oneknock: {e}", file=sys.stderr)
         return 1
     return 1

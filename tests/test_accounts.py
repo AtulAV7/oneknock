@@ -432,3 +432,18 @@ def test_removing_a_person_from_the_command_line_needs_a_yes_and_a_real_address(
     done = _user(folder, "remove", ALICE.upper(), "--yes")
     assert done.returncode == 0 and "is gone" in done.stdout
     assert site.acc.users() == [] and not (folder / "projects" / f"{mine}.db").exists()
+
+
+def test_a_file_imported_in_the_dashboard_is_recorded_under_the_person_signed_in(site):
+    import base64
+    alice = site.sign_in(ALICE)
+    p = site.project(alice)
+    text = ("email,owner\nasha.rao@example.org,\nben.okoro@example.org,Alice@Example.org\n"
+            f"chen.wei@example.org,{BOB}\n")
+    body = {"file": base64.b64encode(text.encode()).decode(), "channel": "email", "apply": True}
+    code, out, _ = site.post("/api/import/csv", body, alice, p)
+    assert code == 200 and [r["outcome"] for r in out["rows"]] == ["imported", "imported", "invalid"]
+    assert "only import your own history" in out["rows"][2]["reason"]
+    owners = {x["owner"] for x in site.get("/api/people", alice, p)[1]["people"]}
+    assert owners == {ALICE}
+    assert site.post("/api/import/csv", body)[0] == 401                       # nobody signed in

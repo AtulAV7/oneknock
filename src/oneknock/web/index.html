@@ -94,6 +94,7 @@
         <div class="listhead">
           <h2 id="h-people">Who's been knocked on</h2>
           <input id="q" type="search" placeholder="Search a label, or an exact address, profile or @handle" aria-label="Search">
+          <button id="btn-import" class="ghost" type="button" disabled>Import a CSV</button>
         </div>
         <div id="tabs" class="tabs" role="tablist">
           <button role="tab" data-f="all" aria-selected="true">Everyone</button>
@@ -123,6 +124,26 @@
       <p class="msg" role="alert" hidden></p>
       <div class="actions"><button class="primary" type="submit">Create</button><button class="quiet" type="button" data-close>Cancel</button></div>
     </form>
+  </dialog>
+
+  <dialog id="d-import" aria-labelledby="h-import">
+    <div class="dhead"><h2 id="h-import">Bring in past outreach</h2><button class="quiet" type="button" data-close>Close</button></div>
+    <form id="f-import">
+      <p class="sub">Pick a CSV of people you have already contacted. It needs a column named email, linkedin or x. Name, company, status and date columns are read too. You'll see what would happen before anything is saved.</p>
+      <label>CSV file <input name="file" type="file" accept=".csv,.tsv,.txt,text/csv,text/plain" required></label>
+      <label>Channel, for a file with no channel column
+        <select name="channel"><option value="email">Email</option><option value="linkedin">LinkedIn</option><option value="x">X</option><option value="other">Other</option></select></label>
+      <label class="tick"><input name="labels" type="checkbox"> <span>Label each person with the name and company from the file, so the list is easy to read. Without this the list shows only hints such as j•••@example.org.</span></label>
+      <p class="msg" role="alert" hidden></p>
+      <div class="actions"><button class="primary" type="submit">Preview</button></div>
+    </form>
+    <div id="import-out" hidden>
+      <h3 id="import-title" tabindex="-1"></h3>
+      <ul id="import-counts" class="plain"></ul>
+      <ul id="import-lines" class="lines"></ul>
+      <p id="import-msg" class="msg" role="alert" hidden></p>
+      <div class="actions"><button id="btn-apply" class="primary" type="button">Import</button><button id="btn-again" class="quiet" type="button">Pick another file</button></div>
+    </div>
   </dialog>
 
   <dialog id="d-team" aria-labelledby="h-team">

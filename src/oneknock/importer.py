@@ -132,17 +132,20 @@ def _date(text: str, day_first: bool | None) -> tuple[str | None, bool]:
     return None, not re.search(r"\d", text)        # words with no number in them never were a date
 
 
-def read_csv(path: str, default_channel: str | None = None, default_owner: str | None = None
-             ) -> tuple[list[dict], list[dict]]:
+def read_csv(path: str, default_channel: str | None = None, default_owner: str | None = None,
+             name_labels: bool = False) -> tuple[list[dict], list[dict]]:
     """(rows to import, rows left out with the reason). Row numbers count from 2, as a spreadsheet shows them."""
     with open(path, "rb") as f:
-        return parse_csv(f.read(), default_channel, default_owner)
+        return parse_csv(f.read(), default_channel, default_owner, name_labels)
 
 
-def parse_csv(data: bytes, default_channel: str | None = None, default_owner: str | None = None
-              ) -> tuple[list[dict], list[dict]]:
+def parse_csv(data: bytes, default_channel: str | None = None, default_owner: str | None = None,
+              name_labels: bool = False) -> tuple[list[dict], list[dict]]:
     """The same for a file's bytes, so the dashboard and the command line read a file exactly alike. A row may carry
-    "warnings": things about it a person should know that didn't stop it (a date that couldn't be read)."""
+    "warnings": things about it a person should know that didn't stop it (a date that couldn't be read).
+
+    The registry shows a person by their label, and keeps no name otherwise. `name_labels` makes "Name, Company" the
+    label of a row that has none, for somebody who would rather recognise the list than keep names out of it."""
     if default_channel and default_channel not in CHANNELS:
         raise ValueError(f"channel must be one of {', '.join(CHANNELS)}")
     text = decode(data)
@@ -182,7 +185,7 @@ def parse_csv(data: bytes, default_channel: str | None = None, default_owner: st
             "channel": (get(r, "channel") or default_channel or "").lower(),
             "owner": get(r, "owner") or default_owner or "",
             "sent_at": when,
-            "label": get(r, "label") or None,
+            "label": get(r, "label") or (", ".join(x for x in (name, get(r, "org")) if x) if name_labels else "") or None,
             "same_as": get(r, "same_as") or None,
             "distinct": get(r, "distinct") or None,
         }
