@@ -376,7 +376,7 @@ void main() {
 
   // The sound, made on the spot: knuckles of brass on a hollow door, and a little of the street coming back.
   const sound = (() => {
-    let c = null, out, quiet = false;
+    let c = null, out, quiet = false, rest = 0;
     try { quiet = localStorage.getItem("oneknock.sound") === "off"; } catch { /* a browser that keeps nothing */ }
     function ready() {
       if (!c) {
@@ -385,9 +385,14 @@ void main() {
         const echo = c.createDelay(0.3), back = c.createGain(), low = c.createBiquadFilter(); echo.delayTime.value = 0.085; back.gain.value = 0.20; low.type = "lowpass"; low.frequency.value = 1100;
         out.connect(low); low.connect(echo); echo.connect(back); back.connect(c.destination); back.connect(echo);
       }
-      if (c.state === "suspended") c.resume();
+      if (c.state !== "running") c.resume().catch(() => {});
+      clearTimeout(rest); rest = setTimeout(() => c.suspend(), 3000);      // left on, it would keep the computer awake
       return true;
     }
+    // Safari lets a page make a sound only if it asks during a press, a tap or a key. The ring lands a moment after one,
+    // so each of those gets the sound ready. A finger counts when it lifts, a mouse button when it goes down.
+    const woken = (e) => { if (!quiet && !(e.type === "pointerdown" && e.pointerType !== "mouse")) ready(); };
+    for (const e of ["pointerdown", "pointerup", "touchend", "click", "keydown"]) addEventListener(e, woken, { capture: true, passive: true });
     const tone = (t, f0, f1, long, loud, kind = "sine") => { const o = c.createOscillator(), g = c.createGain(); o.type = kind; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + long * 0.6); g.gain.setValueAtTime(loud, t); g.gain.exponentialRampToValueAtTime(0.0001, t + long); o.connect(g); g.connect(out); o.start(t); o.stop(t + long); };
     const click = (t, f, q, long, loud) => { const n = Math.ceil(c.sampleRate * long), b = c.createBuffer(1, n, c.sampleRate), d = b.getChannelData(0); for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n) ** 2; const s = c.createBufferSource(), e = c.createBiquadFilter(), g = c.createGain(); s.buffer = b; e.type = "bandpass"; e.frequency.value = f; e.Q.value = q; g.gain.value = loud; s.connect(e); e.connect(g); g.connect(out); s.start(t); };
     const play = (f) => { if (!quiet && ready()) f(c.currentTime + 0.002); };
