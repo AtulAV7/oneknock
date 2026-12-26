@@ -345,3 +345,53 @@ def test_the_whole_server_sends_only_so_many_codes(hosted, monkeypatch):
     monkeypatch.setattr("oneknock.accounts.CODES_IN_ALL", 3)
     got = [hosted.post("/auth/code", {"email": f"p{i}@example.org"})[0] for i in range(4)]
     assert got == [200, 200, 200, 429]
+
+
+# ---- strangers can sign up, so they must not be able to spoil it for everybody else
+
+def test_a_flood_of_sign_ups_does_not_lock_members_out(hosted, monkeypatch):
+    monkeypatch.setattr("oneknock.accounts.CODES_IN_ALL", 3)
+    for i in range(3):
+        assert hosted.post("/auth/code", {"email": f"p{i}@example.org"}, **{"X-Forwarded-For": f"203.0.113.{i}"})[0] == 200
+    assert hosted.post("/auth/code", {"email": "p9@example.org"})[0] == 429
+    assert hosted.sign_in(ALICE)
+
+
+def test_one_ipv6_network_counts_as_one_visitor(hosted, monkeypatch):
+    monkeypatch.setattr("oneknock.accounts.CODES_PER_IP", 2)
+    def ask(i, ip):
+        return hosted.post("/auth/code", {"email": f"p{i}@example.org"}, **{"X-Forwarded-For": ip})[0]
+    assert [ask(1, "2001:db8:1:2::1"), ask(2, "2001:db8:1:2::2"), ask(3, "2001:db8:1:2:ffff::3")] == [200, 200, 429]
+    assert ask(4, "2001:db8:1:3::1") == 200
+
+
+def test_a_hosted_project_cannot_fill_the_disk(hosted, site, monkeypatch):
+    monkeypatch.setattr("oneknock.accounts.MAX_PROJECT_BYTES", 1)
+    alice = hosted.sign_in(ALICE)
+    p = hosted.project(alice)
+    status, body, _ = hosted.post("/api/claim", {"identifiers": WHO, "channel": "email"}, alice, p)
+    assert status == 400 and "full" in body["error"]
+    assert hosted.post("/api/suppress", {"identifiers": WHO}, alice, p)[0] == 200          # stop always works
+    assert hosted.get("/api/people", alice, p)[0] == 200
+    alice = site.sign_in(ALICE)
+    assert site.post("/api/claim", {"identifiers": WHO, "channel": "email"}, alice, site.project(alice))[0] == 200
+
+
+def test_a_removed_person_is_not_named_in_other_peoples_projects(site):
+    alice = site.sign_in(ALICE)
+    p = site.project(alice)
+    site.post("/api/members", {"email": BOB}, alice, p)
+    bob = site.sign_in(BOB)
+    pid = site.post("/api/claim", {"identifiers": WHO, "channel": "email"}, bob, p)[1]["person"]["person_id"]
+    site.post("/api/sent", {"person_id": pid}, bob, p)
+    site.acc.remove_user(BOB)
+    assert site.get("/api/people", alice, p)[1]["people"][0]["owner"] == "former member"
+    assert site.post("/api/claim", {"identifiers": WHO, "channel": "x"}, alice, p)[1]["outcome"] == "taken"
+    reg = site.acc.registry({"id": p})
+    with reg._tx(write=False) as c:
+        assert BOB not in "\n".join(c.iterdump())
+
+
+def test_a_stalled_connection_is_dropped():
+    from oneknock.server import Handler
+    assert Handler.timeout

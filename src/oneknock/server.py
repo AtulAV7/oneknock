@@ -93,6 +93,7 @@ Http = Refused
 class Handler(BaseHTTPRequestHandler):
     server_version = "OneKnock/" + __version__
     protocol_version = "HTTP/1.1"
+    timeout = 150           # drop a stalled connection; longer than a proxy keeps an idle one (Caddy: two minutes)
 
     def log_message(self, fmt, *args):
         if self.server.verbose:

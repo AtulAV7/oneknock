@@ -12,6 +12,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import os
 import re
 import secrets
 import sqlite3
@@ -21,6 +22,8 @@ from datetime import datetime, timezone
 from .identity import CHANNELS, Alias, fingerprint, identify
 
 DEFAULT_TTL_HOURS = 72
+MAX_LOOKALIKES = 50     # each one is compared with the others, so a crowd of them would stall the server
+_CROWD = "too many people here share this name and organisation to compare; leave out the name"
 _OWNER = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9 ._-]{0,39}|[A-Za-z0-9._%+'-]*@[A-Za-z0-9.-]{1,190})$")
 
 SCHEMA = """
@@ -118,11 +121,16 @@ class Store:
 
 
 class Registry(Store):
-    def __init__(self, path, pepper: str | None = None, clock=time.time):
-        self.pepper = pepper or None
+    def __init__(self, path, pepper: str | None = None, clock=time.time, max_bytes: int | None = None):
+        self.pepper, self.max_bytes = pepper or None, max_bytes
         super().__init__(path, clock)
 
     # ---- plumbing
+
+    def _room(self):
+        """Before anything that makes the file grow. Not before `suppress`: "stop" must always be recorded."""
+        if self.max_bytes and os.path.getsize(self.path) > self.max_bytes:
+            raise Invalid("this project's list is full; delete the project or write to us")
 
     def _aliases(self, raw: dict) -> tuple[list[tuple[Alias, str]], list[str]]:
         aliases, ignored = identify(raw or {})
@@ -215,6 +223,8 @@ class Registry(Store):
 
     def _lookalikes(self, c, pid: int | None, weak: set[int], now: float) -> list[dict]:
         """Records that share only a weak key with this request, minus those a person already ruled out."""
+        if len(weak) > MAX_LOOKALIKES:
+            raise Invalid(_CROWD)
         out = []
         for w in sorted(weak - {pid}):
             if pid is not None and c.execute("SELECT 1 FROM distinct_pairs WHERE a = ? AND b = ?",
@@ -310,6 +320,7 @@ class Registry(Store):
             raise Invalid(f"channel must be one of {', '.join(CHANNELS)}")
         if not 0 < float(ttl_hours) <= 24 * 30:
             raise Invalid("ttl_hours must be between 0 and 720")
+        self._room()
         label = (label or "").strip()[:120] or None
         fps, ignored = self._aliases(raw)
         with self._tx() as c:
@@ -372,6 +383,7 @@ class Registry(Store):
         owner = clean_owner(owner)
         if channel is not None and channel not in CHANNELS:
             raise Invalid(f"channel must be one of {', '.join(CHANNELS)}")
+        self._room()
         with self._tx() as c:
             now = self.clock()
             pid = self._locate(c, person_id, raw, owner)
@@ -451,6 +463,7 @@ class Registry(Store):
         Nothing is ever merged by an import.
         """
         actor = clean_owner(actor)
+        self._room()
         results = []
         c = self._connect()
         try:
@@ -486,6 +499,8 @@ class Registry(Store):
         except (Invalid, ValueError) as e:
             return {"outcome": "invalid", "reason": row.get("_reason") or str(e)}
         strong, weak = self._matches(c, fps)
+        if len(weak) > MAX_LOOKALIKES:
+            return {"outcome": "invalid", "reason": _CROWD}
         if len(strong) > 1:
             return {"outcome": "review", "reason": "these identifiers belong to two existing records",
                     "matches": [self._view(c, p, now) for p in sorted(strong)]}
@@ -617,6 +632,16 @@ class Registry(Store):
                 c.execute("UPDATE persons SET label = NULL WHERE id = ?", (pid,))
                 c.execute("UPDATE aliases SET hint = NULL WHERE person_id = ?", (pid,))
             return len(ids)
+
+    def forget(self, owner: str, name: str = "former member"):
+        """Take a person who left the service out of the history. What they held stays held."""
+        with self._tx() as c:
+            c.execute("UPDATE holds SET owner = ? WHERE owner = ?", (name, owner))
+            c.execute("UPDATE touches SET owner = ? WHERE owner = ?", (name, owner))
+            c.execute("UPDATE touches SET note = ? WHERE note = ?", (f"imported by {name}", f"imported by {owner}"))
+            c.execute("UPDATE events SET actor = ? WHERE actor = ?", (name, owner))
+            c.execute("UPDATE events SET detail = REPLACE(detail, ?, ?) WHERE action = 'double_hold'",
+                      (json.dumps(owner), json.dumps(name)))
 
     # ---- operators (who may write, once the registry is shared)
 
