@@ -2,118 +2,151 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>OneKnock: one list your team and its AI agents check before they write to anyone</title>
   <meta name="description" content="OneKnock stops a team and its AI agents from contacting the same person twice, across email, LinkedIn and X.">
+  <meta name="theme-color" content="#c9200f">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="preload" href="/doorstep.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/base.css">
   <link rel="stylesheet" href="/home.css">
 </head>
-<body>
-  <div class="hero">
-    <header>
-      <a class="brand" href="/"><img src="/logo.svg" width="36" height="36" alt=""><span>OneKnock <small>by Anukriti AI</small></span></a>
-      <nav aria-label="Main">
-        <a href="#how">How it works</a><a href="#agents">For agents</a><a href="#pricing">Pricing</a>
-        <a data-repo hidden href="#">GitHub</a><a class="btn small" href="/app">Sign in</a>
-      </nav>
-    </header>
-    <div class="wrap split">
-      <div>
-        <h1><span>Your team just messaged Josh.</span> <span>All of them.</span></h1>
-        <p class="lead">OneKnock is one list your team and your AI agents check before they write to anyone. If a teammate
-          already has Josh, everyone else is told “Taken” before anything goes out.</p>
-        <p class="row"><a class="btn" href="/app">Start free</a><a class="btn ghost" data-repo hidden href="#">Host it yourself</a></p>
+<body class="street">
+  <canvas id="street" aria-hidden="true"></canvas>
+  <a class="skip" href="#words">Skip to what it does</a>
+
+  <header class="bar">
+    <a class="brand" href="/"><span class="mark" aria-hidden="true"></span><span>OneKnock <small>by Anukriti AI</small></span></a>
+    <nav aria-label="Main">
+      <a href="#how">How it works</a><a href="#agents">For agents</a><a href="#pricing">Pricing</a>
+      <a data-repo hidden href="#">GitHub</a><a class="btn plate small" href="/app">Sign in</a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="hero" id="top">
+      <div class="lockup" aria-hidden="true">KN<i></i>CK</div>
+      <button id="ring" type="button" aria-label="Knock on Josh's door"></button>
+      <p id="nudge" class="nudge" aria-hidden="true">Lift the ring. You get one knock.</p>
+      <div class="words" id="words">
+        <h1 id="say" aria-live="polite">Your team just messaged Josh. All of them.</h1>
+        <div>
+          <p id="tell" class="lead" aria-live="polite">OneKnock is one list your team and your AI agents check before they write to anyone. If a
+            teammate already has Josh, everyone else is told “Taken” before anything goes out.</p>
+          <p class="row"><a class="btn plate" href="/app">Start free</a><button id="next" class="btn line" type="button" hidden>Try the next door</button><a class="btn line" data-repo hidden href="#">Host it yourself</a>
+            <button id="sound" class="quiet" type="button" aria-pressed="true">Sound on</button></p>
+        </div>
       </div>
-      <div class="inbox" id="inbox">
-        <div class="ihead"><b>Josh's inbox</b>
+    </section>
+
+    <section class="scene" id="wall" aria-labelledby="h-wall">
+      <div class="pin">
+        <div class="paint">
+          <h2 id="h-wall">Everyone you could write to has a door</h2>
+          <p>Six of you are out knocking tonight: three people and their three agents. Nobody can see which doors the others have tried.</p>
           <div class="seg" role="group" aria-label="Compare">
             <button type="button" id="without" aria-pressed="true">Without</button><button type="button" id="with" aria-pressed="false">With OneKnock</button>
           </div>
+          <dl class="tally">
+            <div><dt>messages sent</dt><dd id="t-sent">0</dd></div>
+            <div><dt>people who got one</dt><dd id="t-one">0</dd></div>
+            <div><dt>who got more than one</dt><dd id="t-more">0</dd></div>
+          </dl>
+          <p id="verdict" role="status">Each light is a message.</p>
         </div>
-        <ul>
-          <li class="kept"><b>Alice</b><i>Email</i><span>Hi Josh, loved your talk on…</span></li>
-          <li><b>Bob</b><i>LinkedIn</i><span>Hi Josh, loved your work on…</span></li>
-          <li><b>Alice's agent</b><i>X</i><span>Hey Josh! Big fan of…</span></li>
-          <li><b>Daniel</b><i>Email</i><span>Josh, quick question about…</span></li>
-          <li><b>Bob's agent</b><i>Email</i><span>Hi Josh, I came across your…</span></li>
-          <li><b>Daniel's agent</b><i>LinkedIn</i><span>Hi Josh, we'd love to…</span></li>
-        </ul>
-        <p class="quiet" aria-hidden="true">Nothing else today.</p>
-        <p id="verdict" role="status">Six messages from one company. Josh stops answering all of them.</p>
       </div>
-    </div>
-  </div>
-
-  <main>
-    <section class="wrap" id="how">
-      <h2>Ask first, then knock</h2>
-      <ol class="steps">
-        <li><h3>Claim the person</h3><p>Give an email, a LinkedIn profile or an X handle. If nobody has them, they're yours for three days.</p></li>
-        <li><h3>Write to them</h3><p>Send from wherever you already work. OneKnock never sends messages for you.</p></li>
-        <li><h3>Mark it sent</h3><p>From then on they show as taken to everyone, on every channel. If they say stop, nobody can claim them again.</p></li>
-      </ol>
     </section>
 
-    <section class="race">
-      <div class="wrap">
-        <h2>Two people ask at the same second. One gets Josh.</h2>
+    <section class="scene" id="how" aria-labelledby="h-how">
+      <div class="pin">
+        <div class="paint">
+          <h2 id="h-how">Ask first, then knock</h2>
+          <ol class="steps">
+            <li><h3>Claim the person</h3><p>Give an email, a LinkedIn profile or an X handle. If nobody has them, they're yours for three days.</p></li>
+            <li><h3>Write to them</h3><p>Send from wherever you already work. OneKnock never sends messages for you.</p></li>
+            <li><h3>Mark it sent</h3><p>From then on they show as taken to everyone, on every channel. If they say stop, nobody can claim them again.</p></li>
+          </ol>
+        </div>
+        <ul class="callers" aria-hidden="true"><li>Bob</li><li>Bob's agent</li></ul>
+      </div>
+    </section>
+
+    <section class="room race" id="race" aria-labelledby="h-race">
+      <div class="in">
+        <h2 id="h-race">Two people ask at the same second. One gets Josh.</h2>
         <div class="terms">
-          <pre><b>alice</b> $ oneknock claim --email josh@example.org \
-      --linkedin in/josh-example --channel email
-
-<em class="go">GRANTED</em>
-  #1  claimed  by alice on email</pre>
-          <pre><b>bob</b> $ oneknock claim --linkedin in/josh-example \
-      --channel linkedin
-
-<em class="stop">TAKEN</em>
-  #1  claimed  by alice on email</pre>
+          <div class="term"><pre><b>alice</b> $ oneknock claim \
+    --email josh@example.org \
+    --linkedin in/josh-example</pre><p class="out" id="out-a" role="status"></p></div>
+          <div class="term"><pre><b>bob</b> $ oneknock claim \
+    --linkedin in/josh-example</pre><p class="out" id="out-b" role="status"></p></div>
         </div>
-        <p>Bob only had a LinkedIn link. Alice's claim included it too, so OneKnock knew it was the same Josh.</p>
+        <div class="after"><button id="again" class="btn dark" type="button">Race them again</button>
+          <p>Bob only has a LinkedIn link. Alice has an email too, and her claim names both, so OneKnock knows it's the same Josh. Whoever is a hair ahead gets Josh, and it's never both.</p></div>
       </div>
     </section>
 
-    <section class="wrap split" id="agents">
-      <div>
-        <h2>Your agents ask too</h2>
-        <p>Connect Claude Code with one command, or any agent that supports MCP. Each agent works under its owner's name,
-          in one project, and can't add people or change settings.</p>
-        <p>The tools tell the agent the rule: no grant, no message. OneKnock can't stop someone who sends without
-          asking, so make asking the first step.</p>
-      </div>
-      <pre class="cmd">claude mcp add --transport http oneknock \
+    <section class="room agents" id="agents" aria-labelledby="h-agents">
+      <div class="in split">
+        <div>
+          <h2 id="h-agents">Your agents ask too</h2>
+          <p>Connect Claude Code with one command, or any agent that supports MCP. Each agent works under its owner's name, in one project, and can't add people or change settings.</p>
+          <p>The tools tell the agent the rule: no grant, no message. OneKnock can't stop someone who sends without asking, so make asking the first step.</p>
+        </div>
+        <div class="talk">
+          <p class="you"><b>You</b>Write to Josh about the beta.</p>
+          <p class="tool"><b>Claude asks OneKnock</b>claim josh@example.org, to write by email</p>
+          <p class="tool no"><b>OneKnock answers</b>Taken. Alice contacted this person on LinkedIn, 22 December.</p>
+          <p class="it"><b>Claude</b>Alice has already written to Josh, so I haven't. Shall I pick somebody else?</p>
+        </div>
+        <div class="connect"><pre id="cmd">claude mcp add --transport http oneknock \
   <span id="mcp">https://…/mcp</span> \
-  --header "Authorization: Bearer <i>your token</i>"</pre>
+  --header "Authorization: Bearer <i>your token</i>"</pre><button id="copy" class="btn plate small" type="button">Copy the command</button></div>
+      </div>
     </section>
 
-    <section class="wrap" id="keep">
-      <h2>It isn't another contact list</h2>
-      <dl>
-        <div><dt>What you type</dt><dd>josh@example.org</dd></div>
-        <div><dt>What we keep</dt><dd><code>8f3a…c21d</code> and the hint j•••@example.org</dd></div>
-      </dl>
-      <p>Email addresses and profiles are turned into fingerprints that can be matched but not read. We also keep the label
-        you give each person. Every project has its own separate database, and deleting a project deletes its list.</p>
+    <section class="room keep" id="keep" aria-labelledby="h-keep">
+      <div class="in split">
+        <div>
+          <h2 id="h-keep">It isn't another contact list</h2>
+          <p>Email addresses and profiles are turned into fingerprints that can be matched but not read. We also keep the label you give each person. Every project has its own separate database, and deleting a project deletes its list.</p>
+          <label class="try">Type any address and watch it turn into a fingerprint
+            <input id="try" type="text" inputmode="email" autocomplete="off" spellcheck="false" maxlength="80" value="josh@example.org"></label>
+          <p class="fine">This is worked out in your browser. What you type isn't sent anywhere.</p>
+        </div>
+        <figure class="print">
+          <svg id="print" viewBox="0 0 400 480" role="img" aria-label="A fingerprint drawn from the address"></svg>
+          <figcaption><code id="hash"></code><span id="hint"></span></figcaption>
+        </figure>
+      </div>
     </section>
 
-    <section class="wrap" id="pricing">
-      <h2>Pricing</h2>
-      <div class="plans">
-        <article><h3>Free</h3><p class="price">$0</p><p>For two or three people who keep bumping into each other.</p>
-          <ul><li>1 project</li><li>3 people</li><li>Agents included</li></ul><a class="btn ghost" href="/app">Start free</a></article>
-        <article class="main"><h3>Team</h3><p class="price">$19 <small>a month, for the whole team</small></p><p>Or <strong>$190 a year</strong>, two months free. One price, not per person.</p>
-          <ul><li>20 projects</li><li>25 people in each</li><li>Agents included</li></ul>
-          <a class="btn" id="buy" href="mailto:contact@anukritiai.com?subject=OneKnock%20Team">Ask for Team</a></article>
-        <article data-repo hidden><h3>Your own server</h3><p class="price">$0</p><p>The same code, open source. It needs Python and nothing else.</p>
-          <ul><li>No limits</li><li>Your data stays with you</li><li>You run it and back it up</li></ul><a class="btn ghost" data-repo hidden href="#">Get the code</a></article>
+    <section class="room pricing" id="pricing" aria-labelledby="h-pricing">
+      <canvas id="terrace" aria-hidden="true"></canvas>
+      <div class="in"><h2 id="h-pricing">Pricing</h2></div>
+      <div class="terrace">
+        <article data-door="teal"><h3>Free</h3><p class="price">$0</p><p>For two or three people who keep bumping into each other.</p>
+          <ul><li>1 project</li><li>3 people</li><li>Agents included</li></ul><a class="btn plate" href="/app">Start free</a></article>
+        <article data-door="pillar"><h3>Team</h3><p class="price">$19</p><p>a month for the whole team, or <strong>$190 a year</strong>, two months free. One price, not per person.</p>
+          <ul><li>20 projects</li><li>25 people in each</li><li>Agents included</li></ul><a class="btn plate" id="buy" href="mailto:contact@anukritiai.com?subject=OneKnock%20Team">Ask for Team</a></article>
+        <article data-door="prussian" data-repo hidden><h3>Your own server</h3><p class="price">$0</p><p>The same code, open source. It needs Python and nothing else.</p>
+          <ul><li>No limits</li><li>Your data stays with you</li><li>You run it and back it up</li></ul><a class="btn plate" data-repo hidden href="#">Get the code</a></article>
+      </div>
+    </section>
+
+    <section class="end" id="end" aria-labelledby="h-end">
+      <div class="paint">
+        <h2 id="h-end">One person, one knock</h2>
+        <p class="row"><a class="btn plate big" href="/app">Start free</a></p>
       </div>
     </section>
   </main>
 
-  <footer class="wrap">
+  <footer>
     <p>OneKnock is a product of <a href="https://anukritiai.com">Anukriti AI</a> Private Limited.</p>
     <p><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="mailto:contact@anukritiai.com">Contact</a></p>
   </footer>
+  <script src="/door.js"></script>
   <script src="/home.js"></script>
 </body>
 </html>

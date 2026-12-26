@@ -2,109 +2,113 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>OneKnock</title>
+  <meta name="theme-color" content="#25336f">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="preload" href="/doorstep.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/base.css">
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
+<div class="page">
+  <canvas id="wall" aria-hidden="true"></canvas>
   <header class="top">
-    <a id="brand" class="brand" href="/">
-      <img src="/logo.svg" alt="" width="40" height="40">
-      <span class="word">OneKnock</span>
-      <span class="tag">One person, one knock.</span>
-    </a>
-    <span id="conn" class="conn" role="status">Connecting…</span>
+    <a id="brand" class="brand" href="/"><span class="mark" aria-hidden="true"></span><span>OneKnock</span></a>
     <div id="account" class="account" hidden>
       <label class="sr" for="project">Project</label>
-      <select id="project"></select>
-      <button id="btn-team" class="ghost" type="button">People and agents</button>
+      <select id="project" class="sign"></select>
+      <button id="btn-team" class="light" type="button">People and agents</button>
       <span id="me" class="me"></span>
-      <button id="btn-out" class="quiet" type="button">Sign out</button>
+      <button id="btn-out" class="light" type="button">Sign out</button>
     </div>
+    <span id="conn" class="conn" role="status">Connecting…</span>
     <form id="who" class="who" autocomplete="off" hidden>
       <label id="who-label" for="who-input">You are</label>
       <input id="who-input" name="who" spellcheck="false" maxlength="200">
-      <button class="quiet" type="submit">Set</button>
+      <button class="light" type="submit">Set</button>
     </form>
   </header>
-  <div id="notice" class="notice" role="status" hidden><span id="notice-text"></span><button id="notice-ok" class="quiet" type="button">OK</button></div>
 
-  <section id="signin" class="card door" aria-labelledby="h-signin" hidden>
-    <h2 id="h-signin">Sign in</h2>
-    <form id="f-email">
-      <p class="sub">We'll email you a code. There's no password.</p>
-      <label>Email <input name="email" type="email" autocomplete="email" required maxlength="200" placeholder="name@example.org"></label>
-      <button class="primary" type="submit">Email me a code</button>
-      <button id="btn-have" class="quiet" type="button">I already have a code</button>
-      <p class="fine" id="agree" hidden>By signing in you agree to the <a href="/terms">terms</a> and the <a href="/privacy">privacy page</a>.</p>
-    </form>
-    <form id="f-code" hidden>
-      <p class="sub" id="sent"></p>
-      <label>Code <input name="code" type="text" inputmode="numeric" autocomplete="one-time-code" required maxlength="20" placeholder="1234 5678"></label>
-      <button class="primary" type="submit">Sign in</button>
-      <button id="btn-back" class="quiet" type="button">Use another email or get a new code</button>
-    </form>
-    <p id="signin-msg" class="msg" role="alert" hidden></p>
-  </section>
+  <div id="doorway" class="doorway">
+    <span class="fan" aria-hidden="true"></span>
+    <div id="leaf" class="leaf">
+      <section id="signin" class="face" aria-labelledby="h-signin" hidden>
+        <h2 id="h-signin">Sign in</h2>
+        <form id="f-email">
+          <p class="sub">We'll email you a code. There's no password.</p>
+          <label>Email <input name="email" type="email" autocomplete="email" required maxlength="200" placeholder="name@example.org"></label>
+          <button class="primary" type="submit">Email me a code</button>
+          <button id="btn-have" class="light" type="button">I already have a code</button>
+          <p class="fine" id="agree" hidden>By signing in you agree to the <a href="/terms">terms</a> and the <a href="/privacy">privacy page</a>.</p>
+        </form>
+        <form id="f-code" hidden>
+          <p class="sub" id="sent"></p>
+          <label>Code <input name="code" class="code" type="text" inputmode="numeric" autocomplete="one-time-code" required maxlength="20" placeholder="1234 5678"></label>
+          <button class="primary" type="submit">Sign in</button>
+          <button id="btn-back" class="light" type="button">Use another email or get a new code</button>
+        </form>
+        <p id="signin-msg" class="msg" role="alert" hidden></p>
+      </section>
 
-  <section id="first" class="card door" aria-labelledby="h-first" hidden>
-    <h2 id="h-first">Create your first project</h2>
-    <p class="sub">A project is one shared list. Add the people you do outreach with, and nobody contacts the same person twice.</p>
-    <button id="btn-first" class="primary" type="button">Create a project</button>
-  </section>
+      <section id="first" class="face" aria-labelledby="h-first" hidden>
+        <h2 id="h-first">Create your first project</h2>
+        <p class="sub">A project is one shared list. Add the people you do outreach with, and nobody contacts the same person twice.</p>
+        <button id="btn-first" class="primary" type="button">Create a project</button>
+      </section>
 
-  <main id="main" hidden>
-    <section class="tiles" aria-label="Totals">
-      <div class="tile"><b id="n-claimed">–</b><span>claimed, not yet contacted</span></div>
-      <div class="tile"><b id="n-sent">–</b><span>contacted</span></div>
-      <div class="tile"><b id="n-dnc">–</b><span>do not contact</span></div>
-      <div class="tile wide"><div id="owners" class="owners">–</div><span>by operator</span></div>
-    </section>
-    <p id="double" class="warn" hidden><span id="double-text"></span><button id="btn-double" class="link" type="button">See what happened</button> <button id="btn-double-ok" class="link" type="button">Dismiss</button></p>
-
-    <div class="cols">
-      <section class="card" aria-labelledby="h-knock">
+      <section id="ask" class="face" aria-labelledby="h-knock" hidden>
         <h2 id="h-knock">Before you reach out</h2>
-        <p class="sub">Enter everything you know about the person. Claim them, and contact them only if the claim is granted.</p>
-        <div id="result" class="result" role="status" tabindex="-1" hidden></div>
+        <p class="sub">Enter all you know about the person. A name only flags look-alikes. Write to them only if your claim is granted.</p>
         <form id="knock" autocomplete="off">
-          <label>Email <input name="email" type="text" inputmode="email" placeholder="name@example.org" spellcheck="false"></label>
+          <label class="all">Email <input name="email" type="text" inputmode="email" placeholder="name@example.org" spellcheck="false"></label>
           <label>LinkedIn <input name="linkedin" type="text" placeholder="linkedin.com/in/…" spellcheck="false"></label>
           <label>X (Twitter) <input name="x" type="text" placeholder="@handle" spellcheck="false"></label>
-          <div class="pair">
-            <label>Full name <input name="name" type="text" placeholder="Only flags look-alikes"></label>
-            <label>Organisation <input name="org" type="text"></label>
-            <label><span class="cap">Label <span class="opt">(optional)</span></span> <input name="label" type="text" maxlength="120" placeholder="Shown in the list"></label>
-          </div>
-          <fieldset class="seg">
+          <label>Full name <input name="name" type="text"></label>
+          <label>Organisation <input name="org" type="text"></label>
+          <label class="all"><span class="cap">Label <span class="opt">(optional)</span></span> <input name="label" type="text" maxlength="120" placeholder="Shown in the list"></label>
+          <fieldset class="seg all">
             <legend>Channel you'll use</legend>
             <label><input type="radio" name="channel" value="email" checked><span>Email</span></label>
             <label><input type="radio" name="channel" value="linkedin"><span>LinkedIn</span></label>
             <label><input type="radio" name="channel" value="x"><span>X</span></label>
             <label><input type="radio" name="channel" value="other"><span>Other</span></label>
           </fieldset>
-          <div class="actions">
+          <p id="knock-msg" class="msg all" role="alert" hidden></p>
+          <div class="actions all">
             <button type="submit" class="primary" value="claim">Claim</button>
-            <button type="button" id="btn-check" class="ghost">Just check</button>
-            <button type="reset" class="quiet">Clear</button>
+            <button type="button" id="btn-check" class="line">Just check</button>
+            <button type="reset" class="light">Clear</button>
           </div>
-          <p id="knock-msg" class="msg" role="alert" hidden></p>
         </form>
       </section>
+    </div>
+  </div>
 
-      <section class="card grow" aria-labelledby="h-people">
+  <div class="beside">
+    <div id="notice" class="notice" role="status" hidden><span id="notice-text"></span><button id="notice-ok" class="ghost" type="button">OK</button></div>
+    <p id="greeting" class="greeting" aria-hidden="true" hidden></p>
+
+    <main id="main" hidden>
+      <p id="double" class="notice" hidden><span id="double-text"></span><span class="two"><button id="btn-double" class="ghost" type="button">See what happened</button><button id="btn-double-ok" class="quiet" type="button">Dismiss</button></span></p>
+      <div id="stage" class="stage">
+        <p id="next" class="next" aria-hidden="true">Who's next?</p>
+        <div id="result" class="result" role="status" tabindex="-1" hidden></div>
+        <div id="houses" class="houses" aria-hidden="true"><canvas id="row"></canvas><span id="whose" class="whose" hidden></span></div>
+      </div>
+
+      <section class="list" aria-labelledby="h-people">
+        <h2 id="h-people" class="sr">Who's been knocked on</h2>
+        <div id="tabs" class="tabs" role="group" aria-label="Show">
+          <button type="button" data-f="all" aria-pressed="true"><b id="n-all">–</b> Everyone</button>
+          <button type="button" data-f="mine" aria-pressed="false"><b id="n-mine">–</b> Mine</button>
+          <button type="button" data-f="claimed" aria-pressed="false"><b id="n-claimed">–</b> Claimed</button>
+          <button type="button" data-f="sent" aria-pressed="false"><b id="n-sent">–</b> Contacted</button>
+          <button type="button" data-f="do_not_contact" aria-pressed="false"><b id="n-dnc">–</b> Do not contact</button>
+        </div>
         <div class="listhead">
-          <h2 id="h-people">Who's been knocked on</h2>
           <input id="q" type="search" maxlength="200" placeholder="Search a label, or an exact address, profile or @handle" aria-label="Search">
           <button id="btn-import" class="ghost" type="button" disabled>Import a CSV</button>
-        </div>
-        <div id="tabs" class="tabs" role="group" aria-label="Show">
-          <button type="button" data-f="all" aria-pressed="true">Everyone</button>
-          <button type="button" data-f="mine" aria-pressed="false">Mine</button>
-          <button type="button" data-f="claimed" aria-pressed="false">Claimed</button>
-          <button type="button" data-f="sent" aria-pressed="false">Contacted</button>
-          <button type="button" data-f="do_not_contact" aria-pressed="false">Do not contact</button>
         </div>
         <p id="list-msg" class="done" role="status" tabindex="-1" hidden></p>
         <div class="tablewrap">
@@ -115,11 +119,13 @@
           <p id="empty" class="empty" hidden>Nobody here yet.</p>
         </div>
         <p id="more" class="foot" hidden>Showing the latest 200. Search to find anybody older.</p>
+        <div class="who-has"><h3>Who has what</h3><div id="owners" class="owners">–</div></div>
         <p class="foot">The registry keeps fingerprints of addresses and handles, not the addresses themselves. What you see here are labels and masked hints.</p>
-        <p class="foot links"><button id="btn-export" class="link" type="button">Download the whole list as a CSV</button><button id="btn-activity" class="link" type="button">Recent activity</button></p>
+        <p class="foot links"><button id="btn-export" class="link" type="button">Download the whole list as a CSV</button><button id="btn-activity" class="link" type="button">Recent activity</button><button id="btn-sound" class="link" type="button" aria-pressed="false" hidden>Turn the sound on</button></p>
       </section>
-    </div>
-  </main>
+    </main>
+  </div>
+</div>
 
   <dialog id="d-project" aria-labelledby="h-project">
     <form id="f-project">
@@ -145,7 +151,7 @@
     </form>
     <div id="import-out" hidden>
       <h3 id="import-title" tabindex="-1"></h3>
-      <ul id="import-counts" class="plain"></ul>
+      <ul id="import-counts" class="plain-list"></ul>
       <p id="import-status" class="sub" hidden></p>
       <p id="import-columns" class="sub" hidden></p>
       <ul id="import-lines" class="lines"></ul>
@@ -155,7 +161,7 @@
     <div id="import-recent" hidden>
       <h3>Imports you can still take back</h3>
       <p class="sub">The wrong file, or a file read the wrong way? For an hour after an import, all of it can be taken back.</p>
-      <ul id="import-recent-list" class="plain"></ul>
+      <ul id="import-recent-list" class="plain-list"></ul>
       <p id="import-recent-done" class="done" role="status" tabindex="-1" hidden></p>
       <p id="import-recent-msg" class="msg" role="alert" hidden></p>
     </div>
@@ -172,7 +178,7 @@
     <p id="plan" class="sub" hidden></p>
     <p id="team-msg" class="msg" role="alert" hidden></p>
     <h3>People</h3>
-    <ul id="members" class="plain"></ul>
+    <ul id="members" class="plain-list"></ul>
     <form id="f-member" class="inline">
       <label class="sr" for="member-email">Email of the person to add</label>
       <input id="member-email" name="email" type="email" required maxlength="200" placeholder="teammate@example.org">
@@ -180,7 +186,7 @@
     </form>
     <h3>Your agents</h3>
     <p class="sub">Claude and other agents use a token. What they claim in this project shows under your name.</p>
-    <ul id="tokens" class="plain"></ul>
+    <ul id="tokens" class="plain-list"></ul>
     <form id="f-token" class="inline">
       <label class="sr" for="token-label">Name for the new token</label>
       <input id="token-label" name="label" type="text" maxlength="60" placeholder="Claude on my laptop">
@@ -203,6 +209,8 @@
       </form>
     </details>
   </dialog>
+  <script src="/door.js"></script>
+  <script src="/scene.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

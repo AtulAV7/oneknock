@@ -94,6 +94,40 @@ def test_the_dashboard_and_logo_are_served_with_a_strict_policy(served):
     assert _raw(base, "GET", "/../registry.py")[0] == 404
 
 
+KIND = {"js": "text/javascript; charset=utf-8", "css": "text/css; charset=utf-8", "svg": "image/svg+xml", "woff2": "font/woff2"}
+
+
+def loaded_by(base, page) -> set[str]:
+    """What a browser asks for to show this page: its scripts, styles and icons, and the typeface its styles name.
+    Each must be there, as the kind of file it is. A page may hold no script or style of its own, nor use another
+    site's: the policy it is sent with has the browser drop them without a word."""
+    todo, got = [page], set()
+    while todo:
+        path = todo.pop()
+        code, data, headers = _raw(base, "GET", path)
+        assert code == 200, f"{page} needs {path}"
+        assert path == page or headers["Content-Type"] == KIND[path.rpartition(".")[2]], path
+        got.add(path)
+        if path == page:
+            text = re.sub(r"<!--.*?-->", "", data.decode(), flags=re.S)
+            assert not re.search(r"<style|\sstyle=|\son[a-z]+=|<script(?![^>]*\ssrc=)|javascript:", text), path
+            wants = re.findall(r'<(?:link|script|img)\b[^>]*?\s(?:href|src)="([^"]*)"', text)
+        elif path.endswith(".css"):
+            wants = re.findall(r"""url\(["']?([^"')]+)""", re.sub(r'url\("data:[^"]*"\)', "", data.decode()))
+        else:
+            continue
+        assert all(re.fullmatch(r"/[a-z0-9]+\.[a-z0-9]+", w) for w in wants), (path, wants)      # ours, and by its whole address
+        todo += [w for w in wants if w not in got]
+    return got
+
+
+def test_everything_the_dashboard_loads_is_there_and_allowed_by_its_own_policy(served):
+    base, _ = served
+    assert loaded_by(base, "/app") == loaded_by(base, "/") - {"/"} | {"/app"}
+    assert loaded_by(base, "/") == {"/", "/base.css", "/style.css", "/doorstep.woff2", "/door.js", "/scene.js", "/app.js",
+                                    "/favicon.svg"}
+
+
 def test_the_totals_say_how_many_are_yours(served):
     base, _ = served
     for who, n in (("alice", 3), ("bob", 1)):
@@ -589,6 +623,7 @@ def test_small_things_about_addresses_and_methods(served):
         assert code == 405 and headers["Allow"] == allow and "error" in json.loads(data), (method, path)
     code, data, headers = _raw(base, "GET", "/nothing-here", headers={"Accept": "text/html,*/*"})
     assert code == 404 and headers["Content-Type"].startswith("text/html") and b"Go to OneKnock" in data
+    assert b'href="/base.css"' in data and b'href="/app"' in data and "style-src 'self'" in headers["Content-Security-Policy"]
     assert _raw(base, "GET", "/nothing-here")[0] == 404 and _raw(base, "GET", "/app/")[2]["Location"] == "/app"
     assert _raw(base, "GET", "/api/health")[2]["Server"] == "OneKnock/0.1.0"          # not which Python runs it
     # several MCP messages in one request, as the 2025-03-26 protocol allows

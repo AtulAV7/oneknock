@@ -8,7 +8,8 @@ avoid contacting the same person twice. Read [README.md](README.md) first, then 
 - Tests: `python3 -m pytest -q` (standard library plus pytest; no install step)
 - Run: `PYTHONPATH=src python3 -m oneknock.cli serve`, then <http://127.0.0.1:8787>
 - One test: `python3 -m pytest tests/test_registry.py::test_name`
-- The dashboard is plain JavaScript with no build step: `node --check src/oneknock/web/app.js`
+- The dashboard is plain JavaScript with no build step: `node --check src/oneknock/web/app.js`. No inline script or
+  style: the server's policy blocks them. How the pages are drawn is in [docs/design.md](docs/design.md)
 
 ## Rules
 

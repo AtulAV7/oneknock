@@ -53,6 +53,8 @@ WEB = Path(__file__).parent / "web"
 STATIC = {"/": ("index.html", "text/html; charset=utf-8"), "/app": ("index.html", "text/html; charset=utf-8"),
           "/app.js": ("app.js", "text/javascript; charset=utf-8"),
           "/style.css": ("style.css", "text/css; charset=utf-8"), "/logo.svg": ("logo.svg", "image/svg+xml"),
+          "/base.css": ("base.css", "text/css; charset=utf-8"), "/scene.js": ("scene.js", "text/javascript; charset=utf-8"),
+          "/door.js": ("door.js", "text/javascript; charset=utf-8"), "/doorstep.woff2": ("doorstep.woff2", "font/woff2"),
           "/favicon.svg": ("logo.svg", "image/svg+xml")}
 HOME = {"/": ("home.html", "text/html; charset=utf-8"), "/home.css": ("home.css", "text/css; charset=utf-8"),
         "/home.js": ("home.js", "text/javascript; charset=utf-8"), "/privacy": ("privacy.html", "text/html; charset=utf-8"),
@@ -530,9 +532,10 @@ class Handler(BaseHTTPRequestHandler):
         if not u.path.startswith("/api/"):
             if "text/html" in (self.headers.get("Accept") or ""):       # a person followed a link, not a program
                 home = "/" if self.server.hosted else "/app"
-                page = ("<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>Not found: OneKnock</title>"
-                        "<link rel=\"stylesheet\" href=\"/style.css\"><section class=\"card door\"><h2>There is "
-                        f"nothing at this address</h2><p class=\"sub\"><a href=\"{home}\">Go to OneKnock</a></p></section>")
+                page = ("<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, "
+                        "initial-scale=1\"><title>Not found: OneKnock</title><link rel=\"stylesheet\" href=\"/base.css\"><body class=\"lost\">"
+                        "<main><h1>There is nothing at this address</h1><p>The link may be old, or missing a piece.</p>"
+                        f"<a class=\"btn plate\" href=\"{home}\">Go to OneKnock</a></main>")
                 return self._send(404, page.encode(), "text/html; charset=utf-8", {"Content-Security-Policy": CSP})
             raise Http(404, "not found")
         if acc and u.path == "/api/me":

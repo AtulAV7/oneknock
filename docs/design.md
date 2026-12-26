@@ -143,6 +143,26 @@ proxy headers.
 The server refuses to bind beyond loopback without operators and `--behind-tls`. The client refuses to send a token
 over plain `http://` to another machine. In loopback mode the server rejects foreign `Host` and `Origin` headers.
 
+## How the pages are drawn
+
+No build step and nothing from anywhere else: plain JavaScript, plain CSS and one font file, all served by the same
+server under a policy that allows nothing inline and no other site.
+
+- `door.js` draws doors with WebGL2. The shape of a door is worked out once, into pictures of its depth, its surfaces and
+  how much light reaches each part. After that a frame only has to light them, so a wall of a hundred doors costs about
+  what one does. It stops drawing when nothing moves, when the tab is hidden and when the doors are out of sight. It draws
+  as sharply as the screen shows, up to a 4K picture, and while things move on a machine that can't keep up it draws a
+  smaller one. It also makes the sound of the knocker, from noise and a few tones: there is no recording.
+- `scene.js` is the evening street behind the dashboard. It decides nothing. It watches what `app.js` writes on the page
+  and has the doors show the same, so an answer reads the same with the picture and without it.
+- `home.js` is the public front page. Its numbers are counted from a small simulation as it runs, in the browser, and it
+  asks the server for nothing but how sign-up and payment stand.
+- `base.css` has the paints, the brass and the typeface. `doorstep.woff2` is OneKnock's own typeface, drawn by
+  `design/doorstep.py`.
+
+Where there is no WebGL2, or `door.js` didn't arrive, the doors are painted with CSS, and everything works. For somebody who has asked their system for
+less motion, lights change and nothing swings. Every answer is written in words as well as shown in light.
+
 ## Data kept
 
 A list (one file without sign-in, one file per project with it):

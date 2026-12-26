@@ -73,13 +73,17 @@ list. Agents get their own token under **People and agents**. To send real email
 
 ## On the dashboard
 
+Everybody in the list has a door, and the form you ask with is on yours. A granted claim opens it. If they are taken, it
+stays shut and the light over it turns red.
+
 - **Claim** or **Just check** a person, with everything you know about them.
 - In the list: **Mark sent**, **Release**, and **Said stop** for somebody who asked not to be contacted.
   **Undo sent** shows for fifteen minutes after a Mark sent, for the wrong row; after that a recorded message stays.
   A claim of yours that ran out can be taken up again with **Claim again**.
 - **Import a CSV** of past outreach, with a preview before anything is saved. For an hour afterwards the same
   dialog lists the import with **Take back**, for the wrong file or a file that was read the wrong way.
-- **Download this list as a CSV** and **Recent activity** are under the list.
+- **Download the whole list as a CSV**, **Recent activity** and the sound of the knocker (off until you turn it on) are
+  under the list.
 - A project's owner adds and removes people, can release a teammate's unused claim, and can make somebody else the
   owner.
 
@@ -94,7 +98,8 @@ list. Agents get their own token under **People and agents**. To send real email
 | `src/oneknock/client.py`, `cli.py` | The command line, a client of the server |
 | `src/oneknock/mcp_server.py` | Tools for Claude and other agents: served at `/mcp`, or run over stdio |
 | `src/oneknock/importer.py` | Reads a CSV of past outreach for a preview-first import |
-| `src/oneknock/web/` | The dashboard and the logo |
+| `src/oneknock/web/` | The dashboard, the public site and the logo. [How they are drawn](docs/design.md#how-the-pages-are-drawn) |
+| `design/` | The source of OneKnock's typeface. Only for changing the letters |
 | `deploy/` | systemd units, a Caddy route and the daily backup for a shared server |
 | `docs/` | [design](docs/design.md), [Claude setup](docs/claude.md), [shared deployment](docs/shared-deployment.md) |
 

@@ -99,7 +99,7 @@
       $("agree").hidden = !state.health.hosted;
       return enter();
     }
-    $("who").hidden = false; $("main").hidden = false;
+    $("who").hidden = false; screen("main");
     if (state.auth === "token") {
       $("who-label").textContent = "Your token";
       input.type = "password"; input.placeholder = "ok_…";
@@ -119,7 +119,7 @@
         if (e.status !== 401) { trouble(e); state.down = !e.status; enable(); refresh(); return; }
       }
     }
-    if (state.me) conn(state.auth === "token" ? "Signed in as " + state.me : "This machine only · " + state.me, "ok");
+    if (state.me) conn(state.auth === "token" ? "Signed in as " + state.me : "On this machine only, as " + state.me, "ok");
     else if (state.auth === "token") conn(typed ? "That token didn't work" : "Enter your operator token", "bad");
     else conn(typed ? "That name can't be used: 1 to 40 plain letters, digits, spaces, dots or dashes" : "Say who you are to start", "bad");
     enable();
@@ -128,7 +128,7 @@
 
   // ---- email sign-in, projects, people and agents (state.auth === "email")
   const SCREENS = ["signin", "first", "main"];
-  function screen(name) { for (const s of SCREENS) $(s).hidden = s !== name; }
+  function screen(name) { for (const s of SCREENS) $(s).hidden = s !== name; $("ask").hidden = name !== "main"; }      // the claim form is on the door, the list beside it
   const seen = () => { try { return JSON.parse(localStorage.getItem(SEEN) || "[]"); } catch { return []; } };
   const closeDialogs = () => { for (const d of document.querySelectorAll("dialog[open]")) d.close(); };
   async function enter(pick) {
@@ -172,7 +172,7 @@
     const listed = JSON.stringify(me.projects);         // drawn again only when it changed: an open menu is left alone
     if (listed !== state.listed) {
       state.listed = listed;
-      $("project").replaceChildren(...me.projects.map((p) => el("option", { value: p.id, text: p.name + (p.role === "owner" ? "" : " · run by " + p.owner) })),
+      $("project").replaceChildren(...me.projects.map((p) => el("option", { value: p.id, text: p.name + (p.role === "owner" ? "" : ", run by " + p.owner) })),
         el("option", { value: "", text: "New project…" }));
     }
     if (state.project) $("project").value = state.project.id;
@@ -281,7 +281,7 @@
 
   function clearRows(why) {
     state.sig = null; $("rows").replaceChildren(); $("more").hidden = true; $("double").hidden = true; say($("list-msg"), "");
-    for (const id of ["n-claimed", "n-sent", "n-dnc", "owners"]) $(id).textContent = "–";
+    for (const id of ["n-all", "n-mine", "n-claimed", "n-sent", "n-dnc", "owners"]) $(id).textContent = "–";
     $("empty").hidden = !why; $("empty").textContent = why || "";
   }
   function clearForm() {
@@ -445,8 +445,9 @@
       unread.length && "Not read: " + unread.slice(0, 15).join(", ") + (unread.length > 15 ? `, and ${unread.length - 15} more` : "") + ".",
       out.name_only && `${out.name_only} ${out.name_only === 1 ? "row has" : "rows have"} a name but no address or profile. A name never blocks anybody: a teammate claiming that person by their address would be told they are free.`].filter(Boolean).join(" "));
     const told = out.rows.filter((r) => ["conflict", "review", "invalid"].includes(r.outcome) || (r.notes && r.notes.length));
+    const spoken = (note) => note.replace(/^not usable and left out: (.+)$/, (_, keys) => "not usable, and left out: " + keys.split(", ").map((k) => FIELD[k] || k).join(", "));
     const line = (r) => el("li", {}, el("b", { text: "Line " + r.line + ": " }),
-      [["conflict", "review", "invalid"].includes(r.outcome) ? (r.reason || r.outcome) : "", ...(r.notes || [])].filter(Boolean).join("; "));
+      [["conflict", "review", "invalid"].includes(r.outcome) ? (r.reason || r.outcome) : "", ...(r.notes || []).map(spoken)].filter(Boolean).join("; "));
     $("import-lines").replaceChildren(...told.slice(0, 50).map(line),
       ...(told.length > 50 ? [el("li", { text: `… and ${told.length - 50} more lines like these.` })] : []));
     const people = n("imported") + n("updated");
@@ -496,11 +497,15 @@
 
   // ---- the list
   function describe(p) {
-    const hints = [...new Set(p.known_by.map((k) => k.hint || k.kind.replace("name_org", "name")))].join("  ·  ");
-    if (p.state === "do_not_contact") return { title: "Details erased", sub: "Record " + p.person_id + ": only fingerprints are kept", erased: true };
-    // the record's number is what Recent activity and a "possible match" call it by
-    return { title: p.label || hints || "Record " + p.person_id, sub: [p.label ? hints : "", "#" + p.person_id].filter(Boolean).join("  ·  ") };
+    const hints = [...new Set(p.known_by.map((k) => k.hint || k.kind.replace("name_org", "name")))].join(", ");
+    if (p.state === "do_not_contact") return { title: "Details erased", sub: "Only fingerprints are kept", erased: true };
+    return { title: p.label || hints || "Record " + p.person_id, sub: p.label ? hints : "" };
   }
+  // Everybody has a door of their own: always the same paint, with their record's number on it. That number is what
+  // Recent activity and a "possible match" call them by.
+  const paint = (id) => "p" + id % 12;
+  const door = (p) => el("i", { class: `mini ${p.state} ${paint(p.person_id)}${p.person_id > 9999 ? " long" : ""}`, text: String(p.person_id), title: "Record " + p.person_id });
+  const numbered = (text) => text.split(/(#\d+)/).map((t) => (/^#\d+$/.test(t) ? el("span", { class: "no " + paint(Number(t.slice(1))) }, el("span", { class: "sr", text: "#" }), t.slice(1)) : t));
   function when(p, long) {
     const year = (s) => (new Date(s).getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" });
     const fmt = (s) => new Date(s).toLocaleString(undefined, { day: "numeric", month: "short", ...year(s), hour: "2-digit", minute: "2-digit" });
@@ -569,7 +574,7 @@
     if (state.me && p.state !== "do_not_contact") acts.append(btn("quiet", "Said stop", "suppress"));
     const held = ["claimed", "sent", "expired"].includes(p.state) && p.owner;
     return el("tr", { class: mine && p.state !== "expired" ? "me" : "", role: "row", "data-id": String(p.person_id) },
-      el("td", { class: "person" + (d.erased ? " erased" : ""), role: "cell" }, el("b", { text: d.title }), d.sub ? el("small", { text: d.sub }) : null),
+      el("td", { class: "person" + (d.erased ? " erased" : ""), role: "cell" }, el("div", {}, door(p), el("span", {}, el("b", { text: d.title }), d.sub ? el("small", { text: d.sub }) : null))),
       el("td", { class: "status", role: "cell" }, el("span", { class: "pill " + p.state, text: STATE[p.state] || p.state })),
       el("td", { class: "held", role: "cell" }, held ? el("b", { text: p.owner === state.me ? "You" : p.owner, title: p.owner }) : null,
         held ? el("small", { text: "on " + (CHANNEL[p.channel] || p.channel) }) : null),
@@ -610,14 +615,15 @@
       $("empty").hidden = people.people.length > 0;
       $("empty").textContent = state.q ? "Nobody matches that search. A label is found by any part of it; an address, profile or handle only when typed in full." : state.filter === "all" ? "Nobody here yet." : "Nobody here.";
       $("more").hidden = people.people.length < LIMIT;
+      $("n-all").textContent = st.people; $("n-mine").textContent = st.mine === undefined ? "–" : st.mine;      // a server older than this page doesn't say
       $("n-claimed").textContent = st.states.claimed; $("n-sent").textContent = st.states.sent; $("n-dnc").textContent = st.states.do_not_contact;
       const names = Object.keys(st.owners).sort();
-      $("owners").replaceChildren(...(names.length ? names.map((n) => el("span", {}, el("strong", { text: n }), el("i", { text: `  ${st.owners[n].claimed} claimed · ${st.owners[n].sent} contacted` }))) : [el("i", { text: "No claims yet" })]));
+      $("owners").replaceChildren(...(names.length ? names.map((n) => el("span", {}, el("strong", { text: n }), el("i", { text: `: ${st.owners[n].claimed} claimed, ${st.owners[n].sent} contacted` }))) : [el("i", { text: "No claims yet" })]));
       // Seen up to which one, not how many: one that was taken back with its import must not hide the next.
       state.doubles = st.double_last || 0;
       $("double").hidden = !(state.doubles > Number(localStorage.getItem(DOUBLES + (here() || "list")) || 0));
       $("double-text").textContent = st.double_holds ? `${st.double_holds === 1 ? "Once" : st.double_holds + " times"}, two people had each been told yes before the registry learned they meant one person. ` : "";
-      conn(state.auth === "email" ? "Signed in" : state.auth === "token" ? "Signed in as " + state.me : "This machine only · " + state.me, "ok");
+      conn(state.auth === "email" ? "Signed in" : state.auth === "token" ? "Signed in as " + state.me : "On this machine only, as " + state.me, "ok");
     } catch (e) {
       if (turn !== state.turn) return;
       if (state.auth === "email" && e.status === 401) enter();                  // signed out
@@ -670,7 +676,7 @@
     }[e.action] || e.action + " " + n;
     const at = new Date(e.at).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
     const who = e.actor === state.me ? "You" : e.actor || "Somebody";
-    return el("li", { class: e.action === "double_hold" ? "flag" : "" }, el("b", { text: at + "  " }), e.action === "double_hold" ? what.charAt(0).toUpperCase() + what.slice(1) : who + " " + what);
+    return el("li", { class: e.action === "double_hold" ? "flag" : "" }, el("b", { text: at + "  " }), ...numbered(e.action === "double_hold" ? what.charAt(0).toUpperCase() + what.slice(1) : who + " " + what));
   }
   async function activity(only) {
     try {
@@ -725,7 +731,7 @@
     const d = describe(m), who = m.owner === state.me ? "you" : m.owner;
     const what = m.state === "do_not_contact" ? "do not contact" : m.state === "expired" ? `claimed by ${who}, and the claim ran out ${when(m, true).replace("ran out ", "on ")}`
       : `${m.state === "sent" ? "contacted" : "claimed"} by ${who} on ${CHANNEL[m.channel] || m.channel}`;
-    return `#${m.person_id}  ${d.title}: ${what}`;
+    return `#${m.person_id} ${d.title}: ${what}`;
   }
   function form() {
     const f = new FormData($("knock")), ids = {};
@@ -735,7 +741,7 @@
   // Who a question was about, in the asker's own words: every answer starts with it, so an answer still on screen
   // while the next person is typed in can't be taken for theirs.
   const about = (f) => f.identifiers.email || f.identifiers.linkedin || f.identifiers.x || [f.identifiers.name, f.identifiers.org].filter(Boolean).join(", ");
-  const FIELD = { email: "the email address", linkedin: "the LinkedIn profile", x: "the X handle", "name+org": "the name (it needs an organisation with it)" };
+  const FIELD = { email: "the email address", linkedin: "the LinkedIn profile", x: "the X handle", "name+org": "the name (to match on, it takes a first and last name and an organisation)" };
   const ignored = (out) => (out.ignored && out.ignored.length ? ` Not usable, and left out: ${out.ignored.map((k) => FIELD[k] || k).join(", ")}.` : "");
   // An empty form is not sent. It used to wipe the answer still on screen ("Granted") with an error about nothing.
   function filled(f) {
@@ -780,7 +786,7 @@
       else if (out.outcome === "taken") show("stop", "Taken. Don't contact them.", `${who}: ${p.owner} ${p.state === "sent" ? "contacted" : "claimed"} them${on(p.channel)}${p.state === "sent" ? " (" + when(p, true) + ")" : ""}.`, notes);
       else if (out.outcome === "do_not_contact") show("stop", "Do not contact", `${who} asked not to be contacted.`, notes);
       else if (out.outcome === "possible_match") {
-        const list = el("ul", {}, ...out.matches.map((m) => el("li", {}, matchLine(m),
+        const list = el("ul", {}, ...out.matches.map((m) => el("li", {}, el("span", {}, ...numbered(matchLine(m))),
           el("div", { class: "row" }, el("button", { class: "ghost", type: "button", text: "Same person", "aria-label": "Same person as record " + m.person_id, onclick: () => claim({ same_as: m.person_id }, f) })))));
         show("ask", "Possible match. Nothing reserved yet.", `Someone who looks like ${who} is already in the registry, but nothing proves it's them. Look, then decide:`, [list,
           el("div", { class: "row" }, el("button", { class: "ghost", type: "button", text: "None of these: a different person", onclick: () => claim({ override_weak: true }, f) }))]);
@@ -798,7 +804,7 @@
       const out = await api("/api/check", { identifiers: f.identifiers }, { project });
       if (!current()) return;
       const who = about(f);
-      const lines = out.matches.filter((m) => m.state !== "free").map((m) => el("li", { text: matchLine(m) }));
+      const lines = out.matches.filter((m) => m.state !== "free").map((m) => el("li", {}, el("span", {}, ...numbered(matchLine(m)))));
       const list = lines.length ? [el("ul", {}, ...lines)] : [];
       const note = " Checking reserves nothing: press Claim before you contact them." + ignored(out);
       // A claim that ran out leaves the person free, but not unknown: somebody meant to write to them.

@@ -14,7 +14,7 @@ from oneknock.client import Client, ClientError
 from oneknock.registry import Invalid
 from oneknock.server import make_server
 from test_mcp_and_cli import SRC
-from test_server import _raw
+from test_server import _raw, loaded_by
 
 ALICE, BOB, EVE = "alice@example.org", "bob@example.org", "eve@example.org"
 WHO = {"email": "asha.rao@example.org", "linkedin": "in/asha-rao-example"}
@@ -287,6 +287,14 @@ def test_a_hosted_server_has_a_front_page_and_the_dashboard_behind_it(hosted, si
         assert page(hosted, path)[0] == 200
         assert page(site, path)[0] == 404                 # somebody else's server doesn't show our site or our terms
     assert b'id="signin"' in page(site, "/")[1]
+    look = {"/base.css", "/doorstep.woff2", "/favicon.svg"}
+    for path, more in (("/", {"/home.css", "/home.js", "/door.js"}), ("/privacy", {"/home.css"}), ("/terms", {"/home.css"}),
+                       ("/app", {"/style.css", "/door.js", "/scene.js", "/app.js"})):
+        assert loaded_by(hosted.base, path) == {path} | look | more
+        for link in re.findall(rb'<a\b[^>]*?\shref="(/[^"#]*)"', page(hosted, path)[1]):
+            assert page(hosted, link.decode())[0] == 200, (path, link)
+    lost = _raw(hosted.base, "GET", "/nothing-here", headers={"Accept": "text/html"})
+    assert lost[0] == 404 and b'href="/">Go to OneKnock' in lost[1]             # to the front page, not into the list
     health = json.loads(page(hosted, "/api/health")[1])
     assert health["signup"] == "open" and health["checkout"] == "https://pay.example/team"
     assert "checkout" not in json.loads(page(site, "/api/health")[1])
