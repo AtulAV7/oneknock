@@ -480,3 +480,25 @@ def test_a_date_that_can_only_be_read_one_way_is_read_that_way_whatever_the_rest
     # a number in a column of yes and no is not a day number
     rows, skipped, _ = _parse("email,sent\na@example.org,1\nb@example.org,0\n", default_channel="email")
     assert len(rows) == 1 and rows[0]["sent_at"] is None and len(skipped) == 1
+
+
+def test_a_workbook_or_another_file_picked_by_mistake_is_named_for_what_it_is(tmp_path):
+    """Read as text, a database file gave sixty rows that looked like people."""
+    import sqlite3
+    import zipfile
+    book = tmp_path / "list.xlsx"
+    with zipfile.ZipFile(book, "w") as z:
+        z.writestr("xl/worksheets/sheet1.xml", "<row><c>email</c></row><row><c>a@example.org</c></row>")
+    db = tmp_path / "list.db"
+    c = sqlite3.connect(db)
+    c.execute("CREATE TABLE people(email TEXT, name TEXT)")
+    c.executemany("INSERT INTO people VALUES (?, ?)", [(f"p{i}@example.org", "email,name") for i in range(50)])
+    c.commit(), c.close()
+    noise = tmp_path / "noise.bin"
+    noise.write_bytes(b"email,name\n" + bytes(range(1, 32)) * 40)
+    for path, words in ((book, "workbook"), (db, "database file"), (noise, "isn't text")):
+        with pytest.raises(ValueError, match=words) as e:
+            read_csv(str(path), "email", "alice")
+        assert "then CSV" in str(e.value)
+    with pytest.raises(ValueError, match="a PDF"):
+        _parse("%PDF-1.7 email,name")

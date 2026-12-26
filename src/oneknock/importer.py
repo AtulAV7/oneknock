@@ -97,9 +97,28 @@ _DMY_NAME = re.compile(r"\b(\d{1,2})[ -]([A-Za-z]{3,9})\.?,?[ -](\d{4})\b")
 _MDY_NAME = re.compile(r"\b([A-Za-z]{3,9})\.? (\d{1,2}),? (\d{4})\b")
 
 
+_NOT_CSV = ((b"PK\x03\x04", "a spreadsheet workbook (or a zip file)"), (b"\xd0\xcf\x11\xe0", "an older Excel workbook"),
+            (b"SQLite format 3", "a database file"), (b"%PDF", "a PDF"))
+_SAVE_AS = "In the spreadsheet choose Download or Save as, then CSV, and pick that file"
+
+
 def decode(data: bytes) -> str:
     """The text of a CSV file as a spreadsheet saved it. UTF-8 is tried before the Windows code page because text
-    in that code page is almost never valid UTF-8, while the reverse would turn every accent into two wrong letters."""
+    in that code page is almost never valid UTF-8, while the reverse would turn every accent into two wrong letters.
+
+    A workbook picked by mistake is said to be one. Read as text, its bytes can hold a line that looks like a
+    header and rows that look like people."""
+    for starts, what in _NOT_CSV:
+        if data.startswith(starts):
+            raise ValueError(f"this is {what}, not a CSV. {_SAVE_AS}")
+    text = _decode(data)
+    sample = text[:4000]
+    if sum(ch < " " and ch not in "\t\r\n" for ch in sample) > len(sample) // 50:
+        raise ValueError(f"this file isn't text, so it can't be a CSV. {_SAVE_AS}")
+    return text
+
+
+def _decode(data: bytes) -> str:
     if data[:2] in (b"\xff\xfe", b"\xfe\xff"):
         return data.decode("utf-16", errors="replace")
     if b"\x00" in data[:400]:                      # UTF-16 without its mark
