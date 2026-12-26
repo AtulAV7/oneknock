@@ -92,9 +92,12 @@ _SENT = re.compile(r"\b(?:" + _VERB[3:-1] + r"|resent|re-sent|replied|responded|
                    r"opened|clicked|interested|accepted|in conversation|(?:reply|response|answer) received|"
                    r"(?:received|got) (?:a |an )?(?:reply|response|answer)|no (?:reply|response|answer)|"
                    r"awaiting (?:reply|response))\b", re.I)
-_ENDS_NO = re.compile(r"[:=?\-\u2013\u2014(]\s*(?:no|n|false|not yet|none|0)\s*\)?\s*$", re.I)       # "Sent: no"
-_ENDS_YES = re.compile(r"[:=?\-\u2013\u2014(]\s*(?:yes|y|true|1)\s*\)?\s*$", re.I)
-_ADDRESS = re.compile(r"[^@\s,;<>()\"']+@[^@\s,;<>()\"']+\.[^@\s,;<>()\"'.]+")
+# These patterns meet whatever somebody uploads, and while one is being matched nothing else in the server runs. Each
+# must take time in proportion to the text: no two repeats of one kind side by side, and _ADDRESS starts only where a
+# word starts. (Tried from every letter, 50 KB without an @ in it took minutes.)
+_ENDS_NO = re.compile(r"[:=?\-\u2013\u2014(]\s*(?:no|n|false|not yet|none|0)\s*\)?$", re.I)       # "Sent: no"
+_ENDS_YES = re.compile(r"[:=?\-\u2013\u2014(]\s*(?:yes|y|true|1)\s*\)?$", re.I)
+_ADDRESS = re.compile(r"(?<![^@\s,;<>()\"'])[^@\s,;<>()\"']{1,64}@[^@\s,;<>()\"']+\.[^@\s,;<>()\"'.]+")
 _PROFILE = re.compile(r"linkedin\.com/(?:in|pub)/[^/\s?#]+|^/?in/[^/\s?#]+/?$", re.I)
 _AT_HANDLE = re.compile(r"^@\w{1,15}$")
 _BARE_HANDLE = re.compile(r"^\w{2,15}$")
@@ -106,6 +109,10 @@ _DATE = re.compile(r"\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?(?:
 _ZONE = re.compile(r" ?([+-]\d{2}):?(\d{2})$")
 _SERIAL = re.compile(r"\d{5}(?:\.\d+)?")        # a date as a spreadsheet counts it: days since the end of 1899
 _X_LINK = re.compile(r"(?:^|[/.@])(?:x|twitter)\.com/", re.I)
+
+
+MAX_COLUMNS = 2000      # more than any tool exports; each is compared with every name we know
+MAX_ALIKE = 20          # columns of one kind that are read: twenty for email addresses is already a strange file
 
 
 def _key(header: str) -> str:
@@ -292,7 +299,7 @@ def _table(text: str):
             continue
         readings.append((rows, delimiter))
         for i, cells in enumerate(rows[:20]):
-            roles = [_role(_key(h)) if h.strip() else None for h in cells]
+            roles = [_role(_key(h)) if h.strip() else None for h in cells[:MAX_COLUMNS]]
             score = sum(r is not None for r in roles)
             if any(r in ("email", "linkedin", "x", "link", "name", "first") for r in roles) and (
                     best is None or score > best[0]):
@@ -350,14 +357,21 @@ def parse_csv(data: bytes, default_channel: str | None = None, default_owner: st
         raise ValueError("the file is empty")
     table, header, roles = _table(text)
     names = [h.strip() for h in table[header]]
+    if len(names) > MAX_COLUMNS:
+        raise ValueError(f"this file has {len(names)} columns, and the importer reads files of up to {MAX_COLUMNS}. "
+                         "Keep the ones that say who was contacted and when, and import that")
     lines = [(n, [c.strip() for c in cells]) for n, cells in enumerate(table[header + 1:], header + 2)]
-    column = lambda i: [cells[i] for _, cells in lines if i < len(cells) and cells[i]]        # noqa: E731
+    columns: list[list[str]] = [[] for _ in names]              # what stands in each, gathered in one pass
+    for _, cells in lines:
+        for held, c in zip(columns, cells):
+            if c:
+                held.append(c)
     also = frozenset(w.strip().lower() for w in sent_words if isinstance(w, str) and w.strip())
 
     # ---- what each column really holds. A name is a claim; the cells settle it.
     bare_x = set()
     for i, role in enumerate(roles):
-        filled = column(i)
+        filled = columns[i]
         share = lambda test: sum(bool(test(c)) for c in filled) * 2 >= len(filled) > 0        # noqa: E731
         about = lambda c: _said(c, None, also)[0] in ("yes", "no", "stop")                    # noqa: E731
         if role == "email" and not any(_ADDRESS.search(c) for c in filled):
@@ -391,6 +405,10 @@ def parse_csv(data: bytes, default_channel: str | None = None, default_owner: st
     keys = [_key(n) for n in names]
     order = lambda i: (_EMAIL_NAMES.index(keys[i]) if keys[i] in _EMAIL_NAMES else len(_EMAIL_NAMES), i)   # noqa: E731
     cols = {role: sorted((i for i, r in enumerate(roles) if r == role), key=order) for role in set(roles) if role}
+    for role, those in cols.items():
+        for i in those[MAX_ALIKE:]:
+            roles[i] = None             # and the report says they were not read
+        del those[MAX_ALIKE:]
     if report is not None:
         report["columns"] = [{"name": n, "read": _READS.get(roles[i])} for i, n in enumerate(names) if n]
 
@@ -468,7 +486,8 @@ def parse_csv(data: bytes, default_channel: str | None = None, default_owner: st
         found = []
         for i in cols.get("email", ()):
             if i < len(r) and r[i]:
-                found += [a for a in _ADDRESS.findall(r[i]) if a.lower() not in [f.lower() for f in found]] or (
+                have = {f.lower() for f in found}
+                found += [a for a in dict.fromkeys(_ADDRESS.findall(r[i])) if a.lower() not in have][:6] or (
                     [r[i]] if not found and keys[i] in _EMAIL_NAMES[:6] else [])     # not an address: the row says so
         profile = next((r[i] for i in cols.get("linkedin", ()) if i < len(r) and _PROFILE.search(r[i])), "")
         handle = next((h for i in cols.get("x", ()) if i < len(r) for h in [_x_cell(r[i], i in bare_x)] if h), "")

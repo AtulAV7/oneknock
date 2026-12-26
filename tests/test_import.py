@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from oneknock.importer import read_csv
+from oneknock.importer import parse_csv, read_csv
 
 FX = Path(__file__).parent / "fixtures"
 
@@ -690,3 +690,32 @@ def test_an_opt_out_row_does_everything_stop_does(reg):
                                      "same_as": "9" * 23}, {"identifiers": {"email": "y@example.org"}, "owner": "alice",
                                                             "channel": "email"}], apply=True)
     assert out["summary"] == {"invalid": 1, "imported": 1}
+
+
+@pytest.mark.parametrize("text", [
+    "i\u00a6\u0161" * 5_300,                                                          # 16 KB that isn't a CSV, and no @ in it
+    "Email,Notes\na@example.org," + "k" * 16_000 + "\n",                              # one long word in a cell
+    "Email,Status\na@example.org,\"-no" + " " * 60_000 + "x\"\n",
+    ",".join(["email"] * 1_900) + "\n" + "a@example.org\n" * 20_000,
+    "Email,Email 2,Email 3\n" + ",".join('"' + " ".join(f"{k}{i}@example.org" for i in range(6_000)) + '"' for k in "pqr"),
+], ids=["nonsense", "long-word", "spaces", "columns", "addresses"])
+def test_no_file_can_hold_the_server_up(text):
+    """50 KB with no @ in it took over a minute to refuse, and while one pattern is being matched nobody else is
+    served. What reading a file costs must grow with its size and no faster."""
+    import contextlib
+    import time
+    began = time.perf_counter()
+    with contextlib.suppress(ValueError):
+        parse_csv(text.encode(), "email", tally={}, report={})
+    assert time.perf_counter() - began < 5
+
+
+def test_a_file_with_very_many_columns_says_so_and_only_so_many_of_a_kind_are_read():
+    with pytest.raises(ValueError, match="2001 columns"):
+        parse_csv(("email," + ",".join(f"c{i}" for i in range(2_000)) + "\na@example.org\n").encode(), "email")
+    names = [f"Email {i}" for i in range(1, 26)]
+    report: dict = {}
+    rows, _ = parse_csv((",".join(names) + "\n" + ",".join(f"p{i}@example.org" for i in range(1, 26)) + "\n").encode(),
+                        "email", report=report)
+    assert rows[0]["identifiers"]["email"] == "p1@example.org" and len(rows[0]["also"]) == 5
+    assert [c["read"] for c in report["columns"]] == ["an email address"] * 20 + [None] * 5       # and it says so
