@@ -574,3 +574,38 @@ def test_a_client_that_hangs_up_leaves_no_traceback_in_the_log(served, capsys):
     time.sleep(0.5)
     assert _raw(base, "GET", "/api/health")[0] == 200
     assert "Traceback" not in capsys.readouterr().err
+
+
+def test_a_request_that_drips_in_is_cut_off_however_steadily_it_drips(served, monkeypatch):
+    """A socket timeout measures silence. One byte every fraction of a second is never silent, so a request could be
+    kept arriving for as long as its sender liked, and a few hundred such senders were every connection there is."""
+    import socket
+    import time
+    import oneknock.server as srv
+    base, reg = served
+    monkeypatch.setattr(srv, "READ_SECONDS", 0.6)
+    u = urlparse(base)
+    head = (b"POST /api/claim HTTP/1.1\r\nHost: " + u.netloc.encode() + b"\r\nX-OneKnock-Operator: alice\r\n"
+            b"Content-Type: application/json\r\n")
+    body = json.dumps({"identifiers": {"email": "slow@example.org"}, "channel": "email", "label": "x" * 200}).encode()
+    for start, rest in ((head + b"Content-Length: %d\r\n\r\n" % len(body), body),          # the body, a byte at a time
+                        (b"GET /api/health HTTP/1.1\r\nHost: " + u.netloc.encode() + b"\r\n", b"X-Pad: " + b"a" * 200)):
+        began, cut = time.monotonic(), None
+        with socket.create_connection((u.hostname, u.port), timeout=5) as s:
+            s.sendall(start)
+            try:
+                for i in range(len(rest)):
+                    s.sendall(rest[i:i + 1])
+                    time.sleep(0.1)                      # never quiet for as long as the timeout
+                    if time.monotonic() - began > 6:
+                        break
+            except OSError:
+                cut = time.monotonic() - began
+            if cut is None:                             # some systems let the writes through and only show it on a read
+                s.settimeout(1)
+                try:
+                    cut = time.monotonic() - began if s.recv(65536) == b"" or True else None
+                except OSError:
+                    cut = time.monotonic() - began
+        assert cut is not None and cut < 5, cut         # not the twenty seconds the whole drip would have taken
+    assert reg.stats()["people"] == 0 and _raw(base, "GET", "/api/health")[0] == 200

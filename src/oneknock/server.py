@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import contextlib
 import csv
 import hashlib
 import io
@@ -29,6 +30,7 @@ import ipaddress
 import json
 import re
 import secrets
+import socket
 import sys
 import threading
 import time
@@ -59,6 +61,7 @@ MAX_ROWS = 5000             # in one import request; the write lock is held for 
 MAX_IMPORTS = 2             # at once, in the whole server: each holds a file's worth of rows in memory
 MAX_CONNECTIONS = 512       # open at once; beyond that a connection is told 503 and closed, not queued for a thread
 READ_SECONDS = 20           # for a request's headers, and for its body, to arrive once it has begun
+MIN_RATE = 16 * 1024        # bytes a second: how slowly a body may arrive, on top of that
 MAIL_TROUBLE = 900          # seconds a failed email keeps /api/health saying that mail is failing
 ASK = "-ask"                # added to the session cookie's name: the cookie that marks a browser while it signs in
 POST_ONLY = {"/api/check", "/api/claim", "/api/sent", "/api/unsend", "/api/renew", "/api/release", "/api/suppress",
@@ -97,6 +100,41 @@ def _netloc_of(origin: str) -> str:
 _BUSY_BODY = b'{"error": "the server is busy; try again soon"}'
 _BUSY = (b"HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nContent-Length: %d\r\n"
          b"Retry-After: 5\r\nConnection: close\r\n\r\n" % len(_BUSY_BODY)) + _BUSY_BODY
+
+
+class _Deadlines:
+    """Connections with something to finish by a certain time.
+
+    A socket's own timeout measures silence, and a sender who lets one byte through every few seconds is never
+    silent: a request could be kept arriving for days, and a few hundred of those are every connection the server
+    has. So each read of a request is given a time to be over, and one thread looks twice a second and shuts down
+    what has run past it. The handler then sees the request end early, and answers nothing."""
+
+    def __init__(self):
+        self._lock, self._until, self._stop = threading.Lock(), {}, threading.Event()
+        threading.Thread(target=self._watch, daemon=True).start()
+
+    def give(self, sock, seconds: float) -> None:
+        with self._lock:
+            self._until[sock] = time.monotonic() + seconds
+
+    def done(self, sock) -> None:
+        with self._lock:
+            self._until.pop(sock, None)
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    def _watch(self) -> None:
+        while not self._stop.wait(0.5):
+            now = time.monotonic()
+            with self._lock:
+                late = [s for s, t in self._until.items() if t < now]
+                for s in late:
+                    del self._until[s]
+            for s in late:
+                with contextlib.suppress(OSError):
+                    s.shutdown(socket.SHUT_RDWR)
 
 
 def _cell(value) -> str:
@@ -154,9 +192,11 @@ class Handler(BaseHTTPRequestHandler):
         """Once a request has begun, the rest of its headers must follow promptly: a connection that trickles them
         in holds a thread, and a few hundred of those hold the whole server."""
         self.connection.settimeout(READ_SECONDS)
+        self.server.deadlines.give(self.connection, READ_SECONDS)
         try:
             return super().parse_request()
         finally:
+            self.server.deadlines.done(self.connection)
             self.connection.settimeout(self.timeout)
 
     # ---- helpers
@@ -187,6 +227,7 @@ class Handler(BaseHTTPRequestHandler):
             return False
         left = int(length)
         self.connection.settimeout(READ_SECONDS)
+        self.server.deadlines.give(self.connection, READ_SECONDS + left / MIN_RATE)
         try:
             while left:
                 chunk = self.rfile.read(min(left, 65536))
@@ -196,6 +237,7 @@ class Handler(BaseHTTPRequestHandler):
         except OSError:
             return False
         finally:
+            self.server.deadlines.done(self.connection)
             self.connection.settimeout(self.timeout)
         self._body_read = True
         return True
@@ -315,10 +357,12 @@ class Handler(BaseHTTPRequestHandler):
             raise Http(411, "send a Content-Length")
         if len(length) > 12 or int(length) > limit:
             raise Http(413, "too large")
-        self.connection.settimeout(READ_SECONDS)        # a body that never arrives must not hold a thread for ever
+        self.connection.settimeout(READ_SECONDS)        # a body that never arrives must not hold a thread for ever,
+        self.server.deadlines.give(self.connection, READ_SECONDS + int(length) / MIN_RATE)     # nor one that drips in
         try:
             raw = self.rfile.read(int(length))
         finally:
+            self.server.deadlines.done(self.connection)
             self.connection.settimeout(self.timeout)
         self._body_read = True
         if len(raw) < int(length):
@@ -643,6 +687,10 @@ class Server(ThreadingHTTPServer):
         finally:
             self.slots.release()
 
+    def server_close(self):
+        self.deadlines.stop()
+        super().server_close()
+
     def handle_error(self, request, client_address):
         """A client that hangs up or goes quiet is not an error of ours: no traceback in the log for each one."""
         if not isinstance(sys.exc_info()[1], (ConnectionError, TimeoutError)):
@@ -697,6 +745,7 @@ def make_server(registry: Registry | None, host: str = "127.0.0.1", port: int = 
     httpd.accounts, httpd.mailer = accounts, mailer or console_mailer
     httpd.public_url = (public_url or f"http://{host}:{httpd.server_address[1]}").rstrip("/")
     httpd.slots, httpd.imports = threading.BoundedSemaphore(MAX_CONNECTIONS), threading.BoundedSemaphore(MAX_IMPORTS)
+    httpd.deadlines = _Deadlines()
     httpd.hosted, httpd.checkout, httpd.repo = hosted and bool(accounts), checkout, repo
     httpd.app_url = httpd.public_url + ("/app" if httpd.hosted else "")
     httpd.cookie = "__Host-oneknock" if shared else "oneknock"      # the prefix needs https, which a local trial lacks
