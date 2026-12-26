@@ -25,6 +25,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from . import __version__
+from .mcp_server import handle as mcp_handle
 from .registry import DEFAULT_TTL_HOURS, Invalid, Registry, clean_owner
 
 WEB = Path(__file__).parent / "web"
@@ -33,7 +34,7 @@ STATIC = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js",
           "/favicon.svg": ("logo.svg", "image/svg+xml")}
 MAX_BODY = 2 * 1024 * 1024
 PROXY_HEADERS = ("X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "Forwarded", "Via", "X-Real-IP")
-REFUSALS = {"taken", "possible_match", "do_not_contact", "not_yours", "already_sent"}
+REFUSALS = {"taken", "already_contacted", "possible_match", "do_not_contact", "not_yours", "already_sent"}
 CSP = "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; frame-ancestors 'none'"
 
 
@@ -44,6 +45,34 @@ def is_loopback(host: str) -> bool:
         return ipaddress.ip_address(host).is_loopback
     except ValueError:
         return False
+
+
+class Direct:
+    """What the MCP tools need from a client, answered in this process for one authenticated operator."""
+
+    def __init__(self, reg: Registry, me: str):
+        self.reg, self.operator = reg, me
+
+    def me(self):
+        return {"operator": self.operator}
+
+    def check(self, ids):
+        return self.reg.check(ids, viewer=self.operator)
+
+    def claim(self, ids, channel, label=None, override_weak=False, ttl_hours=None, same_as=None):
+        return self.reg.claim(self.operator, ids, channel, label, override_weak, ttl_hours or DEFAULT_TTL_HOURS, same_as)
+
+    def sent(self, person_id=None, ids=None, channel=None, note=None):
+        return self.reg.sent(self.operator, person_id, ids, channel, note)
+
+    def release(self, person_id=None, ids=None):
+        return self.reg.release(self.operator, person_id, ids)
+
+    def suppress(self, person_id=None, ids=None):
+        return self.reg.suppress(self.operator, person_id, ids)
+
+    def people(self, **filters):
+        return self.reg.people(**filters)
 
 
 class Http(Exception):
@@ -154,6 +183,8 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/health":       # no auth: tells a client which mode it is talking to, nothing else
             return self._json(200, {"ok": True, "name": "oneknock", "version": __version__,
                                     "auth": "token" if self.server.token_mode() else "open"})
+        if u.path == "/mcp":              # the spec's answer from a server that never pushes a stream
+            return self._send(405, b"", "application/json", {"Allow": "POST"})
         if not u.path.startswith("/api/"):
             raise Http(404, "not found")
         me = self._operator()
@@ -174,6 +205,9 @@ class Handler(BaseHTTPRequestHandler):
         reg: Registry = self.server.registry
         me = self._operator()
         b = self._body()
+        if path == "/mcp":                # MCP Streamable HTTP, without sessions: one JSON answer per message
+            reply = mcp_handle(lambda: Direct(reg, me), b)
+            return self._send(202, b"", "application/json") if reply is None else self._json(200, reply)
         if path == "/api/check":
             return self._json(200, reg.check(b.get("identifiers") or {}, viewer=me))
         if path == "/api/claim":

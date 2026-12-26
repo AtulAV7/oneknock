@@ -31,7 +31,8 @@ One person, one knock. A person is *held* by an operator from the moment a claim
 - `claimed`: reserved, not yet contacted. Expires after 72 hours (configurable per claim) so a forgotten
   reservation doesn't block the person forever. The holder can still record a send after expiry if nobody else
   has taken the person.
-- `sent`: contacted. Never expires.
+- `sent`: contacted. Never expires. The holder's own next claim answers `already_contacted`, a refusal, because
+  several sessions can share one operator. A follow-up needs no new claim: it is recorded with `sent`.
 
 While a person is held, every other operator's claim is refused on every channel. `sent` is only accepted from the
 holder, so there is no way to record a message without having claimed first. `do not contact` blocks everyone
@@ -100,7 +101,8 @@ data in most privacy laws; how long to keep them is a decision for the team, not
 
 ## Not built
 
-- Remote MCP over HTTP with OAuth (for claude.ai connectors). Today's Claude path is stdio in Claude Code.
+- OAuth for the `/mcp` endpoint. It takes an operator token in a header, which Claude Code and most agent clients
+  can send; clients that only sign in with OAuth can't use it.
 - Multiple server replicas, or a Postgres backend.
 - Undo for a merge, an admin role, per-operator permissions on import.
-- Automatic retention schedule, backups.
+- Automatic retention schedule.

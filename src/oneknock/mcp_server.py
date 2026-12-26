@@ -1,10 +1,11 @@
-"""OneKnock as tools for Claude (or any MCP client): a stdio MCP server, standard library only.
+"""OneKnock as tools for Claude (or any MCP client), standard library only.
 
-It holds no data. Every tool call goes to the registry server at ONEKNOCK_URL with this operator's token, so a
-Claude session on one laptop and a Claude session on another are refused or granted by the same server.
+The tools are reached two ways, with the same definitions and answers:
 
-Register it in a Claude Code project's .mcp.json (see .mcp.json.example), then tell Claude the rule in
-docs/claude.md: claim before contacting, contact only if granted, record sent afterwards.
+- over HTTP, at /mcp on the registry server (server.py). Nothing to install: a URL and an operator token;
+- over stdio, by running this module. It holds no data: every call goes to the server at ONEKNOCK_URL.
+
+Setup is in docs/claude.md, with the rule: claim before contacting, contact only if granted, record sent afterwards.
 """
 from __future__ import annotations
 
@@ -23,6 +24,8 @@ _IDS = {
                                               "possible match for a person to review"},
     "org": {"type": "string", "description": "Organisation the person works at"},
 }
+PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")     # newest first
+
 _WHO = {"person_id": {"type": "integer", "description": "The record number from a claim or check"}, **_IDS}
 
 TOOLS = [
@@ -33,8 +36,8 @@ TOOLS = [
      "inputSchema": {"type": "object", "properties": _IDS}},
     {"name": "oneknock_claim",
      "description": "Reserve a person BEFORE contacting them. Atomic across the whole team. Contact the person "
-                    "only if the outcome is 'granted' or 'already_yours'. On 'taken' or 'do_not_contact', do not "
-                    "contact them. On 'possible_match' nothing was reserved: show the matches to the user and let "
+                    "only if the outcome is 'granted', or 'already_yours' and this session made that claim. On "
+                    "'taken', 'already_contacted' or 'do_not_contact', do not contact them. On 'possible_match' nothing was reserved: show the matches to the user and let "
                     "them decide; never set same_as or different_person on your own judgment.",
      "inputSchema": {"type": "object", "required": ["channel"], "properties": {
          **_IDS,
@@ -67,6 +70,12 @@ TOOLS = [
 ]
 
 
+_READ_ONLY = {"oneknock_check", "oneknock_list"}
+for _t in TOOLS:
+    _t["annotations"] = {"readOnlyHint": _t["name"] in _READ_ONLY, "destructiveHint": _t["name"] == "oneknock_stop",
+                         "openWorldHint": False}
+
+
 def _ids(args: dict) -> dict:
     return {k: args.get(k) or "" for k in _IDS}
 
@@ -93,7 +102,11 @@ def call_tool(client: Client, name: str, args: dict) -> dict:
 
 _ADVICE = {
     "granted": "Granted: you may contact this person now. Call oneknock_sent as soon as the message is out.",
-    "already_yours": "You already hold this person. Go ahead; call oneknock_sent when the message is out.",
+    "already_yours": "You already hold this person and no message is recorded. If this session made that claim, go "
+                     "ahead and call oneknock_sent when the message is out. If it didn't, another of your sessions "
+                     "may be about to message them: ask the user first.",
+    "already_contacted": "ALREADY CONTACTED: this operator has already messaged this person. Do not send a first "
+                         "message again. Only if the user asks for a follow-up: send it, then call oneknock_sent.",
     "taken": "TAKEN: a teammate holds or has contacted this person. Do not contact them.",
     "possible_match": "POSSIBLE MATCH: nothing was reserved. Do not contact them. Show the matches to the user "
                       "and ask whether it is the same person.",
@@ -111,7 +124,8 @@ def handle(client_factory, msg: dict) -> dict | None:
         return {"jsonrpc": "2.0", "id": mid, "result": result}
 
     if method == "initialize":
-        return ok({"protocolVersion": (msg.get("params") or {}).get("protocolVersion") or "2025-06-18",
+        asked = (msg.get("params") or {}).get("protocolVersion")
+        return ok({"protocolVersion": asked if asked in PROTOCOLS else PROTOCOLS[0],
                    "capabilities": {"tools": {}},
                    "serverInfo": {"name": "oneknock", "version": __version__},
                    "instructions": "One person, one knock. Before contacting anyone on email, LinkedIn or X, call "
@@ -123,11 +137,14 @@ def handle(client_factory, msg: dict) -> dict | None:
         return ok({"tools": TOOLS})
     if method == "tools/call":
         p = msg.get("params") or {}
+        args = p.get("arguments") or {}
+        if not isinstance(args, dict):
+            return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": "arguments must be an object"}}
         try:
-            out = call_tool(client_factory(), p.get("name"), p.get("arguments") or {})
+            out = call_tool(client_factory(), p.get("name"), args)
         except KeyError:
             return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": "unknown tool"}}
-        except ClientError as e:
+        except (ClientError, ValueError, TypeError) as e:
             return ok({"content": [{"type": "text", "text": f"OneKnock error: {e}"}], "isError": True})
         word = out.get("outcome") or out.get("verdict") or ""
         text = (_ADVICE.get(word, "") + "\n" + json.dumps(out, indent=2)).strip()

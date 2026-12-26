@@ -1,0 +1,10 @@
+[Unit]
+Description=OneKnock registry backup
+
+[Service]
+Type=oneshot
+User=oneknock
+Group=oneknock
+UMask=0077
+EnvironmentFile=-/etc/oneknock-backup.env
+ExecStart=/bin/bash /opt/oneknock/deploy/backup.sh

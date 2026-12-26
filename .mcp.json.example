@@ -1,13 +1,9 @@
 {
   "mcpServers": {
     "oneknock": {
-      "command": "python3",
-      "args": ["-m", "oneknock.mcp_server"],
-      "env": {
-        "PYTHONPATH": "/absolute/path/to/oneknock/src",
-        "ONEKNOCK_URL": "https://your-registry.example",
-        "ONEKNOCK_TOKEN": "${ONEKNOCK_TOKEN}"
-      }
+      "type": "http",
+      "url": "https://your-registry.example/mcp",
+      "headers": { "Authorization": "Bearer ${ONEKNOCK_TOKEN}" }
     }
   }
 }
