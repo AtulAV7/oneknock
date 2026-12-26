@@ -16,6 +16,7 @@ import os
 import re
 import secrets
 import sqlite3
+import threading
 import time
 from datetime import datetime, timezone
 
@@ -61,7 +62,20 @@ CREATE TABLE IF NOT EXISTS distinct_pairs(         -- a person decided these two
   a INTEGER NOT NULL, b INTEGER NOT NULL, PRIMARY KEY (a, b));
 CREATE TABLE IF NOT EXISTS operators(
   name TEXT PRIMARY KEY, token_sha256 TEXT NOT NULL UNIQUE, created_at REAL NOT NULL);
+CREATE INDEX IF NOT EXISTS holds_owner ON holds(owner);
+CREATE INDEX IF NOT EXISTS holds_state ON holds(state, expires_at);
+CREATE INDEX IF NOT EXISTS persons_dnc ON persons(id) WHERE dnc = 1;
+CREATE INDEX IF NOT EXISTS events_double ON events(id) WHERE action = 'double_hold';
 """
+
+# How each state the dashboard filters by reads in SQL. It must say exactly what _view() says.
+_STATE_SQL = {
+    "do_not_contact": "p.dnc = 1",
+    "free": "p.dnc = 0 AND h.person_id IS NULL",
+    "sent": "p.dnc = 0 AND h.state = 'sent'",
+    "claimed": "p.dnc = 0 AND h.state = 'claimed' AND h.expires_at > :now",
+    "expired": "p.dnc = 0 AND h.state = 'claimed' AND h.expires_at <= :now",
+}
 
 
 class Invalid(ValueError):
@@ -79,6 +93,17 @@ def clean_owner(name: str) -> str:
     return name
 
 
+_WRITERS: dict[str, threading.Lock] = {}
+_WRITERS_GUARD = threading.Lock()
+
+
+def _writer(path: str) -> threading.Lock:
+    """One writer at a time per database file inside this process. SQLite serialises writers anyway, but by making
+    each one sleep and retry; queueing them here keeps the slowest claim fast when many arrive together."""
+    with _WRITERS_GUARD:
+        return _WRITERS.setdefault(os.path.abspath(path), threading.Lock())
+
+
 class Store:
     """One SQLite file. Every write takes the write lock before it reads anything."""
 
@@ -86,17 +111,18 @@ class Store:
 
     def __init__(self, path, clock=time.time):
         self.path, self.clock = str(path), clock
-        c = self._connect()
-        try:
-            with contextlib.suppress(sqlite3.OperationalError):   # another process is switching it right now
-                c.execute("PRAGMA journal_mode=WAL")
-            c.execute("BEGIN IMMEDIATE")
-            for stmt in self.SCHEMA.split(";"):
-                if stmt.strip():
-                    c.execute(stmt)
-            c.execute("COMMIT")
-        finally:
-            c.close()
+        with _writer(self.path):
+            c = self._connect()
+            try:
+                with contextlib.suppress(sqlite3.OperationalError):   # another process is switching it right now
+                    c.execute("PRAGMA journal_mode=WAL")
+                c.execute("BEGIN IMMEDIATE")
+                for stmt in self.SCHEMA.split(";"):
+                    if stmt.strip():
+                        c.execute(stmt)
+                c.execute("COMMIT")
+            finally:
+                c.close()
 
     def _connect(self) -> sqlite3.Connection:
         c = sqlite3.connect(self.path, timeout=30, isolation_level=None)
@@ -119,15 +145,17 @@ class Store:
 
     @contextlib.contextmanager
     def _tx(self, write: bool = True):
-        c = self._connect()
+        c = self._connect()                # opened before queueing: only the transaction itself is one at a time
         try:
-            c.execute("BEGIN IMMEDIATE" if write else "BEGIN")
-            yield c
-            c.execute("COMMIT")
-        except BaseException:
-            with contextlib.suppress(sqlite3.Error):
-                c.execute("ROLLBACK")
-            raise
+            with _writer(self.path) if write else contextlib.nullcontext():
+                try:
+                    c.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+                    yield c
+                    c.execute("COMMIT")
+                except BaseException:
+                    with contextlib.suppress(sqlite3.Error):
+                        c.execute("ROLLBACK")
+                    raise
         finally:
             c.close()
 
@@ -479,21 +507,22 @@ class Registry(Store):
         actor = clean_owner(actor)
         self._room()
         results = []
-        c = self._connect()
-        try:
-            c.execute("BEGIN IMMEDIATE")
-            now = self.clock()
-            for n, row in enumerate(rows, 1):
-                results.append(dict(self._import_one(c, actor, row, now), row=n))
-            if apply:
-                self._event(c, now, actor, "import", None, rows=len(rows))
-            c.execute("COMMIT" if apply else "ROLLBACK")
-        except BaseException:
-            with contextlib.suppress(sqlite3.Error):
-                c.execute("ROLLBACK")
-            raise
-        finally:
-            c.close()
+        with _writer(self.path):
+            c = self._connect()
+            try:
+                c.execute("BEGIN IMMEDIATE")
+                now = self.clock()
+                for n, row in enumerate(rows, 1):
+                    results.append(dict(self._import_one(c, actor, row, now), row=n))
+                if apply:
+                    self._event(c, now, actor, "import", None, rows=len(rows))
+                c.execute("COMMIT" if apply else "ROLLBACK")
+            except BaseException:
+                with contextlib.suppress(sqlite3.Error):
+                    c.execute("ROLLBACK")
+                raise
+            finally:
+                c.close()
         summary: dict[str, int] = {}
         for r in results:
             summary[r["outcome"]] = summary.get(r["outcome"], 0) + 1
@@ -578,35 +607,32 @@ class Registry(Store):
     def people(self, state: str | None = None, owner: str | None = None, q: str | None = None,
                limit: int = 200) -> list[dict]:
         q = (q or "").strip()
+        if state and state not in _STATE_SQL:
+            return []
+        where, args = ["p.merged_into IS NULL"], {"limit": max(1, min(int(limit), 1000))}
+        if state:
+            where.append(_STATE_SQL[state])
+        if owner:
+            where.append("h.owner = :owner")
+            args["owner"] = owner
+        order = "COALESCE(h.sent_at, h.claimed_at, p.created_at) DESC, p.id DESC"
+        if q:
+            # an email address, profile link or handle typed into search finds the person by fingerprint
+            aliases, _ = identify({"email": q, "linkedin": q if "linkedin.com" in q.lower() else "",
+                                   "x": q if q.startswith("@") or "x.com/" in q or "twitter.com/" in q else ""})
+            fps = [fingerprint(a, self.pepper) for a in aliases]
+            marks = ", ".join(f":fp{i}" for i in range(len(fps)))
+            args.update({f"fp{i}": fp for i, fp in enumerate(fps)})
+            args["like"] = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+            where.append("(p.label LIKE :like ESCAPE '\\'"
+                         + (f" OR p.id IN (SELECT person_id FROM aliases WHERE fp IN ({marks}))" if fps else "") + ")")
+            order = "p.id DESC"
         with self._tx(write=False) as c:
-            now = self.clock()
-            ids: list[int] | None = None
-            if q:
-                found = {r["id"] for r in c.execute(
-                    "SELECT id FROM persons WHERE merged_into IS NULL AND label LIKE ? ESCAPE '\\'",
-                    ("%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%",))}
-                # an email address, profile link or handle typed into search finds the person by fingerprint
-                aliases, _ = identify({"email": q, "linkedin": q if "linkedin.com" in q.lower() else "",
-                                       "x": q if q.startswith("@") or "x.com/" in q or "twitter.com/" in q else ""})
-                for a in aliases:
-                    found |= {r["person_id"] for r in c.execute(
-                        "SELECT person_id FROM aliases WHERE fp = ?", (fingerprint(a, self.pepper),))}
-                ids = sorted(found, reverse=True)
-            else:
-                ids = [r["id"] for r in c.execute(
-                    "SELECT p.id FROM persons p LEFT JOIN holds h ON h.person_id = p.id WHERE p.merged_into IS NULL "
-                    "ORDER BY COALESCE(h.sent_at, h.claimed_at, p.created_at) DESC, p.id DESC")]
-            out = []
-            for pid in ids:
-                v = self._view(c, pid, now)
-                if state and v["state"] != state:
-                    continue
-                if owner and v["owner"] != owner:
-                    continue
-                out.append(v)
-                if len(out) >= max(1, min(int(limit), 1000)):
-                    break
-            return out
+            now = args["now"] = self.clock()
+            ids = [r["id"] for r in c.execute(
+                "SELECT p.id FROM persons p LEFT JOIN holds h ON h.person_id = p.id WHERE " + " AND ".join(where)
+                + f" ORDER BY {order} LIMIT :limit", args)]
+            return [self._view(c, pid, now) for pid in ids]
 
     def stats(self) -> dict:
         with self._tx(write=False) as c:
@@ -617,14 +643,17 @@ class Registry(Store):
             states["do_not_contact"] = c.execute(
                 "SELECT COUNT(*) n FROM persons WHERE dnc = 1 AND merged_into IS NULL").fetchone()["n"]
             total = c.execute("SELECT COUNT(*) n FROM persons WHERE merged_into IS NULL").fetchone()["n"]
-            for h in c.execute("SELECT h.* FROM holds h JOIN persons p ON p.id = h.person_id WHERE p.dnc = 0"):
-                st = "sent" if h["state"] == "sent" else ("claimed" if h["expires_at"] > now else None)
-                if not st:
+            for r in c.execute(
+                    "SELECT h.owner, h.channel, CASE WHEN h.state = 'sent' THEN 'sent' WHEN h.expires_at > ? "
+                    "THEN 'claimed' END AS st, COUNT(*) n FROM holds h JOIN persons p ON p.id = h.person_id "
+                    "WHERE p.dnc = 0 GROUP BY h.owner, h.channel, st", (now,)):
+                st = r["st"]
+                if not st:                    # an expired claim: the person is free again
                     continue
-                states[st] += 1
-                owners.setdefault(h["owner"], {"claimed": 0, "sent": 0})[st] += 1
+                states[st] += r["n"]
+                owners.setdefault(r["owner"], {"claimed": 0, "sent": 0})[st] += r["n"]
                 if st == "sent":
-                    channels[h["channel"]] = channels.get(h["channel"], 0) + 1
+                    channels[r["channel"]] = channels.get(r["channel"], 0) + r["n"]
             states["free"] = total - states["claimed"] - states["sent"] - states["do_not_contact"]
             double = c.execute("SELECT COUNT(*) n FROM events WHERE action = 'double_hold'").fetchone()["n"]
             return {"people": total, "states": states, "owners": owners, "sent_by_channel": channels,

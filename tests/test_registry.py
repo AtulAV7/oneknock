@@ -266,3 +266,81 @@ def test_erased_text_is_gone_from_the_database_file_not_only_from_the_answers(tm
     other.close()
     assert [label for label in labels if label.encode() in raw] == []
     assert "•••@example.org".encode() not in raw and b"in/per" not in raw
+
+
+def _people_the_slow_way(reg, state=None, owner=None, q=None, limit=200):
+    """What people() promised before it filtered in SQL: every record built with _view(), then filtered."""
+    from oneknock.identity import fingerprint, identify
+    q = (q or "").strip()
+    with reg._tx(write=False) as c:
+        now = reg.clock()
+        if q:
+            found = {r["id"] for r in c.execute(
+                "SELECT id FROM persons WHERE merged_into IS NULL AND label LIKE ? ESCAPE '\\'",
+                ("%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%",))}
+            aliases, _ = identify({"email": q, "linkedin": q if "linkedin.com" in q.lower() else "",
+                                   "x": q if q.startswith("@") or "x.com/" in q or "twitter.com/" in q else ""})
+            for a in aliases:
+                found |= {r["person_id"] for r in c.execute("SELECT person_id FROM aliases WHERE fp = ?",
+                                                            (fingerprint(a, reg.pepper),))}
+            ids = sorted(found, reverse=True)
+        else:
+            ids = [r["id"] for r in c.execute(
+                "SELECT p.id FROM persons p LEFT JOIN holds h ON h.person_id = p.id WHERE p.merged_into IS NULL "
+                "ORDER BY COALESCE(h.sent_at, h.claimed_at, p.created_at) DESC, p.id DESC")]
+        out = []
+        for pid in ids:
+            v = reg._view(c, pid, now)
+            if (state and v["state"] != state) or (owner and v["owner"] != owner):
+                continue
+            out.append(v)
+            if len(out) >= max(1, min(int(limit), 1000)):
+                break
+        return out
+
+
+def test_the_list_and_the_totals_filtered_in_sql_say_what_the_records_say(reg, clock):
+    """people() and stats() are answered by SQL for speed; _view() is the rule. They must never disagree."""
+    import random
+    rnd = random.Random(26)
+    who = ["alice", "bob@example.org", "carol"]
+    for i in range(160):
+        ids = {"email": f"p{i}@example.org"}
+        if i % 3 == 0:
+            ids["linkedin"] = f"in/person-{i}-x"
+        if i % 5 == 0:
+            ids["x"] = f"@p_{i}"
+        me = rnd.choice(who)
+        reg.claim(me, ids, rnd.choice(["email", "linkedin", "x", "other"]),
+                  label=rnd.choice([f"Person {i} 100%_done", f"Org\\{i}", None]))
+        roll = rnd.random()
+        if roll < .35:
+            reg.sent(me, raw=ids)
+        elif roll < .45:
+            reg.release(me, raw=ids)
+        elif roll < .55:
+            reg.suppress(rnd.choice(who), raw=ids)
+        elif roll < .6:
+            reg.sent(me, raw=ids)
+            reg.suppress(me, raw=ids)                       # contacted, then said stop: the hold stays, hidden
+        clock.forward(rnd.choice([0, 1, 30]))               # some claims end up expired, some still live
+    reg.claim("alice", {"email": "p1@example.org", "linkedin": "in/person-3-x"}, "email")      # merges two records
+    for state in (None, "claimed", "sent", "expired", "free", "do_not_contact", "nonsense"):
+        for owner in (None, *who, "nobody"):
+            for q in (None, "Person 1", "100%_", "Org\\", "p3@example.org", "https://linkedin.com/in/person-3-x",
+                      "@p_5", "zzz"):
+                for limit in (200, 7):
+                    assert reg.people(state, owner, q, limit) == _people_the_slow_way(reg, state, owner, q, limit), \
+                        (state, owner, q, limit)
+    everyone = reg.people(limit=1000)
+    st = reg.stats()
+    count = lambda s: sum(1 for p in everyone if p["state"] == s)      # noqa: E731
+    assert st["people"] == len(everyone)
+    assert st["states"] == {"claimed": count("claimed"), "sent": count("sent"),
+                            "do_not_contact": count("do_not_contact"), "free": count("free") + count("expired")}
+    for name, n in st["owners"].items():
+        mine = [p for p in everyone if p["owner"] == name]
+        assert n == {"claimed": sum(p["state"] == "claimed" for p in mine), "sent": sum(p["state"] == "sent" for p in mine)}
+    assert sum(st["sent_by_channel"].values()) == st["states"]["sent"]
+    assert st["double_holds"] >= 0
+
