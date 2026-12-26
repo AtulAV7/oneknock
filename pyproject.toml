@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "oneknock"
 version = "0.1.0"
-description = "One person, one knock: a shared registry so a team and its AI agents never cold-contact the same person twice."
+description = "One person, one knock: a shared registry that helps a team and its AI agents avoid contacting the same person twice."
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = []          # standard library only, on purpose

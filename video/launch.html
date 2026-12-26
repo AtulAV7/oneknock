@@ -1,0 +1,628 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>OneKnock: the launch film</title>
+<style>
+  :root { --ink: #0A0807; --cream: #FFF6E9; --dim: rgba(255,246,233,.6); --coral: #FF4B2B; --go: #2FD08A; --stop: #FF5A52; --brass: #F2B544;
+          --sans: -apple-system, "SF Pro Display", "Helvetica Neue", Arial, sans-serif; --mono: "SF Mono", Menlo, Monaco, monospace; }
+  html, body { margin: 0; background: #000; height: 100%; overflow: hidden; }
+  #fit { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+  #stage { position: relative; overflow: hidden; background: var(--ink); font-family: var(--sans); color: var(--cream); }
+  #glow, #cam, #flash, #vig, #fade, .scene { position: absolute; inset: 0; }
+  #cam { transform-origin: 50% 50%; }
+  .scene { display: none; transform-origin: 50% 50%; }
+  #flash { background: #fff; opacity: 0; pointer-events: none; }
+  #vig { background: radial-gradient(ellipse at center, rgba(0,0,0,0) 55%, rgba(0,0,0,.55) 100%); }
+  #fade { background: #000; opacity: 0; }
+  .abs { position: absolute; }
+  .h { font-weight: 800; letter-spacing: -0.035em; line-height: 1; white-space: nowrap; }
+  .h .w, .sub .w { display: inline-block; white-space: pre; will-change: transform, opacity, filter; }
+  .sub { font-weight: 500; letter-spacing: -0.01em; color: var(--dim); white-space: nowrap; }
+  .coral { color: var(--coral); } .go { color: var(--go); } .stop { color: var(--stop); } .brass { color: var(--brass); }
+  .chip { font: 600 22px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--ink); background: var(--cream); padding: 8px 16px; border-radius: 999px; white-space: nowrap; }
+  /* a window with the real product in it */
+  .scr { position: absolute; border-radius: 20px; background: #F6F0E6; box-shadow: 0 60px 140px rgba(0,0,0,.7), 0 0 0 1px rgba(255,255,255,.14), 0 0 120px rgba(255,75,43,.16); transform-origin: 50% 50%; overflow: hidden; }
+  .scr .bar { height: 44px; background: #1B1512; display: flex; align-items: center; gap: 9px; padding: 0 18px; font: 500 17px var(--mono); color: rgba(255,246,233,.55); }
+  .scr .bar i { width: 13px; height: 13px; border-radius: 50%; background: #FF5F57; } .scr .bar i:nth-child(2) { background: #FEBC2E; } .scr .bar i:nth-child(3) { background: #28C840; }
+  .scr .bar span { margin-left: 14px; }
+  .scr .vp { position: relative; overflow: hidden; } .scr canvas { display: block; }
+  .scr .sheen { position: absolute; inset: 0; background: linear-gradient(115deg, rgba(255,255,255,.10) 0%, rgba(255,255,255,0) 32%); pointer-events: none; }
+  .sweep { position: absolute; top: -20%; left: 0; width: 34%; height: 140%; background: linear-gradient(90deg, rgba(255,255,255,0), rgba(255,255,255,.5), rgba(255,255,255,0)); mix-blend-mode: soft-light; opacity: 0; pointer-events: none; }
+  .cur { position: absolute; width: 34px; height: 34px; margin: -3px 0 0 -5px; filter: drop-shadow(0 4px 6px rgba(0,0,0,.45)); }
+  .rip { position: absolute; border-radius: 50%; border: 5px solid var(--coral); pointer-events: none; }
+  .ring { position: absolute; border-radius: 22px; pointer-events: none; }
+  /* Josh's phone */
+  .phone { position: absolute; border-radius: 68px; background: linear-gradient(160deg, #4A3A32, #1E1714 70%); box-shadow: 0 60px 140px rgba(0,0,0,.75), inset 0 0 0 3px #3A2F29, 0 0 0 2px #000, 0 0 140px rgba(255,75,43,.2); overflow: hidden; transform-origin: 50% 50%; }
+  .phone .time { position: absolute; left: 0; right: 0; text-align: center; font-weight: 700; letter-spacing: -0.03em; color: var(--cream); }
+  .phone .who { position: absolute; left: 0; right: 0; text-align: center; font: 500 22px var(--sans); color: var(--dim); }
+  .nt { position: absolute; border-radius: 26px; background: rgba(255,246,233,.2); box-shadow: inset 0 0 0 1px rgba(255,255,255,.08); padding: 14px 18px; box-sizing: border-box; display: flex; gap: 14px; align-items: center; }
+  .nt .ic { flex: none; width: 46px; height: 46px; border-radius: 12px; display: grid; place-items: center; font: 800 20px var(--sans); color: #fff; }
+  .nt b { display: block; font: 700 24px var(--sans); color: var(--cream); } .nt span { display: block; font: 400 21px var(--sans); color: var(--dim); white-space: nowrap; overflow: hidden; }
+  .term { position: absolute; border-radius: 20px; background: #110D0B; box-shadow: 0 60px 140px rgba(0,0,0,.7), 0 0 0 1px rgba(255,255,255,.14), 0 0 120px rgba(255,75,43,.14); overflow: hidden; transform-origin: 50% 50%; }
+  .term pre { margin: 0; font-family: var(--mono); font-weight: 500; line-height: 1.6; white-space: pre; }
+  .pill { position: absolute; border-radius: 22px; background: rgba(255,246,233,.08); box-shadow: inset 0 0 0 1px rgba(255,246,233,.18); display: flex; align-items: center; gap: 22px; box-sizing: border-box; padding: 0 30px; }
+  .pill b { font-weight: 700; color: var(--cream); } .pill code { font-family: var(--mono); color: var(--dim); }
+  .chip.name { font-size: 26px; padding: 9px 18px; }
+  .tag { font: 700 25px var(--sans); background: #FDE9C8; color: #7A4B00; padding: 8px 18px; border-radius: 999px; white-space: nowrap; box-shadow: 0 10px 30px rgba(0,0,0,.5); }
+  .card { position: absolute; border-radius: 26px; background: #FFFDF9; color: #1A1412; box-sizing: border-box; box-shadow: 0 40px 120px rgba(0,0,0,.6), 0 0 140px rgba(255,75,43,.3); display: flex; align-items: center; justify-content: space-between; }
+</style>
+<script src="beats.js"></script>
+<script src="cast.js"></script>
+<script src="assets/motion/motion.js"></script>
+<script src="assets/shots/shots.js"></script>
+</head>
+<body>
+<div id="fit"><div id="stage">
+  <div id="glow"></div>
+  <div id="cam"></div>
+  <div id="flash"></div><div id="vig"></div><div id="fade"></div>
+</div></div>
+<script>
+// The launch film. Everything is HTML laid out in three dimensions and placed by the song: each scene is two bars long,
+// its words land on the band's hits, and the windows show the real product, photographed keystroke by keystroke by
+// capture_motion.py. Two people stand at the edge of the frame and live through it: Josh, whom the whole team is writing
+// to, and Daniel, who is on the team; cast.js draws them. seek(t) lays out second t and nothing else, so render.py can
+// ask for any frame.
+// ?still=18.6 shows one frame; ?v=1 lays it out for a phone held upright.
+"use strict";
+const Q = new URLSearchParams(location.search), V = Q.has("v");
+const W = V ? 1080 : 1920, H = V ? 1920 : 1080, CX = W / 2, CY = H / 2, DURATION = 60, LEAD = 1 / 60;
+const BM = window.BEATMAP || { bpm: 92 }, SPB = 60 / BM.bpm, BEATS = BM.beats && BM.beats.length > 8 ? BM.beats : null;
+const FIRST = BEATS ? BEATS[0] : 8 * SPB, HITS = BM.hits || [], ENV = BM.env || null;
+const MO = window.MOTION || { size: [1920, 1200], seqs: { a: [], b: [], c: [] }, boxes: {} }, TERM = MO.terminal || (window.SHOTS || {}).terminal || [];
+const $ = (id) => document.getElementById(id);
+const stage = $("stage"), cam = $("cam");
+stage.style.width = W + "px"; stage.style.height = H + "px";
+
+// ---- time and maths
+function beatAt(t) {
+  if (!BEATS || t <= BEATS[0]) return (t - FIRST) / SPB;
+  let lo = 0, hi = BEATS.length - 1;
+  if (t >= BEATS[hi]) return hi + (t - BEATS[hi]) / SPB;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (BEATS[m] <= t) lo = m; else hi = m; }
+  return lo + (t - BEATS[lo]) / (BEATS[hi] - BEATS[lo]);
+}
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const lerp = (a, b, t) => a + (b - a) * t;
+const p = (t, a, b) => clamp((t - a) / (b - a));
+const eo = (x) => 1 - Math.pow(1 - x, 3);
+const eio = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
+const back = (x) => 1 + 2.2 * Math.pow(x - 1, 3) + 1.2 * Math.pow(x - 1, 2);
+const pop = (lb, hb, k = 4.5) => (lb >= hb ? Math.exp(-(lb - hb) * k) : 0);
+function hash(n) { let x = Math.imul(n ^ 0x9E3779B9, 0x85EBCA6B); x ^= x >>> 13; x = Math.imul(x, 0xC2B2AE35); x ^= x >>> 16; return (x >>> 0) / 4294967296; }
+const HB = HITS.map((h) => beatAt(h[0]));
+function strikes(b0, b1, t) { let n = 0; for (let i = 0; i < HITS.length; i++) if (HB[i] >= b0 && HB[i] < b1 && HITS[i][0] <= t) n++; return n; }
+function lastStrike(b0, b1, t) { let r = null; for (let i = 0; i < HITS.length; i++) if (HB[i] >= b0 && HB[i] < b1 && HITS[i][0] <= t) r = HITS[i][0]; return r; }
+function hitLevel(t, b) {
+  const soft = b >= 76 ? 0.3 : b >= 64 ? 1.2 : 1;
+  if (HITS.length) {
+    let lo = 0, hi = HITS.length; while (lo < hi) { const m = (lo + hi) >> 1; if (HITS[m][0] <= t) lo = m + 1; else hi = m; }
+    let k = 0; for (let i = Math.max(0, lo - 4); i < lo; i++) k = Math.max(k, Math.pow(HITS[i][1], 1.3) * Math.exp(-(t - HITS[i][0]) * 9));
+    return Math.min(1, k * soft);
+  }
+  if (b < 0) return b < -8 ? 0 : 0.35 * pop(b, Math.floor(b), 6);
+  const lb = b % 4, hb = lb >= 3 ? 3 : Math.min(1, Math.floor(lb));
+  return (hb === 0 ? 1 : 0.8) * pop(lb, hb, 5) * soft;
+}
+function envAt(name, t) { if (!ENV) return 0; const x = clamp(t * ENV.rate, 0, ENV[name].length - 1.001), i = Math.floor(x); return lerp(ENV[name][i], ENV[name][i + 1], x - i); }
+
+// ---- building blocks
+function el(tag, cls, parent, html) { const n = document.createElement(tag); if (cls) n.className = cls; if (html != null) n.innerHTML = html; (parent || cam).appendChild(n); return n; }
+function place(n, x, y, w, h) { n.style.left = x + "px"; n.style.top = y + "px"; if (w != null) n.style.width = w + "px"; if (h != null) n.style.height = h + "px"; return n; }
+// A line of type whose words rise into focus one after another, the first one on the beat.
+function line(parent, text, o = {}) {
+  const n = el("div", (o.sub ? "sub" : "h") + (o.cls ? " " + o.cls : "") + " abs", parent);
+  n.style.fontSize = o.size + "px"; n.style.left = (o.x ?? 0) + "px"; n.style.top = o.y + "px"; n.style.width = (o.w ?? W) + "px"; n.style.textAlign = o.align || "center";
+  n.words = text.split(" ").map((w, i, a) => { const s = el("span", "w", n); s.textContent = w + (i < a.length - 1 ? " " : ""); return s; });
+  return n;
+}
+function reveal(n, lb, b0, o = {}) {      // o.out: the beat it leaves on
+  const gap = o.gap ?? 0.09, out = o.out != null ? eio(p(lb, o.out, o.out + 0.3)) : 0, k = pop(lb, b0, 5);
+  n.words.forEach((s, i) => {
+    const q = eo(p(lb, b0 + i * gap, b0 + i * gap + 0.32));
+    s.style.opacity = q * (1 - out); s.style.transform = `translateY(${((1 - q) * 0.45 - out * 0.3).toFixed(3)}em) scale(${(1 + 0.05 * k).toFixed(4)})`;
+    s.style.filter = q < 1 || out > 0 ? `blur(${((1 - q) * 14 + out * 10).toFixed(1)}px)` : "none";
+  });
+}
+// The real product in a window. draw() shows one photograph, framed on a region of it; pointer() and ripple() are the mouse.
+const IMGS = {};
+function Screen(parent, title, vw, vh) {
+  const s = { el: el("div", "scr", parent), vw, vh, view: [0, 0, vw, vh] };
+  s.el.style.width = vw + "px";
+  el("div", "bar", s.el, `<i></i><i></i><i></i><span>${title}</span>`);
+  const vp = el("div", "vp", s.el); vp.style.width = vw + "px"; vp.style.height = vh + "px";
+  const cv = el("canvas", "", vp); cv.width = vw; cv.height = vh; const g = cv.getContext("2d");
+  s.ringEl = el("div", "ring", vp); s.rip = el("div", "rip", vp);
+  s.cur = el("div", "cur", vp, '<svg viewBox="0 0 24 24" width="34" height="34"><path d="M4 2l15 9.5-6.6 1.3 4 7.3-2.7 1.4-4-7.4L5.2 18z" fill="#fff" stroke="#120E0C" stroke-width="1.6" stroke-linejoin="round"/></svg>');
+  el("div", "sheen", vp); s.sw = el("div", "sweep", vp);
+  // light crossing the window once: q runs 0 to 1
+  s.sweep = (q) => { s.sw.style.opacity = q > 0 && q < 1 ? Math.sin(q * Math.PI) : 0; s.sw.style.transform = `translateX(${(-0.4 + 1.5 * q) * vw / 0.34 * 0.34 * 2.9}px) skewX(-18deg)`; };
+  s.draw = (name, r) => { s.view = r; const im = IMGS[name]; g.fillStyle = "#F6F0E6"; g.fillRect(0, 0, vw, vh); if (im) g.drawImage(im, r[0], r[1], r[2], r[3], 0, 0, vw, vh); };
+  const at = (x, y) => [(x - s.view[0]) * vw / s.view[2], (y - s.view[1]) * vh / s.view[3]];
+  s.pointer = (x, y, a = 1) => { const [px, py] = at(x, y); s.cur.style.left = px + "px"; s.cur.style.top = py + "px"; s.cur.style.opacity = a; };
+  s.ripple = (x, y, q) => { const [px, py] = at(x, y), r = 20 + 90 * eo(q); Object.assign(s.rip.style, { left: px - r + "px", top: py - r + "px", width: 2 * r + "px", height: 2 * r + "px", opacity: q > 0 && q < 1 ? 1 - q : 0 }); };
+  s.ring = (box, k, color) => { const [x0, y0] = at(box[0], box[1]), sc = vw / s.view[2];
+    Object.assign(s.ringEl.style, { left: x0 - 10 + "px", top: y0 - 10 + "px", width: box[2] * sc + 20 + "px", height: box[3] * sc + 20 + "px", opacity: k > 0.01 ? 0.3 + 0.7 * k : 0, boxShadow: `0 0 0 ${(5 + 10 * k).toFixed(1)}px ${color}, 0 0 ${(40 + 60 * k).toFixed(0)}px ${color}` }); };
+  s.pose = (x, y, o = {}) => { Object.assign(s.el.style, { left: x - vw / 2 + "px", top: y - (vh + 44) / 2 + "px", opacity: o.a ?? 1, filter: o.blur ? `blur(${o.blur.toFixed(1)}px)` : "none",
+    transform: `perspective(2200px) translateZ(${(o.z ?? 0).toFixed(1)}px) rotateY(${(o.ry ?? 0).toFixed(2)}deg) rotateX(${(o.rx ?? 0).toFixed(2)}deg) scale(${(o.s ?? 1).toFixed(4)})` }); };
+  s.ring([0, 0, 0, 0], 0, "#000"); s.ripple(0, 0, 0); s.pointer(-999, -999, 0);
+  return s;
+}
+// a region of a photograph, grown from a box to the window's shape and kept inside the picture
+function around(box, pad, asp) {
+  const [iw, ih] = MO.size; let w = Math.max(box[2] * pad, box[3] * pad * asp), h = w / asp;
+  if (h > ih) { h = ih; w = h * asp; } if (w > iw) { w = iw; h = w / asp; }
+  return [clamp(box[0] + box[2] / 2 - w / 2, 0, iw - w), clamp(box[1] + box[3] / 2 - h / 2, 0, ih - h), w, h];
+}
+const mix = (a, b, f) => a.map((v, i) => lerp(v, b[i], f));
+const BX = MO.boxes, ctr = (b) => [b[0] + b[2] * 0.5, b[1] + b[3] * 0.55];
+const lastOf = (k) => ((MO.seqs[k] || []).slice(-1)[0] || "").replace(".jpg", ""), A_END = lastOf("a"), B_END = lastOf("b");      // the photographs of the two answers
+// layout: a strip for the words at the top, the window under it
+// In the tall cut everything that matters stays above SAFE: the apps this shape is made for lay their captions and
+// buttons over the bottom fifth of the frame, so the window is short and the two people stand right under it.
+const SAFE = V ? 1500 : H;
+const SW = V ? 960 : 1310, SH = V ? 770 : 819, ASP = SW / SH, SX = CX, SY = V ? 867 : 648, HS = V ? 92 : 84, SS = V ? 38 : 36, TY = V ? 190 : 62;
+const HOME = V ? around([60, 130, 620, 775], 1, ASP) : [0, 0, MO.size[0], MO.size[1]];
+const FORM = V ? around(BX["a.card"] || [0, 0, 400, 500], 1.08, ASP) : around([60, 360, 1010, 640], 1, ASP);
+const LIST = V ? around([600, 380, 760, 620], 1, ASP) : around([560, 330, 1300, 812], 1, ASP);
+
+// ---- the scenes. from/to are beats; beat 0 is the band coming in.
+const SCENES = [];
+function scene(from, to, build) { const root = el("div", "scene"); SCENES.push({ from, to, root, update: build(root) }); }
+
+// The count: eight clicks, eight messages landing on Josh's phone.
+const NOTES = [["Mail", "#3B82F6", "daniel", "Hi Josh, quick one about your pilot"], ["in", "#0A66C2", "bob", "Hi Josh, loved your talk on rural care"], ["X", "#111", "agent-2", "Hi Josh, are you the right person for"],
+               ["Mail", "#3B82F6", "agent-5", "Hi Josh, following up on my last note"], ["in", "#0A66C2", "agent-1", "Hi Josh, I'd love fifteen minutes"], ["X", "#111", "daniel", "Hi Josh, did you see my email?"],
+               ["Mail", "#3B82F6", "bob", "Hi Josh, just bumping this up"], ["X", "#111", "agent-9", "Hi Josh, quick question for you"]];
+scene(-8, 0, (root) => {
+  const pw = V ? 440 : 520, ph = V ? 860 : 990, px = V ? 290 : 440, py = V ? 620 : CY + 10;
+  const ph_ = el("div", "phone", root); place(ph_, px - pw / 2, py - ph / 2, pw, ph);
+  const time = el("div", "time", ph_, "9:41"); time.style.top = (V ? 56 : 70) + "px"; time.style.fontSize = (V ? 92 : 104) + "px";
+  const who = el("div", "who", ph_, "Josh's phone"); who.style.top = (V ? 164 : 190) + "px";
+  const nts = NOTES.map((n) => el("div", "nt", ph_, `<div class="ic" style="background:${n[1]}">${n[0] === "Mail" ? "✉" : n[0]}</div><div><b>${n[2]}</b><span>${n[3]}</span></div>`));
+  const slot = V ? 74 : 90, top = V ? 228 : 262;
+  nts.forEach((n) => { place(n, 16, 0, pw - 32, slot - 10); if (V) n.style.padding = "6px 16px"; });
+  const tx = V ? 0 : 800, tw = V ? W : 980, ty = V ? 1100 : 330, al = V ? "center" : "left";
+  const l1 = line(root, "Your team just", { size: V ? 96 : 104, x: tx, w: tw, y: ty, align: al }), l2 = line(root, "messaged Josh.", { size: V ? 96 : 104, x: tx, w: tw, y: ty + (V ? 104 : 112), align: al });
+  const l3 = line(root, "All of them.", { size: V ? 96 : 104, x: tx, w: tw, y: ty + (V ? 250 : 260), align: al, cls: "coral" });
+  return (lb) => {
+    const n = clamp(Math.floor(lb) + 1, 0, 8), k = lb >= 0 ? pop(lb, Math.floor(lb), 6) : 0;
+    ph_.style.transform = `perspective(2000px) rotateY(${V ? -8 : -16}deg) rotateX(5deg) rotateZ(${(Math.sin(lb * 9) * 1.2 * k).toFixed(2)}deg)`;
+    nts.forEach((e, i) => {
+      const age = lb - i, s = n - 1 - i, q = back(p(age, 0, 0.3));
+      e.style.opacity = age < 0 ? 0 : clamp(1.15 - s * 0.13); e.style.top = top + lerp(-slot, 0, clamp(q, 0, 1.2)) + Math.max(0, s - (1 - p(lb - Math.floor(lb), 0, 0.3)) * (s > 0 ? 1 : 0)) * slot + "px";
+      e.style.boxShadow = age >= 0 && age < 0.6 ? `inset 0 0 0 2px rgba(255,75,43,${(1 - age / 0.6).toFixed(2)})` : "inset 0 0 0 1px rgba(255,255,255,.08)";
+    });
+    reveal(l1, lb, 1); reveal(l2, lb, 2); reveal(l3, lb, 5);
+  };
+});
+
+// The riff, scene 1: the problem, said plainly.
+scene(0, 8, (root) => {
+  const S = V ? 150 : 200, y0 = CY - S * 1.65 - (V ? 150 : 85);
+  const a = line(root, "One person.", { size: S, y: y0 }), b = line(root, "Eight knocks.", { size: S, y: y0 + S * 1.08 }), c = line(root, "Zero coordination.", { size: V ? 112 : 200, y: y0 + S * 2.16, cls: "coral" });
+  const d = line(root, "Two laptops. A dozen agents.", { size: V ? 70 : 118, y: CY - (V ? 300 : 215) }), e = line(root, "Nobody checks first.", { size: V ? 100 : 170, y: CY + (V ? -170 : -55), cls: "coral" });
+  const f = line(root, "So Josh stops answering anyone.", { size: V ? 44 : 56, y: CY + (V ? -48 : 128), sub: true });      // what it costs, as he pulls his headphones on
+  return (lb) => { reveal(a, lb, 0, { out: 3.8 }); reveal(b, lb, 1, { out: 3.8 }); reveal(c, lb, 3, { out: 3.8, gap: 0.05 }); reveal(d, lb, 4, { gap: 0.07 }); reveal(e, lb, 5); reveal(f, lb, 7, { gap: 0.05 }); };
+});
+
+// Scene 2: the name, then the product itself.
+const KNOCKER = (s, dot = "#FF4B2B") => `<svg viewBox="0 0 96 110" width="${s}" height="${s * 110 / 96}"><circle cx="48" cy="14" r="8.5" fill="#FFF6E9"/><circle cx="48" cy="50" r="21" fill="none" stroke="#FFF6E9" stroke-width="10"/><circle cx="48" cy="92" r="6" fill="${dot}"/></svg>`;
+scene(8, 16, (root) => {
+  const mark = el("div", "abs", root, KNOCKER(V ? 200 : 180)); const ms = V ? 200 : 180;
+  const name = line(root, "OneKnock", { size: V ? 190 : 230, y: 0 }), tag = line(root, "One person, one knock.", { size: V ? 44 : 46, y: 0, sub: true, cls: "coral" });
+  const scr = Screen(root, "oneknock · the shared registry", SW, SH);
+  const c1 = line(root, "One list your whole team checks first.", { size: V ? 58 : HS - 6, y: TY + (V ? 20 : 4) });      // what it is, in one line, up for the whole tour
+  const note = el("div", "sub abs brass", root); Object.assign(note.style, { left: 0, width: W + "px", textAlign: "center", top: (TY + HS + 14) + "px", fontSize: (SS + 6) + "px", fontWeight: 700, opacity: 0 });
+  // where each thing is in the photograph (1920 x 1200), and what it tells you
+  const TOUR = [[[119, 123, 321, 109], "Who is claimed."], [[463, 123, 322, 109], "Who was contacted."], [[808, 123, 322, 109], "Who said stop."], [[1152, 123, 649, 109], "By which teammate."],
+                [[119, 259, 450, 930], "Claim here, before you write."], [[596, 259, 1205, 848], "Everyone sees the same list."], [[623, 462, 1151, 82], "One line per person."], [[623, 462, 1151, 82], "One line per person."]];
+  return (lb, t) => {
+    const up = eio(p(lb, 2.7, 3.4)), drop = eo(p(lb, 0, 0.3)), my = lerp(lerp(-300, CY - (V ? 330 : 270), drop), -400, up);
+    place(mark, CX - ms / 2, my); mark.style.transform = `rotate(${(Math.sin(lb * 7) * 14 * Math.exp(-lb * 1.2)).toFixed(2)}deg)`; mark.style.transformOrigin = "50% 8%"; mark.style.opacity = 1 - up;
+    name.style.top = lerp(CY - (V ? 70 : 40), -300, up) + "px"; tag.style.top = lerp(CY + (V ? 150 : 210), -200, up) + "px";
+    reveal(name, lb, 1, { gap: 0 }); reveal(tag, lb, 2, { gap: 0.05 }); name.style.opacity = tag.style.opacity = 1 - up;
+    const rise = eo(p(lb, 2.9, 4)), n = Math.min(strikes(13.1, 16, t), TOUR.length), last = lastStrike(13.1, 16, t), k = last == null ? 0 : Math.exp(-(t - last) * 5);
+    const stop = n ? TOUR[n - 1] : null, prev = n > 1 ? TOUR[n - 2] : null, f = last == null ? 0 : eo(p(t, last, last + 0.16));
+    const view = (st) => (V && st ? around(st[0], st[0][2] > 500 || st[0][3] > 500 ? 1.1 : 1.5, ASP) : HOME);
+    scr.draw("a000", mix(view(prev), view(stop), f));
+    scr.ring(stop ? stop[0] : [0, 0, 0, 0], stop ? 0.45 + 0.55 * k : 0, "#F2B544");
+    scr.pose(SX, lerp(H + SH, SY, rise), { rx: lerp(52, 5, rise), ry: lerp(-18, -4, rise) + Math.sin(lb * 0.8) * 1.2, s: lerp(0.7, 1, rise), a: lb < 2.9 ? 0 : 1 });
+    scr.sweep(p(lb, 4, 4.8));
+    note.textContent = stop ? stop[1] : ""; note.style.opacity = stop ? 0.35 + 0.65 * Math.min(1, f * 2) : 0; note.style.transform = `translateY(${((1 - f) * 14).toFixed(1)}px)`;
+    reveal(c1, lb, 4, { gap: 0.06 });
+  };
+});
+
+// Scenes 3 and 4: Daniel claims Josh, bob is refused. The typing, the click and the answer are the real ones.
+function claimScene(from, who, seq, typed, field, claimBox, resultBox, word, cls, sub, color, extra) {
+  scene(from, from + 8, (root) => {
+    const scr = Screen(root, `${who} · the real dashboard`, SW, SH), names = MO.seqs[seq], last = names.length - 1;
+    const chip = el("div", "chip abs", root, extra || `${who}'s screen`);
+    const big = line(root, word, { size: HS + 30, y: TY - 14, cls }), small = line(root, sub, { size: SS + 4, y: TY + HS + 34, sub: true });
+    const lead = line(root, typed, { size: HS - 18, y: TY + 12 });
+    return (lb) => {
+      const done = lb >= 4, f = Math.round(clamp(p(lb, 0.25, 3.3)) * (last - 1)), name = names[done ? last : f] || "", zoom = done ? eo(p(lb, 4, 4.6)) : eio(p(lb, 0, 1.2));
+      const R = around(BX[resultBox] || [0, 0, 400, 240], V ? 1.25 : 2.3, ASP);
+      scr.draw(name.replace(".jpg", ""), done ? mix(FORM, R, zoom) : mix(HOME, FORM, zoom));
+      const tgt = BX[claimBox] ? ctr(BX[claimBox]) : [0, 0], src = BX[field] ? [BX[field][0] + BX[field][2] * 0.8, BX[field][1] + BX[field][3] * 0.7] : [0, 0], go = eio(p(lb, 3.3, 3.9));
+      scr.pointer(lerp(src[0], tgt[0], go), lerp(src[1], tgt[1], go), done ? 1 - p(lb, 4.2, 4.6) : p(lb, 0.2, 0.5));
+      scr.ripple(tgt[0], tgt[1], lb >= 4 ? p(lb, 4, 4.5) : 0);
+      scr.ring(BX[resultBox] || [0, 0, 0, 0], done ? Math.max(pop(lb, 4, 2.5), 0.25 * pop(lb, 5, 3), 0.25 * pop(lb, 7, 3)) : 0, color);
+      const inn = eo(p(lb, 0, 0.45));
+      scr.pose(lerp(extra ? W + SW : SX, SX, inn), SY, { ry: lerp(extra ? 30 : -5, extra ? 4 : -4, inn) + Math.sin(lb * 0.7) * 0.8, rx: 4, s: 1 + 0.012 * zoom });
+      scr.sweep(p(lb, 4, 4.8));
+      place(chip, V ? CX - 170 : SX - SW / 2, V ? SY - SH / 2 - 92 : SY - SH / 2 - 78); chip.style.opacity = p(lb, 0.2, 0.5) * (V ? 1 : 1 - p(lb, 3.7, 4));      // in the wide cut the label leaves as the answer arrives, so the line under it has the room
+      reveal(lead, lb, 0.3, { gap: 0.06, out: 3.6 }); reveal(big, lb, 4, { gap: 0.05 }); reveal(small, lb, 5, { gap: 0.05 });
+    };
+  });
+}
+claimScene(16, "daniel", "a", "Daniel checks for Josh first.", "a.email", "a.claim", "a.result", "Granted.", "go", "Nobody has Josh yet. He is Daniel's to contact.", "#2FD08A");
+claimScene(24, "bob", "b", "Bob finds Josh on LinkedIn.", "b.linkedin", "b.claim", "b.result", "Taken.", "stop", "Same Josh. Daniel has him. Bob sends nothing.", "#FF5A52", "bob's screen · same team");
+
+// The verse, scene 5: an agent asks first. The command and its output are the real ones.
+scene(32, 40, (root) => {
+  const tw = V ? 1000 : 1310, fs = V ? 33 : 38, cols = V ? 46 : 54, th = V ? 800 : 640, tx = CX - tw / 2, ty = V ? 460 : 300;
+  const term = el("div", "term", root); place(term, tx, ty, tw, th);
+  el("div", "bar scrbar", term, ""); const bar = term.firstChild; Object.assign(bar.style, { height: "44px", background: "#1B1512", display: "flex", alignItems: "center", gap: "9px", padding: "0 18px", font: "500 17px var(--mono)", color: "rgba(255,246,233,.55)" });
+  bar.innerHTML = '<i style="width:13px;height:13px;border-radius:50%;background:#FF5F57"></i><i style="width:13px;height:13px;border-radius:50%;background:#FEBC2E"></i><i style="width:13px;height:13px;border-radius:50%;background:#28C840"></i><span style="margin-left:14px">an agent, about to send a message</span>';
+  const pre = el("pre", "", term); pre.style.fontSize = fs + "px"; pre.style.padding = "26px 30px";
+  const wrap = (s) => { const out = []; while (s.length > cols) { let i = s.lastIndexOf(" ", cols); if (i < cols * 0.5) i = cols; out.push(s.slice(0, i)); s = "    " + s.slice(i).trimStart(); } out.push(s); return out; };
+  const st = (MO.terminal ? TERM[0] : TERM[2]) || { who: "agent-7", cmd: "oneknock claim --linkedin linkedin.com/in/josh-hale --channel linkedin", out: "TAKEN", exit: 2 };
+  const cmd = wrap(`$ ${st.cmd}`), outp = st.out.split("\n").flatMap(wrap);
+  const big = line(root, "AI agents check first.", { size: HS, y: TY }), small = line(root, "Told no, the agent stops. Nothing is sent.", { size: V ? 38 : SS + 4, y: TY + HS + 14, sub: true });
+  const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  return (lb) => {
+    const all = cmd.join("\n"), n = Math.round(clamp(p(lb, 0.2, 1.9)) * all.length);
+    let html = `<span style="color:#FFF6E9">${esc(all.slice(0, n))}</span>` + (lb < 2 ? '<span style="color:#FF4B2B">▌</span>' : "");
+    if (lb >= 3) html += `\n<span style="color:#FF5A52;font-weight:800">${esc(outp[0])}</span>` + outp.slice(1).map((l) => `\n<span style="color:rgba(255,246,233,.55)">${esc(l)}</span>`).join("");
+    if (lb >= 4) html += `\n\n<span style="color:#F2B544;font-weight:800">exit ${st.exit}</span>  <span style="color:rgba(255,246,233,.55)">the agent stops here</span>`;
+    pre.innerHTML = html;
+    const inn = eo(p(lb, 0, 0.45));
+    term.style.transform = `perspective(2200px) rotateY(${lerp(-24, 4, inn) + Math.sin(lb * 0.7)}deg) rotateX(4deg) translateX(${lerp(-W, 0, inn)}px)`;
+    term.style.boxShadow = `0 60px 140px rgba(0,0,0,.7), 0 0 0 ${lb >= 3 ? 3 : 1}px ${lb >= 3 ? `rgba(255,90,82,${0.35 + 0.65 * pop(lb, 3, 2)})` : "rgba(255,255,255,.14)"}, 0 0 120px rgba(255,75,43,.14)`;
+    reveal(big, lb, 4); reveal(small, lb, 5, { gap: 0.04 });
+  };
+});
+
+// Scene 6: the proof. 76 claims for one person at the same instant; one is granted.
+scene(40, 48, (root) => {
+  const cv = el("canvas", "abs", root); cv.width = W; cv.height = H; const g = cv.getContext("2d");
+  const n1 = line(root, "40 try at once.", { size: V ? 76 : 80, y: TY + 10, x: V ? 0 : 0, w: V ? W : W / 3 }), n2 = line(root, "24 more.", { size: V ? 76 : 80, y: TY + (V ? 100 : 10), x: V ? 0 : W / 3, w: V ? W : W / 3 }), n3 = line(root, "12 more.", { size: V ? 76 : 80, y: TY + (V ? 190 : 10), x: V ? 0 : 2 * W / 3, w: V ? W : W / 3 });
+  const big = line(root, "1 grant.", { size: V ? 190 : 230, y: V ? H - 920 : H - 330, cls: "coral" }), small = line(root, "In every test we ran, only one got Josh.", { size: SS + 8, y: V ? H - 720 : H - 92, sub: true });
+  const D = Array.from({ length: 76 }, (_, i) => ({ a: hash(i * 5 + 1) * 6.283, r: 0.45 + hash(i * 5 + 2) * 0.55, sp: 0.3 + hash(i * 5 + 3) * 0.5, kind: i < 40 ? 0 : i < 64 ? 1 : 2 }));
+  return (lb) => {
+    g.clearRect(0, 0, W, H);
+    const cy = V ? CY - 250 : CY + 10, R = Math.min(W, H) * (V ? 0.46 : 0.4), shown = lb < 1 ? 40 : lb < 3 ? 64 : 76, inn = eio(p(lb, 3.3, 4)), out = eo(p(lb, 4, 5.4));
+    // the door
+    g.save(); g.strokeStyle = "#FFF6E9"; g.lineWidth = 12; g.globalAlpha = 0.9; g.beginPath(); g.arc(CX, cy, 46 + 10 * pop(lb, 4, 3), 0, 7); g.stroke(); g.restore();
+    D.forEach((d, i) => {
+      if (i >= shown) return;
+      const win = i === 23, ang = d.a + lb * d.sp * (i % 2 ? 1 : -1);
+      let r = R * d.r * (1 - inn * 0.86) + 70; if (lb >= 4) r = win ? 0 : 70 + R * (0.14 + out * (0.5 + d.r * 0.6));
+      const x = CX + Math.cos(ang) * r * (V ? 0.95 : 1.9), y = cy + Math.sin(ang) * r * (V ? 1.25 : 0.95), k = pop(lb, [0, 1, 3][d.kind], 4);
+      const sz = [9, 12, 16][d.kind] * (1 + 1.2 * k) * (win && lb >= 4 ? 2.2 : 1);
+      g.save(); g.globalAlpha = lb >= 4 && !win ? 0.5 - 0.2 * out : 1; g.fillStyle = lb >= 4 ? (win ? "#FF4B2B" : "#6B5F58") : "#FFF6E9";
+      if (win && lb >= 4) { g.shadowColor = "#FF4B2B"; g.shadowBlur = 50; }
+      g.translate(x, y); if (d.kind === 2) g.rotate(0.785); if (d.kind === 0) { g.beginPath(); g.arc(0, 0, sz, 0, 7); g.fill(); } else g.fillRect(-sz, -sz, sz * 2, sz * 2);
+      g.restore();
+    });
+    reveal(n1, lb, 0, { out: 3.7 }); reveal(n2, lb, 1, { out: 3.7 }); reveal(n3, lb, 3, { out: 3.8 }); reveal(big, lb, 4, { gap: 0.1 }); reveal(small, lb, 5, { gap: 0.05 });
+  };
+});
+
+// Scene 7: the message goes out, and the registry says so.
+scene(48, 56, (root) => {
+  const scr = Screen(root, "daniel · the real dashboard", SW, SH);
+  const lead = line(root, "Daniel sends one message.", { size: HS - 18, y: TY + 12 }), big = line(root, "Josh answers.", { size: HS + 30, y: TY - 14, cls: "go" }), small = line(root, "On the record: the whole team sees it, and every agent.", { size: V ? 34 : SS + 4, y: TY + HS + 34, sub: true });
+  return (lb) => {
+    const done = lb >= 3, row = BX["c.row"] || [0, 0, 800, 80], btn = BX["c.sent"] || [0, 0, 80, 40], R = around(row, V ? 0.62 : 1.12, ASP), zoom = eio(p(lb, 0, 2.2));
+    scr.draw(done ? "c001" : "c000", mix(V ? LIST : HOME, V ? around([row[0], row[1], row[2] * 0.62, row[3]], 1.12, ASP) : R, zoom));
+    const tgt = ctr(btn), go = eio(p(lb, 1.2, 2.8));
+    scr.pointer(lerp(tgt[0] - 380, tgt[0], go), lerp(tgt[1] + 260, tgt[1], go), done ? 1 - p(lb, 3.3, 3.8) : p(lb, 0.8, 1.2)); scr.ripple(tgt[0], tgt[1], done ? p(lb, 3, 3.5) : 0);
+    scr.ring(row, done ? Math.max(pop(lb, 3, 2.5), 0.3 * pop(lb, 4, 3), 0.25 * pop(lb, 5, 3)) : 0, "#2FD08A");
+    const inn = eo(p(lb, 0, 0.45));
+    scr.pose(SX, lerp(H + SH, SY, inn), { ry: 5 + Math.sin(lb * 0.7) * 0.8, rx: lerp(40, 4, inn) });
+    scr.sweep(p(lb, 3, 3.8));
+    reveal(lead, lb, 0.3, { gap: 0.06, out: 3.6 }); reveal(big, lb, 4, { gap: 0.06 }); reveal(small, lb, 5, { gap: 0.04 });
+  };
+});
+
+// Scene 8: however you find him, it is one record.
+scene(56, 64, (root) => {
+  const pw = V ? 960 : 1300, phh = V ? 124 : 130, gap = V ? 150 : 156, y0 = V ? CY - 220 : CY - 170, fs = V ? 40 : 50;
+  const rows = [["Email", "josh.hale@example.org"], ["LinkedIn", "linkedin.com/in/josh-hale"], ["X", "@joshhale"]].map((r) => { const e = el("div", "pill", root, `<b style="font-size:${fs}px;width:${V ? 210 : 280}px">${r[0]}</b><code style="font-size:${fs - 6}px">${r[1]}</code>`); e.style.width = pw + "px"; e.style.height = phh + "px"; return e; });
+  const card = el("div", "card", root, `<div><div style="font:800 ${V ? 60 : 76}px var(--sans);letter-spacing:-.03em">Josh Hale</div><div style="font:500 ${V ? 25 : 36}px var(--mono);color:#5C514B;margin-top:8px;white-space:nowrap">j•••@example.org · in/jos••• · @jos•••</div></div><div style="font:700 ${V ? 30 : 40}px var(--sans);background:#FDE9C8;color:#7A4B00;padding:12px 24px;border-radius:999px;white-space:nowrap">held by daniel</div>`);
+  card.style.width = pw + "px"; card.style.height = (V ? 210 : 230) + "px"; card.style.padding = V ? "0 40px" : "0 48px";
+  const lead = line(root, "Email, LinkedIn or X?", { size: HS - 10, y: TY + 6 }), big = line(root, "It's the same Josh.", { size: V ? HS - 4 : HS + 22, y: TY - 8, cls: "coral" }), small = line(root, "Only the name matches? Then a person decides.", { size: V ? 32 : SS + 2, y: V ? H - 715 : H - 110, sub: true });
+  return (lb) => {
+    const join = eio(p(lb, 3.4, 4));
+    rows.forEach((e, i) => { const q = eo(p(lb, [0, 1, 3][i], [0, 1, 3][i] + 0.3)), k = pop(lb, [0, 1, 3][i], 4);
+      place(e, CX - pw / 2, lerp(y0 + i * gap, y0 + gap, join)); e.style.opacity = q * (1 - join); e.style.transform = `translateX(${(1 - q) * (i % 2 ? 160 : -160)}px) scale(${1 + 0.04 * k - 0.1 * join})`; });
+    place(card, CX - pw / 2, y0 + gap - (V ? 44 : 50)); card.style.opacity = lb >= 4 ? 1 : join * join; card.style.transform = `scale(${lerp(0.86, 1, join) + 0.05 * pop(lb, 4, 3)})`;
+    reveal(lead, lb, 0.2, { gap: 0.06, out: 3.6 }); reveal(big, lb, 4, { gap: 0.1 }); reveal(small, lb, 6, { gap: 0.04 });
+  };
+});
+
+// The chorus: the line.
+scene(64, 72, (root) => {
+  const S = V ? 200 : 300, ring = el("div", "abs", root);
+  const up = V ? 150 : 75, a = line(root, "One person.", { size: S, y: CY - S * 1.08 - up }), b = line(root, "One knock.", { size: S, y: CY + S * 0.06 - up, cls: "coral" });
+  Object.assign(ring.style, { borderRadius: "50%", border: "14px solid rgba(255,246,233,.14)" });
+  return (lb, t) => {
+    const bass = envAt("bass", t), r = Math.min(W, H) * (0.42 + 0.05 * bass + 0.06 * pop(lb, 4, 2));
+    place(ring, CX - r, CY - r - up, 2 * r - 28, 2 * r - 28); ring.style.borderColor = `rgba(255,75,43,${(0.1 + 0.3 * bass).toFixed(2)})`;
+    a.words.forEach((s, i) => { const hb = [0, 1][i], q = eo(p(lb, hb, hb + 0.22)), k = pop(lb, hb, 4); s.style.opacity = q; s.style.transform = `scale(${1 + 0.12 * k})`; s.style.filter = "none"; });
+    b.words.forEach((s, i) => { const hb = [4, 5][i], q = eo(p(lb, hb, hb + 0.22)), k = pop(lb, hb, 4); s.style.opacity = q; s.style.transform = `scale(${1 + 0.12 * k})`; s.style.filter = "none"; });
+  };
+});
+
+// Four beats of everything that happened, one cut per note the band plays.
+scene(72, 76, (root) => {
+  const scr = Screen(root, "oneknock", SW, SH), word = el("div", "h abs", root); Object.assign(word.style, { left: 0, width: W + "px", textAlign: "center", fontSize: (V ? HS + 4 : HS + 40) + "px", top: (TY - 20) + "px" });
+  const R2 = V ? 1.25 : 2.0;
+  const CUTS = [[A_END, "a.result", R2, "Granted.", "#2FD08A"], [B_END, "b.result", R2, "Taken.", "#FF5A52"], ["c001", "c.row", V ? 0.7 : 1.12, "On the record.", "#F2B544"], [A_END, "a.list", V ? 0.8 : 1.05, "One shared list.", "#FFF6E9"]];
+  return (lb, t) => {
+    const n = strikes(72, 76, t), last = lastStrike(72, 76, t), c = CUTS[n % CUTS.length], k = last == null ? pop(lb, 0, 5) : Math.exp(-(t - last) * 8);
+    scr.draw(c[0], around(BX[c[1]] || [0, 0, 600, 400], c[2], ASP)); scr.ring(BX[c[1]] || [0, 0, 0, 0], 0.3 + 0.7 * k, c[4]);
+    scr.pose(SX + (n % 2 ? 1 : -1) * 90 * k, SY, { ry: (n % 2 ? 9 : -9) * (0.3 + 0.7 * k), rx: 4 });      // each cut slides in from the other side
+    scr.sweep(1 - k);
+    word.textContent = c[3]; word.style.color = c[4]; word.style.transform = `translateY(${(-16 * k).toFixed(1)}px)`;
+  };
+});
+
+// The name.
+scene(76, 200, (root) => {
+  const ms = V ? 230 : 210, mark = el("div", "abs", root, KNOCKER(ms));
+  const name = line(root, "OneKnock", { size: V ? 200 : 250, y: CY - (V ? 190 : 30) }), tag = line(root, "One person, one knock.", { size: V ? 48 : 52, y: CY + (V ? 60 : 260), sub: true, cls: "coral" });
+  const cta = line(root, "The list your team checks before messaging anyone.", { size: V ? 34 : 34, y: CY + (V ? 150 : 345), sub: true });
+  return (lb) => {
+    const drop = eo(p(lb, 0, 0.3));
+    place(mark, CX - ms / 2, lerp(-300, CY - (V ? 490 : 310), drop)); mark.style.transformOrigin = "50% 8%"; mark.style.transform = `rotate(${(Math.sin(lb * 7) * 16 * Math.exp(-lb * 0.9)).toFixed(2)}deg)`;
+    reveal(name, lb, 1, { gap: 0 }); reveal(tag, lb, 3, { gap: 0.06 }); reveal(cta, lb, 4, { gap: 0.05 });
+    root.style.transform = `scale(${(1 + 0.03 * p(lb, 0, 9)).toFixed(4)})`;
+  };
+});
+
+// ---- Josh and Daniel. Josh is the person the whole team is writing to; Daniel is on the team. They stand at the edge
+// of the frame and live through what the film says: first the pile-up, then the registry. cast.js draws them; one
+// canvas above the scenes holds the two of them and whatever passes between them.
+const castCv = el("canvas", "abs"); castCv.width = W; castCv.height = H; castCv.style.left = castCv.style.top = "0";
+const cg = castCv.getContext("2d"), castUi = el("div", "abs"); Object.assign(castUi.style, { left: 0, top: 0, width: W + "px", height: H + "px" });
+const chipJ = el("div", "chip name abs", castUi, "Josh · you want to reach him"), chipD = el("div", "chip name abs", castUi, "Daniel · on your team"), tagJ = el("div", "tag abs", castUi, "held by daniel");
+const R = Cast.rest, KINDS = { lh: 1, rh: 1, back: 1 };
+// A pose is the handful of values that differ from rest. tw() is part-way between two; keys() holds each pose from its
+// beat until the next, taking a moment to get there.
+function tw(a, b, f) {
+  const o = {};
+  for (const k in a) if (!(k in b)) o[k] = KINDS[k] ? (f < 0.5 ? a[k] : Cast.REST[k]) : lerp(a[k], Cast.REST[k], f);
+  for (const k in b) { const x = k in a ? a[k] : Cast.REST[k]; o[k] = KINDS[k] ? (f < 0.5 ? x : b[k]) : lerp(x, b[k], f); }
+  return o;
+}
+function keys(lb, ks) { let cur = ks[0][1]; for (let i = 1; i < ks.length; i++) { const [b0, o, d = 0.3] = ks[i]; if (lb < b0) break; cur = lb >= b0 + d ? o : tw(cur, o, eio(p(lb, b0, b0 + d))); } return cur; }
+const EX = {
+  calm: { smile: 0.25, lid: 0.92 }, wary: { smile: -0.2, lid: 0.8, brow: 3, browA: 0.15 }, annoyed: { smile: -0.55, lid: 0.62, brow: 5, browA: 0.32 },
+  fedup: { smile: -0.6, lid: 0, shut: 0.1, brow: 3, browA: 0.22, open: 0.34, mark: 1 }, deadpan: { smile: -0.25, lid: 0.5, brow: 4, browA: 0.1 },
+  wince: { lid: 0, shut: 0.1, brow: 6, browA: 0.34, grim: 1, shy: 0.7 }, shock: { eye: 1.18, brow: -9, browA: -0.12, open: 0.55, smile: -0.2 },
+  worry: { grim: 1, brow: -6, browA: -0.38, eye: 1.08, sweat: 1 }, uneasy: { smile: -0.3, brow: -4, browA: -0.28 }, curious: { smile: 0.1, brow: -7, eye: 1.08, open: 0.16 },
+  focus: { smile: 0.1, lid: 0.82, brow: 2, browA: 0.12 }, happy: { smile: 0.9, open: 0.5, lidB: 0.72, brow: -3 }, grin: { smile: 1, open: 0.35, lidB: 0.72, brow: -2 }, glad: { smile: 0.7, lid: 0.95, brow: -2 },
+  tuned: { lid: 0, shut: 1, smile: 0.5 },
+};
+const POCK = { lx: -80, ly: 528, rx: 80, ry: 528, pocket: 1 }, TUNED = { ...POCK, hp: 1, notes: 1, ...EX.tuned };      // hands in his pocket; headphones on, eyes shut
+const PUMP = { rx: 160, ry: 6, re: -0.5, rh: 1 }, THUMB = { rx: 120, ry: 110, re: -0.4, rh: 3 }, BEHIND = { lx: -52, ly: -30, le: -1, rx: 52, ry: -30, re: -1, back: 1 }, HEAD = { lx: -56, ly: -84, le: -1, rx: 56, ry: -84, re: -1 };
+// where each of them stands, scene by scene: the middle of the head, and the size
+const AT = V
+  ? { count: [795, 640, 1.35], b1: [540, 1340, 1.3], b2: { J: [775, 1340, 1.25], D: [305, 1340, 1.25] }, logo: { J: [790, 1355, 1.15], D: [290, 1355, 1.15] }, win: { J: [838, 1408, 0.9], D: [242, 1408, 0.9] },
+      term: { J: [838, 1408, 0.9], D: [242, 1408, 0.9] }, dots: { J: [838, 1408, 0.9], D: [242, 1408, 0.9] }, chorus: { J: [830, 1150, 1.1], D: [250, 1150, 1.1] }, end: { J: [800, 1340, 1.2], D: [280, 1340, 1.2] } }
+  : { count: [1740, 470, 1.2], b1: [960, 886, 1], b2: { J: [1370, 886, 1], D: [550, 886, 1] }, logo: { J: [1655, 740, 1], D: [265, 740, 1] }, win: { J: [1772, 566, 0.84], D: [148, 566, 0.84] },
+      term: { J: [1772, 566, 0.84], D: [148, 566, 0.84] }, dots: { J: [1700, 846, 0.84], D: [220, 846, 0.84] }, chorus: { J: [1354, 880, 0.9], D: [566, 880, 0.9] }, end: { J: [1690, 800, 1], D: [230, 800, 1] } };
+const put = (st, pos) => { st.x = pos[0]; st.y = pos[1]; st.s = pos[2]; return st; };
+const mixp = (a, b, f) => [lerp(a[0], b[0], f), lerp(a[1], b[1], f), lerp(a[2], b[2], f)];
+const low = (pos) => (SAFE - pos[1]) / pos[2] < 330;      // so little room under him that a hand has to come up to be seen
+const lapOf = (pos) => clamp((SAFE - pos[1]) / pos[2] - 115, 128, 330);      // how high the laptop's lid stands, so that its top can be seen
+const typing = (y) => ({ lx: -74, ly: y + 150, rx: 74, ry: y + 150, laptop: 1, lapY: y, glow: 0.8, gy: 0.8, pitch: 0.55 });
+const phoneOf = (pos, up) => (up || low(pos) ? { lx: -96, ly: 170, phone: 1, gx: -0.55, gy: 0.75, turn: -0.3, pitch: 0.5 } : { lx: -78, ly: 238, phone: 1, gx: -0.4, gy: 0.9, turn: -0.2, pitch: 0.7 });
+const phoneAt = (st) => Cast.at(st, st.lx + 18, st.ly - 67);
+function look(st, x, y, k = 1) { const dx = clamp((x - st.x) / (300 * st.s), -1, 1), dy = clamp((y - st.y) / (260 * st.s), -1, 1); st.gx = lerp(st.gx, dx, k); st.gy = lerp(st.gy, dy, k); st.turn = lerp(st.turn, dx * 0.7, k); st.pitch = lerp(st.pitch, dy * 0.6, k); return st; }
+// what passes between them
+function ringAt(g, x, y, r, a, color, w = 6) { if (a <= 0.01 || r <= 0) return; g.save(); g.globalAlpha = Math.min(1, a); g.strokeStyle = color; g.lineWidth = w; g.beginPath(); g.arc(x, y, r, 0, 7); g.stroke(); g.restore(); }
+function spark(g, a, b, q, color, lift) {      // something sent: a point of light crossing from a to b along an arc, with a tail
+  if (q <= 0 || q >= 1) return;
+  const e = eio(q), at = (f) => [lerp(a[0], b[0], f), lerp(a[1], b[1], f) - Math.sin(f * Math.PI) * lift];
+  g.save(); g.fillStyle = g.strokeStyle = color; g.lineCap = "round";
+  for (let i = 28; i >= 1; i--) { const f0 = Math.max(0, e - i * 0.009), f1 = Math.max(0, e - (i - 1) * 0.009), a0 = at(f0), a1 = at(f1); g.globalAlpha = 0.8 * (1 - i / 29); g.lineWidth = 22 * (1 - i / 30); g.beginPath(); g.moveTo(a0[0], a0[1]); g.lineTo(a1[0], a1[1]); g.stroke(); }
+  const c = at(e); g.globalAlpha = 1; g.shadowColor = color; g.shadowBlur = 44; g.beginPath(); g.arc(c[0], c[1], 14, 0, 7); g.fill(); g.shadowBlur = 0; g.fillStyle = "#fff"; g.beginPath(); g.arc(c[0], c[1], 7, 0, 7); g.fill();
+  g.restore();
+}
+function badge(g, x, y, n, sc) {
+  g.save(); g.fillStyle = "#FF4B2B"; g.shadowColor = "rgba(0,0,0,.5)"; g.shadowBlur = 14; g.beginPath(); g.arc(x, y, 25 * sc, 0, 7); g.fill(); g.shadowBlur = 0;
+  g.fillStyle = "#fff"; g.font = `800 ${Math.round(30 * sc)}px -apple-system, "SF Pro Display", "Helvetica Neue", Arial, sans-serif`; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(String(n), x, y + 1.5 * sc); g.restore();
+}
+function burst(g, x, y, q, color, n, r0, r1) {
+  if (q <= 0 || q >= 1) return; g.save(); g.strokeStyle = color; g.lineCap = "round"; g.lineWidth = 9 * (1 - q) + 2; g.globalAlpha = 1 - q;
+  for (let i = 0; i < n; i++) { const a = i / n * 6.283 + 0.3, ra = lerp(r0, r1, eo(q)), rb = ra + 34 * (1 - q); g.beginPath(); g.moveTo(x + Math.cos(a) * ra, y + Math.sin(a) * ra); g.lineTo(x + Math.cos(a) * rb, y + Math.sin(a) * rb); g.stroke(); }
+  g.restore();
+}
+function cross(g, x, y, sz, a, color) { if (a <= 0.01) return; g.save(); g.globalAlpha = Math.min(1, a); g.strokeStyle = color; g.lineWidth = 9; g.lineCap = "round"; g.beginPath(); g.moveTo(x - sz, y - sz); g.lineTo(x + sz, y + sz); g.moveTo(x + sz, y - sz); g.lineTo(x - sz, y + sz); g.stroke(); g.restore(); }
+
+const SHOW = [], act = (from, to, fn) => SHOW.push({ from, to, fn });
+// The count: every message that lands on the big phone lands on the one in Josh's hand.
+act(-8, 0, (lb) => {
+  const pos = AT.count, ph = { ...phoneOf(pos, V), rx: 80, ry: 528, pocket: 1, cut: V ? 330 : 2000 }, q = lb - Math.floor(lb);      // in the tall cut he is a bust beside the phone, with the words under him
+  const J = put(R(keys(lb, [[0, { ...ph, ...EX.calm }], [1, { ...ph, ...EX.wary }, 0.5], [3, { ...ph, ...EX.annoyed }, 0.6],
+    [5, { ...ph, ...EX.fedup, tilt: 6, shy: -0.5, pitch: -0.6, gy: -0.5 }, 0.35], [6.9, { ...ph, ...EX.deadpan, gx: 0, gy: 0, turn: 0, pitch: 0 }, 0.35]])), pos);
+  J.buzz = Math.exp(-q * 4);
+  return { J, fx(g) {
+    const c = phoneAt(J), n = clamp(Math.floor(lb) + 1, 1, 8);
+    ringAt(g, c[0], c[1], (40 + 90 * eo(q)) * J.s, (1 - q) * (1 - q), "#FF4B2B", 6);
+    badge(g, c[0] - 38 * J.s, c[1] - 64 * J.s, n, J.s * (1 + 0.45 * Math.exp(-q * 9)));
+  } };
+});
+// The problem. Eight knocks on Josh; then Daniel sends his, and so does everyone else, and Josh shuts them all out.
+act(0, 8, (lb, t) => {
+  const pj = mixp(AT.b1, AT.b2.J, eio(p(lb, 3.7, 4.3))), pd = AT.b2.D, lapY = lapOf(pd), type = typing(lapY), ph = { ...phoneOf(pj), rx: 80, ry: 528, pocket: 1 }, ears = { lx: -96, ly: 2, le: -1, rx: 96, ry: 2, re: -1 };
+  const J = put(R(keys(lb, [[0, { ...ph, ...EX.wary, gx: 0, gy: -0.8, turn: 0, pitch: -0.6 }], [1, { ...ph, ...EX.wince }, 0.12], [2.1, { ...ph, ...EX.annoyed }, 0.3],
+    [3, { ...ph, ...EX.deadpan, mark: 1, gx: 0, gy: 0, turn: 0, pitch: 0 }, 0.2], [4.2, { ...ph, ...EX.annoyed }, 0.4], [5.6, { ...ph, ...EX.annoyed, brow: 7, gx: -1, gy: 0, turn: -0.6, pitch: 0 }, 0.15],
+    [6.85, { ...ears, ...EX.fedup, mark: 0.6 }, 0.25], [7.2, { ...ears, hp: 1, lid: 0, shut: 0.5, smile: -0.2, turn: 0.45 }, 0.1], [7.55, { ...POCK, hp: 1, lid: 0, shut: 0.5, smile: -0.15, turn: 0.45, tilt: 3 }, 0.3]])), pj);
+  J.buzz = 0; for (const e of [1, 1.115, 1.23, 1.345, 1.46, 1.575, 1.69, 1.805, 5.55, 6.4, 6.85]) if (lb >= e) J.buzz = Math.max(J.buzz, Math.exp(-(lb - e) * 6));
+  const D = put(R(keys(lb, [[0, { ...type, ...EX.focus, smile: 0.35 }], [5, { ...type, rx: 96, ry: lapY - 46, re: -0.3, ...EX.grin }, 0.1], [5.25, { ...type, ...EX.glad, gx: 1, gy: 0, turn: 0.55, pitch: 0 }, 0.25],
+    [5.95, { ...type, ...EX.shock, gx: -0.3, gy: -0.9, pitch: -0.6 }, 0.15], [6.55, { ...HEAD, laptop: 1, lapY, ...EX.worry }, 0.25], [7.4, { ...HEAD, laptop: 1, lapY, ...EX.worry, brow: -9, gx: 1, turn: 0.5 }, 0.3]])), pd);
+  D.y += (1 - eo(p(lb, 3.8, 4.3))) * 800; if (lb < 5) D.bob += Math.sin(t * 40) * 1.3;      // he comes up at "Two laptops", typing
+  return { J, D, fx(g) {
+    for (let i = 0; i < 8; i++) { const q = p(lb, 1 + i * 0.115, 1.55 + i * 0.115); if (q > 0 && q < 1) { const a = -1.571 + (i - 3.5) * 0.62, c = Cast.at(J, Math.cos(a) * 215, Math.sin(a) * 195 - 10); ringAt(g, c[0], c[1], (14 + 46 * eo(q)) * J.s, 1 - q, "#FF4B2B", 6); } }
+    const to = phoneAt(J), u = D.s;
+    spark(g, Cast.at(D, 0, lapY), to, p(lb, 5, 5.55), "#FFF6E9", 150 * u);      // Daniel's message, and then everyone else's
+    [[5.9, 6.4, -60, 230], [6.35, 6.85, -250, 170], [6.75, 7.2, 70, 280]].forEach(([a, b, dy, lift]) => spark(g, [-40, D.y + dy * u], to, p(lb, a, b), "#FF4B2B", lift * u));
+    for (const e of [5.55, 6.4, 6.85, 7.2]) ringAt(g, to[0], to[1], (30 + 80 * eo(p(lb, e, e + 0.5))) * J.s, lb >= e ? 1 - p(lb, e, e + 0.5) : 0, "#FF4B2B", 5);
+  } };
+});
+// The name arrives, and then the registry. Josh has stopped listening; Daniel looks it over.
+act(8, 16, (lb) => {
+  const f = eio(p(lb, 2.75, 3.5)), J = put(R(TUNED), mixp(AT.logo.J, AT.win.J, f)), chin = { rx: 30, ry: 132, re: 0.7, rh: 1 };
+  const D = put(R(keys(lb, [[0, { ...EX.uneasy }], [0.35, { ...EX.curious }, 0.3], [1.6, { ...EX.glad }, 0.4], [3.4, { ...chin, ...EX.focus, smile: 0.25 }, 0.4], [5, { ...chin, ...EX.glad }, 0.3]])), mixp(AT.logo.D, AT.win.D, f));
+  const g2 = eio(p(lb, 2.6, 3.3)); look(D, lerp(CX, SX + Math.sin(lb * 1.4) * SW * 0.2, g2), lerp(CY - 180, SY - 120 + Math.cos(lb * 1.1) * 140, g2));
+  return { J, D };
+});
+// Daniel claims Josh: he types, he presses, it is his. From here Josh carries the claim.
+act(16, 24, (lb, t) => {
+  const pd = AT.win.D, lapY = lapOf(pd), type = typing(lapY), J = put(R(TUNED), AT.win.J);
+  const D = put(R(keys(lb, [[0, { ...type, ...EX.focus }], [3.35, { ...type, rx: 96, ry: lapY - 46, re: -0.3, ...EX.focus }, 0.3], [3.92, { ...type, ...EX.focus }, 0.08],
+    [4.06, { ...type, ...PUMP, ...EX.happy, glow: 0.4, gy: 0, pitch: 0 }, 0.14], [5.7, { ...type, ...EX.glad, glow: 0.4, gy: 0, pitch: 0 }, 0.4]])), pd);
+  if (lb > 0.25 && lb < 3.3) D.bob += Math.sin(t * 40) * 1.3;
+  if (lb >= 4) { look(D, SX, SY - 80, 0.8 * (1 - p(lb, 6.3, 7))); if (lb < 5.7) D.ry -= 16 * Math.abs(Math.sin((lb - 4) * Math.PI * 2)) * Math.exp(-(lb - 4) * 1.2); }
+  return { J, D, fx(g) { const c = Cast.at(J, 0, 20); ringAt(g, c[0], c[1], (150 + 90 * eo(p(lb, 4, 4.6))) * J.s, lb >= 4 ? 1 - p(lb, 4, 4.6) : 0, "#2FD08A", 7); } };
+});
+// Bob tries the same person and is refused: his knock stops at the door, and Josh barely looks up.
+act(24, 32, (lb) => {
+  const J = put(R(keys(lb, [[0, TUNED], [4.08, { ...POCK, hp: 1, lid: 0.6, brow: -5, smile: 0.05 }, 0.12], [5.2, TUNED, 0.35]])), AT.win.J);
+  const D = put(R(keys(lb, [[0, { ...BEHIND, ...EX.calm, smile: 0.35 }], [3.3, { ...BEHIND, ...EX.focus, brow: -3 }, 0.3], [4.05, { ...THUMB, ...EX.grin }, 0.2], [6.6, { ...EX.glad }, 0.5]])), AT.win.D);
+  look(D, SX, SY - 60, 0.8); if (lb >= 4.08 && lb < 5.3) look(J, SX, SY, 0.9);
+  const c0 = Cast.at(J, 0, 30), from = V ? [J.x - 90, SY + SH / 2 - 30] : [SX + SW / 2 - 260, SY - 40], dd = Math.hypot(from[0] - c0[0], from[1] - c0[1]) || 1, rs = 212 * J.s, edge = [c0[0] + (from[0] - c0[0]) / dd * rs, c0[1] + (from[1] - c0[1]) / dd * rs];
+  return { J, D, fx(g) {
+    spark(g, from, edge, p(lb, 4, 4.3), "#FF5A52", 0);
+    const a = lb >= 4.3 ? Math.exp(-(lb - 4.3) * 2.6) : 0; ringAt(g, c0[0], c0[1], rs, a, "#FF5A52", 6); cross(g, edge[0], edge[1], 15 + 10 * a, a * 1.4, "#FF5A52");
+  } };
+});
+// The agents ask too, so Daniel can sit back.
+act(32, 40, (lb) => {
+  const J = put(R(TUNED), AT.term.J), D = put(R(keys(lb, [[0, { ...BEHIND, ...EX.calm, smile: 0.4 }], [3, { ...BEHIND, ...EX.curious, open: 0 }, 0.2], [4, { ...BEHIND, ...EX.grin }, 0.2], [6.2, { ...BEHIND, ...EX.glad }, 0.5]])), AT.term.D);
+  look(D, CX, V ? 860 : 620, 0.85);
+  return { J, D };
+});
+// Seventy-six at once: Daniel holds his breath, and then there is one.
+act(40, 48, (lb) => {
+  const J = put(R(TUNED), AT.dots.J), D = put(R(keys(lb, [[0, { ...EX.uneasy }], [3.3, { ...EX.worry }, 0.3], [4.05, { ...PUMP, ...EX.happy }, 0.14], [5.7, { ...EX.glad }, 0.5]])), AT.dots.D), cy = V ? CY - 250 : CY + 10, on = lb < 4 ? 1 : 0;
+  look(D, CX + Math.cos(lb * 1.3) * W * 0.22 * on, cy + Math.sin(lb * 1.7) * 160 * on, 0.9);
+  return { J, D };
+});
+// One message goes out. Josh hears this one: the headphones come down, he reads it, and his answer lands on "Josh answers."
+act(48, 56, (lb) => {
+  const pj = AT.win.J, pd = AT.win.D, lapY = lapOf(pd), type = typing(lapY), ph = { ...phoneOf(pj), rx: 80, ry: 528, pocket: 1 }, send = { ...type, rx: 96, ry: lapY - 46, re: -0.3 };
+  const J = put(R(keys(lb, [[0, TUNED], [1.85, { ...POCK, hp: 1, ...EX.curious }, 0.12], [2.1, { lx: -80, ly: 528, rx: 96, ry: 2, re: -1, pocket: 1, ...EX.curious }, 0.2], [2.45, { ...ph, ...EX.calm }, 0.3], [3.2, { ...ph, ...EX.glad }, 0.3],
+    [4.05, { ...ph, ...THUMB, ...EX.happy, gx: -1, gy: 0, turn: -0.5, pitch: 0 }, 0.25]])), pj);
+  J.buzz = lb >= 1.8 ? Math.exp(-(lb - 1.8) * 3) : 0;
+  const D = put(R(keys(lb, [[0, { ...type, ...EX.focus, smile: 0.3 }], [0.95, { ...send, ...EX.glad }, 0.1], [1.2, { ...type, ...EX.glad, gx: 1, gy: 0, turn: 0.5, pitch: 0 }, 0.3], [2.85, { ...send, ...EX.focus }, 0.12], [3.05, { ...type, ...EX.glad }, 0.2],
+    [4.02, { ...type, ...PUMP, ...EX.happy, gy: 0, pitch: 0 }, 0.14], [5.5, { ...type, ...THUMB, ...EX.grin, gy: 0, pitch: 0 }, 0.2], [6.8, { ...type, ...EX.glad, gx: 1, gy: 0, turn: 0.4, pitch: 0 }, 0.4]])), pd);
+  return { J, D, fx(g) {
+    const a = Cast.at(D, 0, lapY), c = lb < 2.45 ? Cast.at(J, -40, 190) : phoneAt(J), lift = V ? 130 : 330;
+    spark(g, a, c, p(lb, 1, 1.8), "#FFF6E9", lift); ringAt(g, c[0], c[1], (30 + 90 * eo(p(lb, 1.8, 2.4))) * J.s, lb >= 1.8 ? 1 - p(lb, 1.8, 2.4) : 0, "#FFF6E9", 6);
+    if (lb >= 2.5 && lb < 3.45) badge(g, c[0] - 38 * J.s, c[1] - 64 * J.s, 1, J.s * (1 + 0.4 * Math.exp(-(lb - 2.5) * 6)));
+    spark(g, c, a, p(lb, 3.45, 4), "#2FD08A", lift); ringAt(g, a[0], a[1], (30 + 90 * eo(p(lb, 4, 4.55))) * D.s, lb >= 4 ? 1 - p(lb, 4, 4.55) : 0, "#2FD08A", 6);      // and the answer comes back, on the word
+  } };
+});
+// However the team finds him, it is the one Josh.
+act(56, 64, (lb) => {
+  const gap = V ? 150 : 156, y0 = V ? CY - 220 : CY - 170, i = lb < 1 ? 0 : lb < 3 ? 1 : 2;
+  const J = put(R(keys(lb, [[0, { ...POCK, ...EX.calm }], [4.05, { lx: -80, ly: 528, pocket: 1, rx: 70, ry: 150, re: -0.4, rh: 3, ...EX.grin }, 0.2]])), AT.win.J);
+  const D = put(R(keys(lb, [[0, { ...EX.calm, smile: 0.4 }], [4.05, { ...THUMB, ...EX.grin }, 0.2]])), AT.win.D);
+  look(J, CX, y0 + (lb < 4 ? i : 1) * gap + 60, 0.9 * (1 - p(lb, 5.6, 6.2))); look(D, CX, y0 + gap + 60, 0.8);
+  return { J, D };
+});
+// One person, one knock: their fists meet on the word.
+act(64, 72, (lb) => {
+  const pj = AT.chorus.J, pd = AT.chorus.D, s = pd[2], cy = pd[1] + (V ? 250 : 108) * s, dx = (CX - 21 * s - pd[0]) / s - 24, dy = (cy - pd[1]) / s, wind = V ? [150, 190] : [dx - 150, dy - 40], back = 20 * Math.sin(clamp((lb - 5) * 4) * Math.PI);
+  const D = put(R(keys(lb, [[0, { ...EX.glad }], [3.5, { rx: wind[0], ry: wind[1], re: -1, rh: 1, rt: 1, ...EX.grin }, 0.45], [4.8, { rx: dx, ry: dy, re: -1, rh: 1, rt: 1, ...EX.happy }, 0.2], [6.1, { ...EX.grin }, 0.5]])), pd);
+  const J = put(R(keys(lb, [[0, { ...POCK, ...EX.calm }], [1, { ...POCK, ...EX.glad }, 0.3], [3.5, { rx: 80, ry: 528, pocket: 1, lx: -wind[0], ly: wind[1], le: -1, lh: 1, lt: 1, ...EX.grin }, 0.45],
+    [4.8, { rx: 80, ry: 528, pocket: 1, lx: -dx, ly: dy, le: -1, lh: 1, lt: 1, ...EX.happy }, 0.2], [6.1, { ...POCK, ...EX.grin }, 0.5]])), pj);
+  if (lb >= 5 && lb < 6.1) { D.rx -= back; J.lx += back; }
+  const w = eio(p(lb, 3.2, 3.6)), off = 1 - p(lb, 6.1, 6.6);
+  look(J, CX, CY - 200, 0.8 * (1 - w)); look(J, D.x, D.y, 0.8 * w * off); look(D, J.x, J.y, 0.8 * off);
+  return { J, D, fx(g) {
+    const q = p(lb, 5, 5.7); ringAt(g, CX, cy, (20 + 190 * eo(q)) * s, lb >= 5 ? 1 - q : 0, "#FF4B2B", 9); ringAt(g, CX, cy, (10 + 110 * eo(q)) * s, lb >= 5 ? (1 - q) * 0.8 : 0, "#FFF6E9", 5); burst(g, CX, cy, q, "#FFF6E9", 10, 46 * s, 150 * s);
+  } };
+});
+act(72, 76, () => { const J = put(R({ ...POCK, ...EX.grin }), AT.win.J), D = put(R({ ...EX.glad, smile: 0.8 }), AT.win.D); look(J, SX, SY, 0.6); look(D, SX, SY, 0.6); return { J, D }; });
+act(76, 200, (lb) => {
+  const J = put(R(keys(lb, [[0, { ...POCK, ...EX.glad }], [3, { lx: -80, ly: 528, pocket: 1, rx: 150, ry: -14, re: -0.9, rh: 4, ...EX.grin }, 0.3]])), AT.end.J);
+  const D = put(R(keys(lb, [[0, { ...EX.glad }], [1, { ...THUMB, ...EX.grin }, 0.25]])), AT.end.D);
+  if (lb > 3) J.rx += Math.sin((lb - 3) * 5) * 14 * (1 - p(lb, 5.5, 6.5));      // a wave
+  return { J, D };
+});
+
+const TIN = 0.5, TOUT = 0.32, CHIPAT = V ? { J: [0, -182, 0], D: [0, -182, 0] } : { J: [125, -182, 1], D: [-118, -30, 1] }, TAGAT = V ? [-122, -24, 1] : [0, -200, 0];
+function label(n, st, off, a, extra = "") {      // off: where on the figure, and whether the label ends there (1) or is centred on it (0)
+  if (!st || a <= 0.01) { n.style.opacity = 0; return; }
+  const c = Cast.at(st, off[0], off[1]); Object.assign(n.style, { opacity: a, left: c[0] + "px", top: c[1] + "px", transform: `translate(${off[2] ? "-100%" : "-50%"}, -50%) ${extra}` });
+}
+function castFrame(b, t, k) {
+  cg.clearRect(0, 0, W, H);
+  const i = SHOW.findIndex((s) => b >= s.from && b < s.to);
+  if (i < 0) { chipJ.style.opacity = chipD.style.opacity = tagJ.style.opacity = 0; return; }
+  const sc = SHOW[i], lb = b - sc.from, len = sc.to - sc.from, cur = sc.fn(lb, t);
+  const prev = i > 0 && lb < TIN ? SHOW[i - 1].fn(SHOW[i - 1].to - SHOW[i - 1].from - 1e-4, t) : null, next = i < SHOW.length - 1 && lb > len - TOUT ? SHOW[i + 1].fn(0, t) : null;
+  const near = (a, c) => a && c && Math.hypot(a.x - c.x, a.y - c.y) < 260 && Math.abs(a.s / c.s - 1) < 0.3, under = (st) => H - (st.y - 190 * st.s) + 30;
+  for (const w of ["D", "J"]) {
+    let st = cur[w]; if (!st) continue;
+    if (prev) { if (near(prev[w], st)) st = Cast.mix(prev[w], st, eio(lb / TIN)); else st.y += (1 - eo(lb / TIN)) * under(st); }      // carry on from the last scene, or come up from below
+    if (next && !near(st, next[w])) st.y += eio(p(lb, len - TOUT, len)) * under(st);      // going somewhere else: duck out of sight
+    st.light = st.x > CX + 40 ? -1 : 1;      // lit from the middle of the stage
+    st.sway = Math.sin(t * 0.9 + (w === "J" ? 0 : 2)) * 1.3; st.bob -= k * 5; if (st.hp > 0.5) { st.tilt += Math.sin(b * Math.PI) * 3; st.bob += Math.abs(Math.sin(b * Math.PI)) * 5; }      // a nod on the hits; with the headphones on he keeps time
+    cur[w] = st;
+  }
+  if (cur.D) Cast.render(cg, "daniel", cur.D, t);
+  if (cur.J) Cast.render(cg, "josh", cur.J, t);
+  if (cur.fx) cur.fx(cg);
+  label(chipJ, cur.J, CHIPAT.J, b < 0 ? eo(p(b, -7, -6.6)) * (1 - p(b, -0.35, -0.1)) : 0);
+  label(chipD, cur.D, CHIPAT.D, b >= 0 && b < 8 ? eo(p(b, 4.3, 4.7)) * (1 - p(b, 7.6, 7.9)) : 0);
+  const no = b >= 28.3 ? Math.exp(-(b - 28.3) * 2.2) : 0;
+  label(tagJ, cur.J, TAGAT, b >= 20 && b < 60 ? eo(p(b, 20, 20.25)) * (1 - p(b, 59.4, 59.9)) : 0, `scale(${(1 + 0.35 * pop(b, 20, 5) + 0.18 * no).toFixed(3)})`);
+  tagJ.style.background = no > 0.05 ? `rgb(255,${Math.round(lerp(233, 120, no))},${Math.round(lerp(200, 100, no))})` : "#FDE9C8";
+}
+
+// ---- one frame
+const IMPACT = [0, 8, 20, 28, 32, 64, 76];      // two dark frames before the biggest hits
+function frameAt(t0) {
+  const t = t0 + LEAD, b = beatAt(t), k = hitLevel(t, b), bass = envAt("bass", t), frame = Math.round(t0 * 60);
+  for (const s of SCENES) {
+    const on = b >= s.from && b < s.to;
+    s.root.style.display = on ? "block" : "none";
+    if (!on) continue;
+    const lb = b - s.from, tin = s.from <= -8 ? 1 : eo(p(lb, 0, 0.34)), tout = s.to > 150 ? 0 : Math.pow(p(b, s.to - 0.3, s.to), 3);
+    s.root.style.opacity = (0.15 + 0.85 * tin) * (1 - tout);
+    if (s.from < 76) s.root.style.transform = `scale(${(0.93 + 0.07 * tin + 0.4 * tout).toFixed(4)})`;
+    s.root.style.filter = tin < 1 || tout > 0 ? `blur(${((1 - tin) * 7 + tout * 16).toFixed(1)}px)` : "none";
+    s.update(lb, t, b);
+  }
+  castFrame(b, t, k);
+  cam.style.transform = `translate(${((hash(frame) - 0.5) * 5 * k).toFixed(2)}px, ${((hash(frame + 7) - 0.5) * 5 * k).toFixed(2)}px)`;      // a tremor on the hits; no zoom
+  $("glow").style.background = `radial-gradient(ellipse at 50% 46%, rgba(255,75,43,${(0.13 + 0.1 * bass + 0.12 * k).toFixed(3)}) 0%, rgba(255,75,43,0.03) 45%, rgba(10,8,7,0) 72%)`;
+  let dark = 0; for (const hb of IMPACT) if (b >= hb - 0.075 && b < hb) dark = 1;
+  $("flash").style.opacity = (0.09 * k).toFixed(3);
+  $("fade").style.opacity = Math.max(dark, 1 - p(t0, 0, 0.3), p(t0, DURATION - 0.8, DURATION - 0.1));
+}
+
+// ---- load the photographs, then go
+const names = [].concat(...Object.values(MO.seqs));
+Promise.all(names.map((n) => new Promise((res) => { const im = new Image(); im.onload = () => (im.decode ? im.decode().then(res, res) : res()); im.onerror = res; im.src = "assets/motion/" + n; IMGS[n.replace(".jpg", "")] = im; }))).then(() => {
+  window.DURATION = DURATION; window.seek = frameAt;
+  if (Q.has("still")) frameAt(parseFloat(Q.get("still")));
+  else if (!Q.has("render")) {
+    const fit = () => { const s = Math.min(innerWidth / W, innerHeight / H); $("fit").style.transform = `translate(${(innerWidth - W * s) / 2}px, ${(innerHeight - H * s) / 2}px) scale(${s})`; };
+    fit(); addEventListener("resize", fit); frameAt(8);
+    addEventListener("click", () => { const a = new Audio("assets/song.m4a"); a.play().catch(() => {}); const s0 = performance.now(); (function tick() { const t = (performance.now() - s0) / 1000; if (t < DURATION) { frameAt(t); requestAnimationFrame(tick); } })(); }, { once: true });
+  } else frameAt(0);
+});
+</script>
+</body>
+</html>

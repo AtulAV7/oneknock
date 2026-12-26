@@ -1,0 +1,638 @@
+"""The registry: who has been claimed, by whom, on which channel, and whether the message went out.
+
+One SQLite file is the single source of truth. Every write runs inside `BEGIN IMMEDIATE`, which takes SQLite's
+write lock before anything is read, so two claims for the same person are decided one after the other, never at
+once. `holds.person_id` is a primary key, so even a bug in the code above it could not give one person two owners.
+
+The rule the registry enforces is one person, one knock: once somebody holds a person (a live claim, or a sent
+message) nobody else can claim them on any channel.
+"""
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import json
+import re
+import secrets
+import sqlite3
+import time
+from datetime import datetime, timezone
+
+from .identity import CHANNELS, Alias, fingerprint, identify
+
+DEFAULT_TTL_HOURS = 72
+_OWNER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}$")
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS persons(
+  id INTEGER PRIMARY KEY,
+  label TEXT,                                   -- optional, typed by an operator, erased on do-not-contact
+  dnc INTEGER NOT NULL DEFAULT 0,
+  merged_into INTEGER REFERENCES persons(id),
+  created_at REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS aliases(
+  id INTEGER PRIMARY KEY,
+  person_id INTEGER NOT NULL REFERENCES persons(id),
+  kind TEXT NOT NULL,
+  fp TEXT NOT NULL,                             -- fingerprint of the normalised identifier, never the identifier
+  strong INTEGER NOT NULL,
+  hint TEXT,
+  created_at REAL NOT NULL);
+CREATE UNIQUE INDEX IF NOT EXISTS alias_strong ON aliases(fp) WHERE strong = 1;
+CREATE UNIQUE INDEX IF NOT EXISTS alias_weak ON aliases(fp, person_id) WHERE strong = 0;
+CREATE INDEX IF NOT EXISTS alias_person ON aliases(person_id);
+CREATE TABLE IF NOT EXISTS holds(
+  person_id INTEGER PRIMARY KEY REFERENCES persons(id),
+  owner TEXT NOT NULL,
+  channel TEXT NOT NULL,
+  state TEXT NOT NULL CHECK (state IN ('claimed', 'sent')),
+  claimed_at REAL NOT NULL,
+  expires_at REAL,
+  sent_at REAL);
+CREATE TABLE IF NOT EXISTS touches(
+  id INTEGER PRIMARY KEY, person_id INTEGER NOT NULL, owner TEXT NOT NULL, channel TEXT NOT NULL,
+  note TEXT, at REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS events(
+  id INTEGER PRIMARY KEY, at REAL NOT NULL, actor TEXT, action TEXT NOT NULL, person_id INTEGER, detail TEXT);
+CREATE TABLE IF NOT EXISTS distinct_pairs(         -- a person decided these two look-alikes are different people
+  a INTEGER NOT NULL, b INTEGER NOT NULL, PRIMARY KEY (a, b));
+CREATE TABLE IF NOT EXISTS operators(
+  name TEXT PRIMARY KEY, token_sha256 TEXT NOT NULL UNIQUE, created_at REAL NOT NULL);
+"""
+
+
+class Invalid(ValueError):
+    """The request can't be acted on as given (no usable identifier, unknown channel, bad operator name)."""
+
+
+def _iso(t: float | None) -> str | None:
+    return datetime.fromtimestamp(t, timezone.utc).isoformat(timespec="seconds") if t else None
+
+
+def clean_owner(name: str) -> str:
+    name = (name or "").strip()
+    if not _OWNER.match(name):
+        raise Invalid("operator name must be 1 to 40 letters, digits, spaces, dots, dashes or underscores")
+    return name
+
+
+class Registry:
+    def __init__(self, path: str, pepper: str | None = None, clock=time.time):
+        self.path, self.pepper, self.clock = str(path), pepper or None, clock
+        c = self._connect()
+        try:
+            with contextlib.suppress(sqlite3.OperationalError):   # another process is switching it right now
+                c.execute("PRAGMA journal_mode=WAL")
+            c.execute("BEGIN IMMEDIATE")
+            for stmt in SCHEMA.split(";"):
+                if stmt.strip():
+                    c.execute(stmt)
+            c.execute("COMMIT")
+        finally:
+            c.close()
+
+    # ---- plumbing
+
+    def _connect(self) -> sqlite3.Connection:
+        c = sqlite3.connect(self.path, timeout=30, isolation_level=None)
+        c.row_factory = sqlite3.Row
+        c.execute("PRAGMA busy_timeout=30000")
+        c.execute("PRAGMA foreign_keys=ON")
+        return c
+
+    @contextlib.contextmanager
+    def _tx(self, write: bool = True):
+        c = self._connect()
+        try:
+            c.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+            yield c
+            c.execute("COMMIT")
+        except BaseException:
+            with contextlib.suppress(sqlite3.Error):
+                c.execute("ROLLBACK")
+            raise
+        finally:
+            c.close()
+
+    def _aliases(self, raw: dict) -> tuple[list[tuple[Alias, str]], list[str]]:
+        aliases, ignored = identify(raw or {})
+        if not aliases:
+            raise Invalid("give at least one usable identifier: an email address, a LinkedIn profile, an X handle, "
+                          "or a full name together with an organisation")
+        return [(a, fingerprint(a, self.pepper)) for a in aliases], ignored
+
+    @staticmethod
+    def _matches(c, fps) -> tuple[set[int], set[int]]:
+        strong, weak = set(), set()
+        for a, fp in fps:
+            for r in c.execute("SELECT person_id FROM aliases WHERE fp = ? AND strong = ?", (fp, int(a.strong))):
+                (strong if a.strong else weak).add(r["person_id"])
+        return strong, weak - strong
+
+    @staticmethod
+    def _event(c, now, actor, action, pid, **detail):
+        c.execute("INSERT INTO events(at, actor, action, person_id, detail) VALUES (?,?,?,?,?)",
+                  (now, actor, action, pid, json.dumps(detail) if detail else None))
+
+    @staticmethod
+    def _view(c, pid: int, now: float) -> dict:
+        p = c.execute("SELECT * FROM persons WHERE id = ?", (pid,)).fetchone()
+        h = c.execute("SELECT * FROM holds WHERE person_id = ?", (pid,)).fetchone()
+        al = c.execute("SELECT kind, hint FROM aliases WHERE person_id = ? AND kind != 'email_loose' ORDER BY id",
+                       (pid,)).fetchall()
+        if p["dnc"]:
+            state = "do_not_contact"
+        elif not h:
+            state = "free"
+        elif h["state"] == "sent":
+            state = "sent"
+        else:
+            state = "claimed" if h["expires_at"] > now else "expired"
+        return {"person_id": pid, "label": p["label"], "state": state,
+                "owner": h["owner"] if h else None, "channel": h["channel"] if h else None,
+                "claimed_at": _iso(h["claimed_at"]) if h else None,
+                "expires_at": _iso(h["expires_at"]) if h and h["state"] == "claimed" else None,
+                "sent_at": _iso(h["sent_at"]) if h else None,
+                "known_by": [{"kind": a["kind"], "hint": a["hint"]} for a in al]}
+
+    @staticmethod
+    def _blocked(view: dict, owner: str | None) -> bool:
+        """Would this person refuse a claim by `owner`?"""
+        return view["state"] == "do_not_contact" or (view["state"] in ("claimed", "sent") and view["owner"] != owner)
+
+    def _attach(self, c, pid, fps, now):
+        for a, fp in fps:
+            c.execute("INSERT OR IGNORE INTO aliases(person_id, kind, fp, strong, hint, created_at) VALUES (?,?,?,?,?,?)",
+                      (pid, a.kind, fp, int(a.strong), a.hint, now))
+
+    def _merge(self, c, pids: list[int], actor: str, now: float) -> int:
+        """Two records turned out to be one person (a claim named identifiers of both). The oldest record survives."""
+        target = pids[0]
+        for other in pids[1:]:
+            c.execute("UPDATE OR IGNORE aliases SET person_id = ? WHERE person_id = ?", (target, other))
+            c.execute("DELETE FROM aliases WHERE person_id = ?", (other,))
+            ht = c.execute("SELECT * FROM holds WHERE person_id = ?", (target,)).fetchone()
+            ho = c.execute("SELECT * FROM holds WHERE person_id = ?", (other,)).fetchone()
+            if ho:
+                live_t = ht and (ht["state"] == "sent" or ht["expires_at"] > now)
+                live_o = ho["state"] == "sent" or ho["expires_at"] > now
+
+                def rank(h):   # a sent message outranks a claim; then whoever was first
+                    return (0 if h["state"] == "sent" else 1, h["sent_at"] or h["claimed_at"])
+                if not ht or not live_t or (live_o and rank(ho) < rank(ht)):
+                    keep, lose = ho, ht
+                else:
+                    keep, lose = ht, ho
+                if lose and live_t and live_o and lose["owner"] != keep["owner"]:
+                    # both people had already been given a go-ahead before anyone knew they were one person
+                    self._event(c, now, actor, "double_hold", target, kept=keep["owner"], lost=lose["owner"],
+                                lost_state=lose["state"], lost_channel=lose["channel"])
+                c.execute("DELETE FROM holds WHERE person_id IN (?, ?)", (target, other))
+                c.execute("INSERT INTO holds(person_id, owner, channel, state, claimed_at, expires_at, sent_at) "
+                          "VALUES (?,?,?,?,?,?,?)", (target, keep["owner"], keep["channel"], keep["state"],
+                                                     keep["claimed_at"], keep["expires_at"], keep["sent_at"]))
+            c.execute("UPDATE touches SET person_id = ? WHERE person_id = ?", (target, other))
+            c.execute("DELETE FROM distinct_pairs WHERE a = ? OR b = ?", (other, other))
+            o = c.execute("SELECT label, dnc FROM persons WHERE id = ?", (other,)).fetchone()
+            c.execute("UPDATE persons SET dnc = MAX(dnc, ?), label = COALESCE(label, ?) WHERE id = ?",
+                      (o["dnc"], o["label"], target))
+            c.execute("UPDATE persons SET merged_into = ?, label = NULL WHERE id = ?", (target, other))
+            self._event(c, now, actor, "merge", target, absorbed=other)
+        if c.execute("SELECT dnc FROM persons WHERE id = ?", (target,)).fetchone()["dnc"]:
+            c.execute("DELETE FROM holds WHERE person_id = ? AND state = 'claimed'", (target,))
+            c.execute("UPDATE persons SET label = NULL WHERE id = ?", (target,))
+        return target
+
+    def _lookalikes(self, c, pid: int | None, weak: set[int], now: float) -> list[dict]:
+        """Records that share only a weak key with this request, minus those a person already ruled out."""
+        out = []
+        for w in sorted(weak - {pid}):
+            if pid is not None and c.execute("SELECT 1 FROM distinct_pairs WHERE a = ? AND b = ?",
+                                             (min(pid, w), max(pid, w))).fetchone():
+                continue
+            out.append(self._view(c, w, now))
+        return out
+
+    @staticmethod
+    def _same_record(c, pid: int | None, fps, lookalikes: list[dict], owner: str | None) -> int | None:
+        """A request that carries nothing but a name and organisation, meeting a record that holds nothing but that
+        same name and organisation, is that record again, as long as it is the asker's own or nobody's. (Held by
+        somebody else it stays a question: two people can share a name and an employer.)"""
+        if pid is not None or len(lookalikes) != 1 or any(a.strong for a, _ in fps):
+            return None
+        v = lookalikes[0]
+        if v["state"] == "do_not_contact" or (v["state"] in ("claimed", "sent") and v["owner"] != owner):
+            return None
+        other = v["person_id"]
+        if c.execute("SELECT 1 FROM aliases WHERE person_id = ? AND strong = 1", (other,)).fetchone():
+            return None
+        return other
+
+    @staticmethod
+    def _resolve(c, pid: int) -> int | None:
+        for _ in range(50):
+            r = c.execute("SELECT merged_into FROM persons WHERE id = ?", (pid,)).fetchone()
+            if not r:
+                return None
+            if r["merged_into"] is None:
+                return pid
+            pid = r["merged_into"]
+        return None
+
+    def _locate(self, c, person_id, raw, owner: str) -> int | None:
+        if person_id is not None:
+            return self._resolve(c, int(person_id))
+        fps, _ = self._aliases(raw)
+        strong, weak = self._matches(c, fps)
+        if strong:
+            return min(strong)
+        # a record known only by name and organisation can be found again by exactly that, by its holder
+        return self._same_record(c, None, fps, self._lookalikes(c, None, weak, self.clock()), owner)
+
+    # ---- the four things an operator or an agent does
+
+    def check(self, raw: dict, viewer: str | None = None) -> dict:
+        """Read-only: is this person free? Never reserves anything; use `claim` before contacting."""
+        fps, ignored = self._aliases(raw)
+        with self._tx(write=False) as c:
+            now = self.clock()
+            strong, weak = self._matches(c, fps)
+            sv = [dict(self._view(c, p, now), match="strong") for p in sorted(strong)]
+            pid = next(iter(strong)) if len(strong) == 1 else None
+            wv = [dict(v, match="weak") for v in self._lookalikes(c, pid, weak, now)]
+            if self._same_record(c, pid, fps, wv, viewer) is not None:      # a name-only record asked about by name only
+                sv, wv = [dict(wv[0], match="strong")], []
+        if any(v["state"] == "do_not_contact" for v in sv):
+            verdict = "do_not_contact"
+        elif any(self._blocked(v, viewer) for v in sv):
+            verdict = "taken"
+        elif any(v["state"] == "sent" for v in sv):
+            verdict = "already_contacted"
+        elif any(v["state"] == "claimed" for v in sv):
+            verdict = "yours"
+        elif any(v["state"] in ("claimed", "sent", "do_not_contact") for v in wv):
+            verdict = "possible_match"
+        else:
+            verdict = "free"
+        return {"verdict": verdict, "matches": sv + wv, "ignored": ignored,
+                "checked": [{"kind": a.kind, "hint": a.hint} for a, _ in fps]}
+
+    def claim(self, owner: str, raw: dict, channel: str, label: str | None = None, override_weak: bool = False,
+              ttl_hours: float = DEFAULT_TTL_HOURS, same_as: int | None = None) -> dict:
+        """Reserve a person before contacting them. Atomic: of any number of simultaneous claims, one is granted.
+
+        outcome is one of
+          granted          you hold the person for `ttl_hours`; contact them, then call `sent`
+          already_yours    you held them already and haven't recorded a message (the claim is refreshed)
+          already_contacted  you, or another session of yours, already messaged them: not a go-ahead. A follow-up
+                           the operator asks for needs no new claim; record it with `sent`
+          taken            somebody else holds them or has contacted them: do not contact
+          possible_match   a look-alike (same name and organisation, or the same address apart from a +tag) is
+                           already held or on do-not-contact; nothing was reserved. A person looks at `matches`
+                           and claims again with same_as=<person_id> (it is them) or override_weak (it isn't)
+          do_not_contact   they asked not to be contacted
+
+        Records are only ever linked by a strong identifier in common or by an operator saying so (same_as, or
+        giving two strong identifiers in one claim). A name never links anything.
+        """
+        owner = clean_owner(owner)
+        if channel not in CHANNELS:
+            raise Invalid(f"channel must be one of {', '.join(CHANNELS)}")
+        if not 0 < float(ttl_hours) <= 24 * 30:
+            raise Invalid("ttl_hours must be between 0 and 720")
+        label = (label or "").strip()[:120] or None
+        fps, ignored = self._aliases(raw)
+        with self._tx() as c:
+            now = self.clock()
+            strong, weak = self._matches(c, fps)
+            if len(strong) > 1:
+                self._merge(c, sorted(strong), owner, now)
+                strong, weak = self._matches(c, fps)
+            pid = next(iter(strong)) if strong else None
+            lookalikes = self._lookalikes(c, pid, weak, now)
+            if same_as is not None:
+                target = self._resolve(c, int(same_as))
+                if target is None:
+                    raise Invalid("same_as names a record that doesn't exist")
+                if pid is not None and pid != target:
+                    pid = self._merge(c, sorted([pid, target]), owner, now)
+                else:
+                    pid = target
+                self._event(c, now, owner, "link", pid)
+            elif not override_weak and lookalikes:
+                same_record = self._same_record(c, pid, fps, lookalikes, owner)
+                if same_record is not None:
+                    pid = same_record
+                else:
+                    risky = [dict(v, match="weak") for v in lookalikes
+                             if v["state"] in ("claimed", "sent", "do_not_contact")]
+                    if risky:
+                        return {"outcome": "possible_match", "person": None, "matches": risky, "ignored": ignored}
+            if pid is None:
+                pid = c.execute("INSERT INTO persons(label, created_at) VALUES (?, ?)", (label, now)).lastrowid
+            if override_weak:
+                for v in lookalikes:
+                    c.execute("INSERT OR IGNORE INTO distinct_pairs(a, b) VALUES (?, ?)",
+                              (min(pid, v["person_id"]), max(pid, v["person_id"])))
+            v = self._view(c, pid, now)
+            self._attach(c, pid, fps, now)   # even a refused claim teaches the registry another name for them
+            if v["state"] == "do_not_contact":
+                outcome = "do_not_contact"
+            elif v["state"] in ("claimed", "sent"):
+                if v["owner"] != owner:
+                    outcome = "taken"
+                elif v["state"] == "sent":
+                    outcome = "already_contacted"
+                else:
+                    outcome = "already_yours"
+                    c.execute("UPDATE holds SET expires_at = ? WHERE person_id = ?", (now + ttl_hours * 3600, pid))
+            else:
+                c.execute("DELETE FROM holds WHERE person_id = ?", (pid,))      # an expired claim, if any
+                c.execute("INSERT INTO holds(person_id, owner, channel, state, claimed_at, expires_at) "
+                          "VALUES (?,?,?,?,?,?)", (pid, owner, channel, "claimed", now, now + ttl_hours * 3600))
+                outcome = "granted"
+            if label and outcome in ("granted", "already_yours", "already_contacted"):
+                c.execute("UPDATE persons SET label = COALESCE(label, ?) WHERE id = ?", (label, pid))
+            self._event(c, now, owner, "claim:" + outcome, pid, channel=channel)
+            return {"outcome": outcome, "person": self._view(c, pid, now), "matches": [], "ignored": ignored}
+
+    def sent(self, owner: str, person_id: int | None = None, raw: dict | None = None, channel: str | None = None,
+             note: str | None = None) -> dict:
+        """Record that the message went out. Only the holder can; there is no sending without a claim."""
+        owner = clean_owner(owner)
+        if channel is not None and channel not in CHANNELS:
+            raise Invalid(f"channel must be one of {', '.join(CHANNELS)}")
+        with self._tx() as c:
+            now = self.clock()
+            pid = self._locate(c, person_id, raw, owner)
+            if pid is None:
+                return {"outcome": "not_found", "person": None}
+            v = self._view(c, pid, now)
+            if v["state"] == "do_not_contact":
+                return {"outcome": "do_not_contact", "person": v}
+            if v["owner"] != owner or v["state"] == "free":
+                return {"outcome": "not_yours", "person": v}
+            ch = channel or v["channel"]
+            c.execute("UPDATE holds SET state = 'sent', sent_at = COALESCE(sent_at, ?), expires_at = NULL "
+                      "WHERE person_id = ?", (now, pid))
+            c.execute("INSERT INTO touches(person_id, owner, channel, note, at) VALUES (?,?,?,?,?)",
+                      (pid, owner, ch, (note or "").strip()[:200] or None, now))
+            self._event(c, now, owner, "sent", pid, channel=ch)
+            return {"outcome": "recorded", "person": self._view(c, pid, now)}
+
+    def release(self, owner: str, person_id: int | None = None, raw: dict | None = None) -> dict:
+        """Give up a claim you haven't used, so somebody else can take the person."""
+        owner = clean_owner(owner)
+        with self._tx() as c:
+            now = self.clock()
+            pid = self._locate(c, person_id, raw, owner)
+            if pid is None:
+                return {"outcome": "not_found", "person": None}
+            v = self._view(c, pid, now)
+            if v["owner"] != owner or v["state"] in ("free", "do_not_contact"):
+                return {"outcome": "not_yours", "person": v}
+            if v["state"] == "sent":
+                return {"outcome": "already_sent", "person": v}
+            c.execute("DELETE FROM holds WHERE person_id = ?", (pid,))
+            self._event(c, now, owner, "release", pid)
+            return {"outcome": "released", "person": self._view(c, pid, now)}
+
+    def suppress(self, actor: str, person_id: int | None = None, raw: dict | None = None) -> dict:
+        """They said stop. Nobody can claim them again; the label goes, only fingerprints stay."""
+        actor = clean_owner(actor)
+        with self._tx() as c:
+            now = self.clock()
+            if person_id is not None:
+                pid = self._resolve(c, int(person_id))
+                if pid is None:
+                    return {"outcome": "not_found", "person": None}
+            else:
+                fps, _ = self._aliases(raw)
+                strong, _weak = self._matches(c, fps)
+                if len(strong) > 1:
+                    pid = self._merge(c, sorted(strong), actor, now)
+                elif strong:
+                    pid = next(iter(strong))
+                else:
+                    pid = c.execute("INSERT INTO persons(created_at) VALUES (?)", (now,)).lastrowid
+                self._attach(c, pid, [(a, fp) for a, fp in fps if a.strong] or fps, now)
+            c.execute("UPDATE persons SET dnc = 1, label = NULL WHERE id = ?", (pid,))
+            c.execute("UPDATE aliases SET hint = NULL WHERE person_id = ?", (pid,))
+            c.execute("DELETE FROM holds WHERE person_id = ? AND state = 'claimed'", (pid,))
+            self._event(c, now, actor, "suppress", pid)
+            return {"outcome": "suppressed", "person": self._view(c, pid, now)}
+
+    # ---- history: outreach that happened before the registry existed
+
+    def import_rows(self, actor: str, rows: list[dict], apply: bool = False) -> dict:
+        """Bring past outreach in. Preview by default: the whole file is worked through in one transaction that is
+        rolled back unless `apply` is set, so the preview is exactly what applying would do.
+
+        Each row: {"identifiers": {...}, "owner": str, "channel": str, "sent_at": ISO string or None,
+                   "label": str or None}. Per-row outcome:
+          imported         a new sent record
+          updated          the same operator's record gained an identifier, or a claim became sent
+          unchanged        already there (importing the same file twice changes nothing)
+          conflict         somebody else already holds or contacted this person; left as it is
+          review           the identity is ambiguous (see `reason`); nothing written. A person decides and
+                           adds same_as=<record number> or distinct=yes to that row
+          do_not_contact   they asked not to be contacted; left as it is
+          invalid          no usable identifier, owner or channel
+        Nothing is ever merged by an import.
+        """
+        actor = clean_owner(actor)
+        results = []
+        c = self._connect()
+        try:
+            c.execute("BEGIN IMMEDIATE")
+            now = self.clock()
+            for n, row in enumerate(rows, 1):
+                results.append(dict(self._import_one(c, actor, row, now), row=n))
+            if apply:
+                self._event(c, now, actor, "import", None, rows=len(rows))
+            c.execute("COMMIT" if apply else "ROLLBACK")
+        except BaseException:
+            with contextlib.suppress(sqlite3.Error):
+                c.execute("ROLLBACK")
+            raise
+        finally:
+            c.close()
+        summary: dict[str, int] = {}
+        for r in results:
+            summary[r["outcome"]] = summary.get(r["outcome"], 0) + 1
+        return {"applied": bool(apply), "summary": summary, "rows": results}
+
+    def _import_one(self, c, actor: str, row: dict, now: float) -> dict:
+        try:
+            owner = clean_owner(row.get("owner") or "")
+            channel = row.get("channel")
+            if channel not in CHANNELS:
+                raise Invalid(f"channel must be one of {', '.join(CHANNELS)}")
+            fps, _ignored = self._aliases(row.get("identifiers") or {})
+            at = now
+            if row.get("sent_at"):
+                d = datetime.fromisoformat(str(row["sent_at"]).strip())
+                at = (d if d.tzinfo else d.replace(tzinfo=timezone.utc)).timestamp()
+        except (Invalid, ValueError) as e:
+            return {"outcome": "invalid", "reason": row.get("_reason") or str(e)}
+        strong, weak = self._matches(c, fps)
+        if len(strong) > 1:
+            return {"outcome": "review", "reason": "these identifiers belong to two existing records",
+                    "matches": [self._view(c, p, now) for p in sorted(strong)]}
+        pid = next(iter(strong)) if strong else None
+        lookalikes = self._lookalikes(c, pid, weak, now)
+        distinct = str(row.get("distinct") or "").strip().lower() in ("1", "yes", "true", "y")
+        if row.get("same_as"):                     # a person reviewed this row and said which record it is
+            try:
+                target = self._resolve(c, int(row["same_as"]))
+            except (TypeError, ValueError):
+                target = None
+            if target is None:
+                return {"outcome": "invalid", "reason": "same_as names a record that doesn't exist"}
+            if pid is not None and pid != target:
+                return {"outcome": "review", "matches": [self._view(c, pid, now), self._view(c, target, now)],
+                        "reason": "same_as points at one record but an identifier here belongs to another; "
+                                  "an import never merges records"}
+            pid = target
+        elif lookalikes and not distinct:
+            same_record = self._same_record(c, pid, fps, lookalikes, owner)
+            if same_record is not None:
+                pid = same_record
+            else:
+                risky = [v for v in lookalikes if v["state"] in ("claimed", "sent", "do_not_contact")]
+                if risky:
+                    return {"outcome": "review", "matches": risky,
+                            "reason": "looks like an existing record (same name and organisation, or the same "
+                                      "address apart from a +tag) but nothing proves it. Add a same_as column "
+                                      "with that record's number, or distinct=yes, and import again"}
+        label = (row.get("label") or "").strip()[:120] or None
+        if pid is None:
+            pid = c.execute("INSERT INTO persons(label, created_at) VALUES (?, ?)", (label, at)).lastrowid
+        if distinct:
+            for v in lookalikes:
+                c.execute("INSERT OR IGNORE INTO distinct_pairs(a, b) VALUES (?, ?)",
+                          (min(pid, v["person_id"]), max(pid, v["person_id"])))
+        v = self._view(c, pid, now)
+        if v["state"] == "do_not_contact":
+            return {"outcome": "do_not_contact", "person_id": pid}
+        if v["state"] in ("claimed", "sent") and v["owner"] != owner:
+            return {"outcome": "conflict", "person_id": pid, "matches": [v],
+                    "reason": f"{v['owner']} already {'contacted' if v['state'] == 'sent' else 'claimed'} "
+                              f"this person on {v['channel']}"}
+        before = c.execute("SELECT COUNT(*) n FROM aliases WHERE person_id = ?", (pid,)).fetchone()["n"]
+        self._attach(c, pid, fps, now)
+        grew = c.execute("SELECT COUNT(*) n FROM aliases WHERE person_id = ?", (pid,)).fetchone()["n"] > before
+        if v["state"] == "sent":
+            return {"outcome": "updated" if grew else "unchanged", "person_id": pid}
+        outcome = "updated" if v["state"] == "claimed" else "imported"
+        c.execute("DELETE FROM holds WHERE person_id = ?", (pid,))
+        c.execute("INSERT INTO holds(person_id, owner, channel, state, claimed_at, sent_at) VALUES (?,?,?,?,?,?)",
+                  (pid, owner, channel, "sent", at, at))
+        c.execute("INSERT INTO touches(person_id, owner, channel, note, at) VALUES (?,?,?,?,?)",
+                  (pid, owner, channel, f"imported by {actor}", at))
+        if label:
+            c.execute("UPDATE persons SET label = COALESCE(label, ?) WHERE id = ?", (label, pid))
+        return {"outcome": outcome, "person_id": pid}
+
+    # ---- reading
+
+    def people(self, state: str | None = None, owner: str | None = None, q: str | None = None,
+               limit: int = 200) -> list[dict]:
+        q = (q or "").strip()
+        with self._tx(write=False) as c:
+            now = self.clock()
+            ids: list[int] | None = None
+            if q:
+                found = {r["id"] for r in c.execute(
+                    "SELECT id FROM persons WHERE merged_into IS NULL AND label LIKE ? ESCAPE '\\'",
+                    ("%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%",))}
+                # an email address, profile link or handle typed into search finds the person by fingerprint
+                aliases, _ = identify({"email": q, "linkedin": q if "linkedin.com" in q.lower() else "",
+                                       "x": q if q.startswith("@") or "x.com/" in q or "twitter.com/" in q else ""})
+                for a in aliases:
+                    found |= {r["person_id"] for r in c.execute(
+                        "SELECT person_id FROM aliases WHERE fp = ?", (fingerprint(a, self.pepper),))}
+                ids = sorted(found, reverse=True)
+            else:
+                ids = [r["id"] for r in c.execute(
+                    "SELECT p.id FROM persons p LEFT JOIN holds h ON h.person_id = p.id WHERE p.merged_into IS NULL "
+                    "ORDER BY COALESCE(h.sent_at, h.claimed_at, p.created_at) DESC, p.id DESC")]
+            out = []
+            for pid in ids:
+                v = self._view(c, pid, now)
+                if state and v["state"] != state:
+                    continue
+                if owner and v["owner"] != owner:
+                    continue
+                out.append(v)
+                if len(out) >= max(1, min(int(limit), 1000)):
+                    break
+            return out
+
+    def stats(self) -> dict:
+        with self._tx(write=False) as c:
+            now = self.clock()
+            states = {"claimed": 0, "sent": 0, "do_not_contact": 0, "free": 0}
+            owners: dict[str, dict] = {}
+            channels: dict[str, int] = {}
+            states["do_not_contact"] = c.execute(
+                "SELECT COUNT(*) n FROM persons WHERE dnc = 1 AND merged_into IS NULL").fetchone()["n"]
+            total = c.execute("SELECT COUNT(*) n FROM persons WHERE merged_into IS NULL").fetchone()["n"]
+            for h in c.execute("SELECT h.* FROM holds h JOIN persons p ON p.id = h.person_id WHERE p.dnc = 0"):
+                st = "sent" if h["state"] == "sent" else ("claimed" if h["expires_at"] > now else None)
+                if not st:
+                    continue
+                states[st] += 1
+                owners.setdefault(h["owner"], {"claimed": 0, "sent": 0})[st] += 1
+                if st == "sent":
+                    channels[h["channel"]] = channels.get(h["channel"], 0) + 1
+            states["free"] = total - states["claimed"] - states["sent"] - states["do_not_contact"]
+            double = c.execute("SELECT COUNT(*) n FROM events WHERE action = 'double_hold'").fetchone()["n"]
+            return {"people": total, "states": states, "owners": owners, "sent_by_channel": channels,
+                    "double_holds": double}
+
+    def events(self, limit: int = 50) -> list[dict]:
+        with self._tx(write=False) as c:
+            return [{"at": _iso(r["at"]), "actor": r["actor"], "action": r["action"], "person_id": r["person_id"],
+                     "detail": json.loads(r["detail"]) if r["detail"] else None}
+                    for r in c.execute("SELECT * FROM events ORDER BY id DESC LIMIT ?", (max(1, min(limit, 500)),))]
+
+    def scrub(self, older_than_days: float) -> int:
+        """Retention: erase labels and hints of people first seen more than N days ago. Fingerprints stay, so the
+        no-second-knock rule keeps working without the registry knowing who anyone is."""
+        cutoff = self.clock() - older_than_days * 86400
+        with self._tx() as c:
+            ids = [r["id"] for r in c.execute("SELECT id FROM persons WHERE created_at < ?", (cutoff,))]
+            for pid in ids:
+                c.execute("UPDATE persons SET label = NULL WHERE id = ?", (pid,))
+                c.execute("UPDATE aliases SET hint = NULL WHERE person_id = ?", (pid,))
+            return len(ids)
+
+    # ---- operators (who may write, once the registry is shared)
+
+    def add_operator(self, name: str) -> str:
+        """Create an operator and return their token. It is shown once; only its SHA-256 is stored."""
+        name = clean_owner(name)
+        token = "ok_" + secrets.token_urlsafe(32)
+        with self._tx() as c:
+            if c.execute("SELECT 1 FROM operators WHERE name = ?", (name,)).fetchone():
+                raise Invalid(f"operator {name!r} exists; remove it first to issue a new token")
+            c.execute("INSERT INTO operators(name, token_sha256, created_at) VALUES (?,?,?)",
+                      (name, hashlib.sha256(token.encode()).hexdigest(), self.clock()))
+        return token
+
+    def remove_operator(self, name: str) -> bool:
+        with self._tx() as c:
+            return c.execute("DELETE FROM operators WHERE name = ?", (name,)).rowcount > 0
+
+    def operators(self) -> list[str]:
+        with self._tx(write=False) as c:
+            return [r["name"] for r in c.execute("SELECT name FROM operators ORDER BY name")]
+
+    def authenticate(self, token: str) -> str | None:
+        if not token:
+            return None
+        with self._tx(write=False) as c:
+            r = c.execute("SELECT name FROM operators WHERE token_sha256 = ?",
+                          (hashlib.sha256(token.encode()).hexdigest(),)).fetchone()
+            return r["name"] if r else None

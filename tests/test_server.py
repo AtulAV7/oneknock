@@ -1,0 +1,244 @@
+"""The HTTP server, as two laptops would use it: separate clients, one registry. Loopback only, synthetic people."""
+import http.client
+import json
+import threading
+from collections import Counter
+from urllib.parse import urlparse
+
+import pytest
+
+from oneknock.client import Client, ClientError
+from oneknock.registry import Registry
+from oneknock.server import make_server
+
+
+def _raw(base, method, path, body=None, headers=None):
+    u = urlparse(base)
+    c = http.client.HTTPConnection(u.hostname, u.port, timeout=10)
+    c.request(method, path, body=json.dumps(body) if body is not None else None, headers=headers or {})
+    r = c.getresponse()
+    data = r.read()
+    c.close()
+    return r.status, data, dict(r.getheaders())
+
+
+def test_two_clients_one_registry(served):
+    base, _ = served
+    alice, abhi = Client(base, operator="alice"), Client(base, operator="bob")
+    assert alice.health()["auth"] == "open"
+    got = alice.claim({"email": "asha.rao@example.org", "linkedin": "in/asha-rao-12ab"}, "email", label="Asha Rao")
+    assert got["outcome"] == "granted"
+    assert abhi.check({"linkedin": "https://linkedin.com/in/asha-rao-12ab"})["verdict"] == "taken"
+    assert abhi.claim({"linkedin": "in/asha-rao-12ab"}, "linkedin")["outcome"] == "taken"
+    assert abhi.sent(got["person"]["person_id"])["outcome"] == "not_yours"
+    assert alice.sent(got["person"]["person_id"], note="batch-01")["outcome"] == "recorded"
+    assert [p["state"] for p in abhi.people(q="Asha")] == ["sent"]
+    assert alice.stats()["owners"] == {"alice": {"claimed": 0, "sent": 1}}
+
+
+def test_simultaneous_claims_over_http_exactly_one_grant(served):
+    base, reg = served
+    n = 24
+    gate, out, lock = threading.Barrier(n), [], threading.Lock()
+
+    def go(i):
+        c = Client(base, operator=f"laptop{i}")
+        gate.wait()
+        r = c.claim({"x": "@asha_builds"} if i % 2 else {"x": "https://x.com/Asha_Builds"}, "x")
+        with lock:
+            out.append(r["outcome"])
+    ts = [threading.Thread(target=go, args=(i,)) for i in range(n)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert Counter(out) == {"granted": 1, "taken": n - 1}
+    assert reg.stats()["states"]["claimed"] == 1
+
+
+def test_open_mode_needs_a_name_and_json(served):
+    base, _ = served
+    assert _raw(base, "GET", "/api/people")[0] == 401
+    assert _raw(base, "POST", "/api/claim", {"identifiers": {"x": "@a"}, "channel": "x"},
+                {"X-OneKnock-Operator": "alice", "Content-Type": "text/plain"})[0] == 415
+    code, data, _ = _raw(base, "POST", "/api/claim", {"identifiers": {}, "channel": "x"},
+                         {"X-OneKnock-Operator": "alice", "Content-Type": "application/json"})
+    assert code == 400 and "identifier" in json.loads(data)["error"]
+    assert _raw(base, "GET", "/api/nope", headers={"X-OneKnock-Operator": "alice"})[0] == 404
+
+
+def test_requests_from_another_site_or_host_name_are_refused(served):
+    base, _ = served
+    h = {"X-OneKnock-Operator": "alice", "Content-Type": "application/json"}
+    assert _raw(base, "GET", "/api/stats", headers={**h, "Host": "evil.example"})[0] == 403
+    assert _raw(base, "POST", "/api/check", {"identifiers": {"x": "@a"}},
+                {**h, "Origin": "https://evil.example"})[0] == 403
+
+
+def test_the_dashboard_and_logo_are_served_with_a_strict_policy(served):
+    base, _ = served
+    code, html, headers = _raw(base, "GET", "/")
+    assert code == 200 and b"OneKnock" in html
+    assert "script-src 'self'" in headers["Content-Security-Policy"]
+    code, svg, headers = _raw(base, "GET", "/logo.svg")
+    assert code == 200 and svg.lstrip().startswith(b"<svg") and headers["Content-Type"] == "image/svg+xml"
+    assert _raw(base, "GET", "/../registry.py")[0] == 404
+
+
+@pytest.fixture
+def token_server(tmp_path):
+    reg = Registry(tmp_path / "t.db")
+    tokens = {"alice": reg.add_operator("alice"), "bob": reg.add_operator("bob")}   # throwaway, temp db
+    httpd = make_server(reg, "127.0.0.1", 0)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{httpd.server_address[1]}", tokens
+    httpd.shutdown()
+    httpd.server_close()
+
+
+def test_token_mode_the_token_decides_who_you_are(token_server):
+    base, tokens = token_server
+    assert Client(base).health()["auth"] == "token"
+    with pytest.raises(ClientError, match="token"):
+        Client(base, operator="alice").stats()                       # a name alone no longer counts
+    with pytest.raises(ClientError, match="token"):
+        Client(base, token="ok_guess").stats()
+    liar = Client(base, token=tokens["bob"], operator="alice")   # claims to be alice; the token says otherwise
+    assert liar.me() == {"operator": "bob"}
+    assert Client(base, token=tokens["alice"]).claim({"x": "@asha_builds"}, "x")["outcome"] == "granted"
+    assert liar.claim({"x": "@asha_builds"}, "x")["outcome"] == "taken"
+
+
+def test_the_server_refuses_to_be_exposed_unsafely(tmp_path):
+    reg = Registry(tmp_path / "e.db")
+    with pytest.raises(SystemExit, match="no operators"):
+        make_server(reg, "0.0.0.0", 0)
+    reg.add_operator("alice")
+    with pytest.raises(SystemExit, match="plain HTTP"):
+        make_server(reg, "0.0.0.0", 0)
+
+
+def test_the_client_will_not_send_a_token_in_the_clear():
+    with pytest.raises(ClientError, match="https"):
+        Client("http://registry.example", token="ok_x")
+
+
+def test_import_over_http_previews_by_default(served):
+    base, reg = served
+    c = Client(base, operator="alice")
+    rows = [{"identifiers": {"email": "asha.rao@example.org"}, "owner": "alice", "channel": "email",
+             "sent_at": "2026-12-01"}]
+    assert c.import_rows(rows)["summary"] == {"imported": 1} and reg.stats()["people"] == 0
+    assert c.import_rows(rows, apply=True)["applied"] is True and reg.stats()["states"]["sent"] == 1
+
+
+def test_an_unreachable_registry_says_contact_nobody():
+    with pytest.raises(ClientError, match="don't contact anyone"):
+        Client("http://127.0.0.1:9", operator="alice", timeout=2).claim({"x": "@a"}, "x")
+
+
+# ---- a shared server never relies on a name somebody typed
+
+def test_token_mode_ignores_the_name_header_for_every_write(token_server):
+    base, tokens = token_server
+    h = {"Authorization": "Bearer " + tokens["bob"], "X-OneKnock-Operator": "alice",
+         "Content-Type": "application/json"}
+    code, data, _ = _raw(base, "POST", "/api/claim", {"identifiers": {"x": "@gita_builds"}, "channel": "x"}, h)
+    person = json.loads(data)["person"]
+    assert code == 200 and person["owner"] == "bob"                    # not alice, whatever the header says
+    alice = Client(base, token=tokens["alice"])
+    assert alice.sent(person["person_id"])["outcome"] == "not_yours"
+    assert alice.release(person["person_id"])["outcome"] == "not_yours"
+    # no token, only a name: nothing works, reads included
+    for method, path, body in (("GET", "/api/people", None), ("GET", "/api/stats", None), ("GET", "/api/me", None),
+                               ("POST", "/api/check", {"identifiers": {"x": "@gita_builds"}}),
+                               ("POST", "/api/suppress", {"person_id": person["person_id"]})):
+        assert _raw(base, method, path, body, {"X-OneKnock-Operator": "bob",
+                                               "Content-Type": "application/json"})[0] == 401
+
+
+def test_token_mode_history_can_only_be_imported_by_its_owner(token_server):
+    base, tokens = token_server
+    bob = Client(base, token=tokens["bob"])
+    rows = [{"identifiers": {"email": "asha.rao@example.org"}, "owner": "alice", "channel": "email"},
+            {"identifiers": {"email": "ben.okoro@example.org"}, "owner": "bob", "channel": "email"},
+            {"identifiers": {"email": "chen.wei@example.org"}, "channel": "email"}]
+    out = bob.import_rows(rows, apply=True)
+    assert [r["outcome"] for r in out["rows"]] == ["invalid", "imported", "imported"]
+    assert "only import your own history" in out["rows"][0]["reason"]
+    assert bob.stats()["owners"] == {"bob": {"claimed": 0, "sent": 2}}
+
+
+def test_a_shared_server_never_falls_back_to_open_mode(tmp_path):
+    reg = Registry(tmp_path / "s.db")
+    with pytest.raises(SystemExit, match="no operators"):
+        make_server(reg, "127.0.0.1", 0, shared=True)                  # e.g. loopback behind a reverse proxy
+    token = reg.add_operator("alice")
+    httpd = make_server(reg, "127.0.0.1", 0, shared=True)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{httpd.server_address[1]}"
+    try:
+        assert Client(base, token=token).me() == {"operator": "alice"}
+        # as a proxy would forward it: a public host name and forwarding headers are fine with a token
+        assert _raw(base, "GET", "/api/me", headers={"Authorization": "Bearer " + token, "Host": "knock.example",
+                                                     "X-Forwarded-For": "203.0.113.9"})[0] == 200
+        reg.remove_operator("alice")                                   # every operator removed while running
+        code, data, _ = _raw(base, "GET", "/api/me", headers={"X-OneKnock-Operator": "alice"})
+        assert code == 503 and "no operators" in json.loads(data)["error"]
+        assert _raw(base, "POST", "/api/claim", {"identifiers": {"x": "@a_b"}, "channel": "x"},
+                    {"X-OneKnock-Operator": "alice", "Content-Type": "application/json"})[0] == 503
+        assert reg.stats()["people"] == 0
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_open_mode_refuses_anything_that_came_through_a_proxy(served):
+    base, reg = served
+    h = {"X-OneKnock-Operator": "alice", "Content-Type": "application/json"}
+    for fwd in ({"X-Forwarded-For": "203.0.113.9"}, {"Forwarded": "for=203.0.113.9"}, {"Via": "1.1 proxy"}):
+        code, data, _ = _raw(base, "POST", "/api/claim", {"identifiers": {"x": "@a_b"}, "channel": "x"}, {**h, **fwd})
+        assert code == 403 and "proxy" in json.loads(data)["error"]
+    assert reg.stats()["people"] == 0
+
+
+def _rpc(base, method, params=None, token=None, id_=1):
+    msg = {"jsonrpc": "2.0", "method": method, "params": params or {}, **({"id": id_} if id_ else {})}
+    h = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream",
+         **({"Authorization": "Bearer " + token} if token else {})}
+    code, data, _ = _raw(base, "POST", "/mcp", msg, h)
+    return code, json.loads(data) if data else None
+
+
+def test_agents_can_use_the_server_directly_over_http_mcp(token_server):
+    """No local install: a URL and a token. The token decides the operator, as everywhere else."""
+    base, tokens = token_server
+    assert _rpc(base, "initialize", {"protocolVersion": "2025-06-18"})[0] == 401
+    assert _rpc(base, "tools/list", token="ok_guess")[0] == 401
+    code, init = _rpc(base, "initialize", {"protocolVersion": "2025-06-18"}, tokens["alice"])
+    assert code == 200 and init["result"]["serverInfo"]["name"] == "oneknock"
+    assert _rpc(base, "notifications/initialized", token=tokens["alice"], id_=None) == (202, None)
+    assert len(_rpc(base, "tools/list", token=tokens["alice"])[1]["result"]["tools"]) == 6
+
+    def call(who, tool, **args):
+        return _rpc(base, "tools/call", {"name": tool, "arguments": args}, tokens[who])[1]["result"]
+    who = {"linkedin": "in/asha-rao-12ab", "email": "asha.rao@example.org"}
+    got = call("alice", "oneknock_claim", channel="email", label="Asha Rao", **who)
+    pid = got["structuredContent"]["person"]["person_id"]
+    assert got["structuredContent"]["outcome"] == "granted"
+    assert call("bob", "oneknock_check", linkedin="in/asha-rao-12ab")["structuredContent"]["verdict"] == "taken"
+    assert call("bob", "oneknock_claim", channel="x", **who)["structuredContent"]["outcome"] == "taken"
+    assert call("bob", "oneknock_release", person_id=pid)["structuredContent"]["outcome"] == "not_yours"
+    assert call("alice", "oneknock_sent", person_id=pid, note="b1")["structuredContent"]["outcome"] == "recorded"
+    mine = call("alice", "oneknock_list", mine=True)["structuredContent"]["people"]
+    assert [p["person_id"] for p in mine] == [pid]
+    assert call("bob", "oneknock_list", mine=True)["structuredContent"]["people"] == []
+    assert call("bob", "oneknock_stop", person_id=pid)["structuredContent"]["outcome"] == "suppressed"
+
+
+def test_http_mcp_reports_bad_calls_and_offers_no_stream(token_server):
+    base, tokens = token_server
+    for args in ({"channel": "email"}, {"channel": "pigeon", "x": "@asha"}, {"channel": "x", "x": "@asha", "same_as": [1]}):
+        code, r = _rpc(base, "tools/call", {"name": "oneknock_claim", "arguments": args}, tokens["alice"])
+        assert code == 200 and r["result"]["isError"] is True
+    code, r = _rpc(base, "tools/call", {"name": "oneknock_claim", "arguments": "x"}, tokens["alice"])
+    assert code == 200 and r["error"]["code"] == -32602
+    assert _raw(base, "GET", "/mcp", headers={"Authorization": "Bearer " + tokens["alice"]})[0] == 405

@@ -1,0 +1,5 @@
+email,name,organisation,segment,country,batch,status
+asha.rao@example.org,Asha Rao,Example Health,founder,India,batch-01,emailed 2026-12-01
+ben.okoro@example.org,Ben Okoro,Sample Clinic,doctor,Nigeria,batch-01,emailed 2026-12-01
+chen.wei@example.org,Chen Wei,Demo Labs,researcher,Singapore,batch-01,queued
+dana.silva@example.org,Dana Silva,Mock Bio,founder,Brazil,batch-01,emailed 2026-12-02

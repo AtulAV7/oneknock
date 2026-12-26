@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "oneknock": {
+      "type": "http",
+      "url": "https://your-registry.example/mcp",
+      "headers": { "Authorization": "Bearer ${ONEKNOCK_TOKEN}" }
+    }
+  }
+}

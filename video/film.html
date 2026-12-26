@@ -1,0 +1,453 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>OneKnock: the launch film</title>
+<style>
+  html, body { margin: 0; background: #000; height: 100%; overflow: hidden; }
+  canvas { display: block; width: 100vw; height: 100vh; object-fit: contain; background: #120E0C; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+// The whole film is drawn on one canvas as a pure function of time: draw(t) paints second t and nothing else, so
+// render.py can ask for any frame in any order. Open this page in a browser to watch it with sound; add ?still=18.6
+// for one frame. The scenes keep their own clock; warp() stretches it onto the music, which is 96 bpm (a beat every 0.625 s, see
+// score.py), and fx() adds what happens on the beat: a punch of zoom, a flash, sparks.
+"use strict";
+// ?v=1 lays the same film out for a phone held upright (1080 x 1920). V picks between the two layouts.
+const V = new URLSearchParams(location.search).has("v");
+const W = V ? 1080 : 1920, H = V ? 1920 : 1080, CX = W / 2, CY = H / 2, DURATION = 60;
+const C = { ink: "#120E0C", ink2: "#1B1512", line: "#2E2622", paper: "#F6F0E6", card: "#FFFDF9", rule: "#E4D9C9",
+            knock: "#FF4B2B", brass: "#F2B544", go: "#2FD08A", goDark: "#0F7A4D", cream: "#FFF6E9", dim: "#8C817A",
+            text: "#1A1412", text2: "#5C514B" };
+const HEAD = 'Futura, "Avenir Next", "Helvetica Neue", sans-serif';
+const UI = '"Avenir Next", "Helvetica Neue", Arial, sans-serif';
+const MONO = '"SF Mono", Menlo, Monaco, monospace';
+const cv = document.getElementById("c"); cv.width = W; cv.height = H;
+const g = cv.getContext("2d");
+
+// ---- maths
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const lerp = (a, b, t) => a + (b - a) * t;
+const p = (t, a, b) => clamp((t - a) / (b - a));
+const eo = (x) => 1 - Math.pow(1 - x, 3);
+const eo5 = (x) => 1 - Math.pow(1 - x, 5);
+const eio = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
+const back = (x) => 1 + 2.70158 * Math.pow(x - 1, 3) + 1.70158 * Math.pow(x - 1, 2);
+function rng(seed) { let a = seed >>> 0; return () => { a |= 0; a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a);
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+
+// ---- drawing helpers
+function txt(s, x, y, o = {}) {
+  g.save();
+  g.globalAlpha *= o.a ?? 1;
+  g.font = `${o.w || 700} ${o.size || 60}px ${o.font || HEAD}`;
+  g.fillStyle = o.c || C.cream; g.textAlign = o.align || "left"; g.textBaseline = o.base || "alphabetic";
+  if (o.ls) g.letterSpacing = o.ls + "px";
+  if (o.scale && o.scale !== 1) { g.translate(x, y); g.scale(o.scale, o.scale); g.translate(-x, -y); }
+  g.fillText(s, x, y);
+  g.restore();
+}
+function width(s, o = {}) { g.save(); g.font = `${o.w || 700} ${o.size || 60}px ${o.font || HEAD}`; if (o.ls) g.letterSpacing = o.ls + "px";
+  const w = g.measureText(s).width; g.restore(); return w; }
+// a line that rises into place at t0 and (optionally) lifts away at t1
+function line(t, s, x, y, o) {
+  const i = eo5(p(t, o.t0, o.t0 + 0.55)), out = o.t1 != null ? eo(p(t, o.t1, o.t1 + 0.22)) : 0;
+  if (i <= 0 || out >= 1) return;
+  txt(s, x, y + (1 - i) * 60 - out * 36, { ...o, a: i * (1 - out) * (o.a ?? 1) });
+}
+// a word that slams in: starts big and settles
+function slam(t, s, x, y, o) {
+  const i = p(t, o.t0, o.t0 + (o.dur || 0.32)), out = o.t1 != null ? p(t, o.t1, o.t1 + (o.fade || 0.1)) : 0;
+  if (i <= 0 || out >= 1) return;
+  txt(s, x, y, { ...o, a: eo(i) * (1 - out), scale: lerp(1.5, 1, eo5(i)) });
+}
+function rr(x, y, w, h, r) { g.beginPath(); g.roundRect(x, y, w, h, r); }
+function fillRR(x, y, w, h, r, c, a = 1) { g.save(); g.globalAlpha *= a; g.fillStyle = c; rr(x, y, w, h, r); g.fill(); g.restore(); }
+function strokeRR(x, y, w, h, r, c, lw = 2, a = 1) { g.save(); g.globalAlpha *= a; g.strokeStyle = c; g.lineWidth = lw; rr(x, y, w, h, r); g.stroke(); g.restore(); }
+function dot(x, y, r, c, a = 1) { if (a <= 0 || r <= 0) return; g.save(); g.globalAlpha *= a; g.fillStyle = c; g.beginPath(); g.arc(x, y, r, 0, 6.2832); g.fill(); g.restore(); }
+function ring(x, y, r, c, lw, a = 1) { if (a <= 0 || r <= 0) return; g.save(); g.globalAlpha *= a; g.strokeStyle = c; g.lineWidth = lw; g.beginPath(); g.arc(x, y, r, 0, 6.2832); g.stroke(); g.restore(); }
+// rings spreading from a knock at t0
+function ripple(t, t0, x, y, c, max = 520, n = 3, lw = 5) {
+  for (let i = 0; i < n; i++) { const k = p(t, t0 + i * 0.12, t0 + i * 0.12 + 1.3); if (k > 0 && k < 1) ring(x, y, eo(k) * max, c, lw * (1 - k) + 0.5, (1 - k) * 0.6); }
+}
+// the mark: a door knocker (stud, ring, the one mark it leaves). s = pixels per logo unit (the logo is 96 units).
+function knocker(x, y, s, o = {}) {
+  g.save(); g.globalAlpha *= o.a ?? 1; g.translate(x, y); g.scale(s, s);
+  if (o.tile) { g.fillStyle = C.knock; rr(-48, -48, 96, 96, 22); g.fill(); }
+  const fg = o.c || C.cream;
+  if (o.glow) { g.shadowColor = o.glow; g.shadowBlur = 40 * (o.glowAmt ?? 1); }
+  g.fillStyle = fg; g.beginPath(); g.arc(0, -24, 7.5, 0, 6.2832); g.fill();
+  g.strokeStyle = fg; g.lineWidth = 9; g.beginPath(); g.arc(0, 4, 19 * (o.ring ?? 1), 0, 6.2832); g.stroke();
+  g.shadowBlur = 0;
+  g.fillStyle = o.mark || (o.tile ? C.text : C.knock); g.beginPath(); g.arc(0, 30, 4.5, 0, 6.2832); g.fill();
+  g.restore();
+}
+function vignette(a = 0.55) { const v = g.createRadialGradient(W / 2, H / 2, 380, W / 2, H / 2, 1150); v.addColorStop(0, "rgba(0,0,0,0)"); v.addColorStop(1, `rgba(0,0,0,${a})`); g.fillStyle = v; g.fillRect(0, 0, W, H); }
+function chip(x, y, label, o = {}) {   // centred pill
+  const size = o.size || 26, w = width(label, { size, font: UI, w: 700 }) + 44, h = size + 26;
+  fillRR(x - w / 2, y - h / 2, w, h, h / 2, o.bg || C.ink2, o.a ?? 1); strokeRR(x - w / 2, y - h / 2, w, h, h / 2, o.border || C.line, 2, o.a ?? 1);
+  txt(label, x, y + 1, { size, font: UI, w: 700, c: o.c || C.cream, align: "center", base: "middle", a: o.a ?? 1 });
+}
+
+// ---- the field of people, and who reaches out to whom
+const R = rng(20261223);
+const COLS = 30, ROWS = 14, PEOPLE = [];
+for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++)
+  PEOPLE.push(V ? { x: 200 + r * (680 / (ROWS - 1)) + (R() - 0.5) * 22, y: 440 + c * (1040 / (COLS - 1)) + (R() - 0.5) * 22 }
+                : { x: 330 + c * (1260 / (COLS - 1)) + (R() - 0.5) * 22, y: 250 + r * (600 / (ROWS - 1)) + (R() - 0.5) * 22 });
+const ASHA = Math.floor(ROWS / 2) * COLS + Math.floor(COLS / 2);
+PEOPLE[ASHA].x = CX; PEOPLE[ASHA].y = CY;
+const OPS = (V ? [[330, 350], [750, 350], [170, 1630], [420, 1630], [660, 1630], [910, 1630]]
+               : [[150, 400], [150, 680], [1770, 290], [1770, 455], [1770, 625], [1770, 790]])
+  .map(([x, y], i) => ({ x, y, name: ["Alice", "Bob"][i] || "agent", c: [C.brass, C.cream][i] || C.knock }));
+// chaos: nobody checks, so the same people get hit again and again
+const CHAOS = [];
+{ const hit = []; const M = 300;
+  for (let i = 0; i < M; i++) {
+    const at = 6.9 + 4.9 * Math.pow(i / M, 0.62);
+    const again = hit.length > 6 && R() < 0.5;
+    const who = again ? hit[Math.floor(R() * hit.length)] : Math.floor(R() * PEOPLE.length);
+    hit.push(who); CHAOS.push({ at, op: Math.floor(R() * OPS.length), who });
+  } }
+// in sync: everyone is reached once, in a calm sweep
+const CALM = PEOPLE.map((q, i) => ({ who: i, at: 32.5 + 4.0 * clamp((V ? (q.y - 440) / 1040 : (q.x - 330) / 1260) * 0.86 + R() * 0.14), op: Math.floor(R() * OPS.length) }));
+
+function field(t, shots, mode) {
+  const hits = new Uint8Array(PEOPLE.length), last = new Float32Array(PEOPLE.length).fill(-9);
+  g.save(); g.lineCap = "round";
+  for (const s of shots) {
+    const k = t - s.at; if (k < 0) continue;
+    const o = OPS[s.op], q = PEOPLE[s.who], grow = clamp(k / 0.16), fade = clamp(1 - (k - 0.16) / (mode === "calm" ? 0.9 : 0.5));
+    if (grow >= 1) { hits[s.who]++; last[s.who] = s.at + 0.16; }
+    if (fade > 0) { g.globalAlpha = 0.55 * fade; g.strokeStyle = o.c; g.lineWidth = mode === "calm" ? 1.6 : 2.2;
+      g.beginPath(); g.moveTo(o.x, o.y); g.lineTo(lerp(o.x, q.x, grow), lerp(o.y, q.y, grow)); g.stroke(); }
+  }
+  g.restore();
+  let twice = 0, once = 0;
+  PEOPLE.forEach((q, i) => {
+    const h = hits[i], since = t - last[i];
+    if (h >= 2) { twice++; const pulse = Math.exp(-since * 5);
+      ring(q.x, q.y, 9 + eo(clamp(since / 0.6)) * 22, C.knock, 2.5, clamp(1 - since / 0.6) * 0.9);
+      dot(q.x, q.y, 6 + pulse * 5, C.knock); }
+    else if (h === 1) { once++; const pulse = Math.exp(-since * 6);
+      if (mode === "calm") ring(q.x, q.y, 7 + eo(clamp(since / 0.7)) * 16, C.go, 2, clamp(1 - since / 0.7) * 0.8);
+      dot(q.x, q.y, 4.5 + pulse * 4, mode === "calm" ? C.go : C.cream); }
+    else dot(q.x, q.y, 3.4, C.dim, 0.55);
+  });
+  return { twice, once };
+}
+function operators(a) { OPS.forEach((o) => { dot(o.x, o.y, 9, o.c, a); chip(o.x, o.y - 44, o.name, { size: 22, a, c: o.c }); }); }
+
+// ---- scene 1: three knocks, one door (0 to 6)
+const NOTES = [{ at: 0.5, glyph: "@", bg: "#3B82F6", who: "Alice, from your team", via: "Email" },
+               { at: 2.0, glyph: "in", bg: "#0A66C2", who: "Bob, from your team", via: "LinkedIn" },
+               { at: 3.0, glyph: "X", bg: "#000000", who: "Your AI agent", via: "X" }];
+function scene1(t) {
+  const px = V ? 200 : 230, py = V ? 600 : 150, pw = 680, ph = 780;
+  fillRR(px, py, pw, ph, 54, C.ink2); strokeRR(px, py, pw, ph, 54, C.line, 3);
+  dot(px + 86, py + 96, 40, "#3A2F29"); txt("AR", px + 86, py + 98, { size: 30, font: UI, w: 700, align: "center", base: "middle", c: C.cream });
+  txt("Asha Rao", px + 148, py + 92, { size: 40, font: UI, w: 700 });
+  txt("Founder, Example Health", px + 148, py + 130, { size: 25, font: UI, w: 500, c: C.dim });
+  g.fillStyle = C.line; g.fillRect(px + 40, py + 172, pw - 80, 2);
+  NOTES.forEach((n, i) => {
+    const k = p(t, n.at, n.at + 0.45); if (k <= 0) return;
+    const x = px + 40 + (1 - back(k)) * 420, y = py + 204 + i * 138, a = clamp(k * 3);
+    fillRR(x, y, pw - 80, 118, 26, "#26201C", a); strokeRR(x, y, pw - 80, 118, 26, "#3A302B", 2, a);
+    fillRR(x + 22, y + 25, 68, 68, 18, n.bg, a); if (n.glyph === "X") strokeRR(x + 22, y + 25, 68, 68, 18, "#444", 2, a);
+    txt(n.glyph, x + 56, y + 61, { size: n.glyph === "in" ? 34 : 38, font: UI, w: 800, align: "center", base: "middle", a });
+    txt(n.who, x + 112, y + 52, { size: 28, font: UI, w: 700, a });
+    txt(n.via, x + pw - 110, y + 52, { size: 22, font: UI, w: 600, c: C.dim, align: "right", a });
+    txt("Hi Asha, loved your work on…", x + 112, y + 90, { size: 25, font: UI, w: 500, c: "#B9ADA4", a });
+  });
+  const k = p(t, 5.0, 5.4);
+  if (k > 0) { const y = py + 204 + 3 * 138 + (1 - back(k)) * 60, a = clamp(k * 3);
+    fillRR(px + 40, y, pw - 80, 118, 26, "#3A1711", a); strokeRR(px + 40, y, pw - 80, 118, 26, C.knock, 3, a);
+    txt("Asha Rao", px + 72, y + 52, { size: 28, font: UI, w: 700, a });
+    txt("Please stop contacting me.", px + 72, y + 92, { size: 30, font: UI, w: 600, c: "#FFB4A6", a }); }
+  for (const n of NOTES) ripple(t, n.at, px + pw / 2, py + 40, C.knock, 700, 3, 6);
+  const hx = V ? CX : 1000, al = V ? "center" : "left";
+  line(t, "Three knocks.", hx, V ? 320 : 500, { t0: 3.5, size: 116, align: al });
+  line(t, "One door.", hx, V ? 460 : 650, { t0: 4.25, size: 116, c: C.knock, align: al });
+}
+
+// ---- scene 2: nobody knows who's been knocked on (6 to 12)
+function scene2(t) {
+  const z = lerp(7, 1, eio(p(t, 6.0, 7.5)));
+  g.save(); g.translate(CX, CY); g.scale(z, z); g.translate(-CX, -CY);
+  const { twice } = field(t, CHAOS, "chaos");
+  operators(p(t, 6.9, 7.4));
+  g.restore();
+  const y = V ? 210 : 150, o = { size: 96, align: "center" }, cy = V ? 1800 : 990;
+  line(t, "Two laptops.", CX, y, { ...o, t0: 6.7, t1: 7.5 });
+  line(t, "Three channels.", CX, y, { ...o, t0: 7.7, t1: 8.5 });
+  line(t, "A dozen agents.", CX, y, { ...o, t0: 8.7, t1: 9.22 });
+  line(t, "Zero coordination.", CX, y, { ...o, c: C.knock, t0: 9.3, t1: 9.84 });
+  if (V) { line(t, "Nobody knows who's", CX, 140, { ...o, size: 80, t0: 9.9 }); line(t, "been knocked on.", CX, 232, { ...o, size: 80, t0: 10.0 }); }
+  else line(t, "Nobody knows who's been knocked on.", CX, y, { ...o, size: 78, t0: 9.9 });
+  const a = p(t, 7.6, 8.0);
+  txt("CONTACTED TWICE", CX - 20, cy, { size: 26, font: UI, w: 700, c: C.dim, ls: 5, align: "right", base: "middle", a });
+  txt(String(twice), CX + 10, cy, { size: 84, font: MONO, w: 700, c: C.knock, base: "middle", a });
+  const flash = p(t, 11.75, 12.0); if (flash > 0) { g.fillStyle = `rgba(255,246,233,${flash * flash})`; g.fillRect(0, 0, W, H); }
+}
+
+// ---- scene 3: before you reach out, claim (12 to 16)
+function scene3(t) {
+  const k = p(t, 12.5, 13.0), move = eio(p(t, 15.4, 16.0));
+  const ky = V ? 620 : 370;
+  ripple(t, 12.5, CX, ky, C.knock, 900, 4, 7);
+  if (k > 0) knocker(CX, lerp(ky, CY, move), lerp(4.6, 3.0, move) * back(k), { a: clamp(k * 4), glow: C.knock, glowAmt: 0.5 });
+  const out = 15.3, o = { size: 104, align: "center" };
+  if (V) { line(t, "Before you", CX, 1070, { ...o, t0: 13.0, t1: out }); line(t, "reach out,", CX, 1190, { ...o, t0: 13.1, t1: out }); }
+  else line(t, "Before you reach out,", CX, 720, { ...o, t0: 13.0, t1: out });
+  slam(t, "claim.", CX, V ? 1420 : 920, { t0: 14.0, t1: out + 0.1, size: 170, align: "center", c: C.knock });
+}
+
+// ---- scene 4: two claims, same instant (16 to 24)
+const GRANT = V ? { y: CY + 50, size: 200 } : { y: 620, size: 300 };
+function panel(x, y, title, lines, t, result) {
+  const w = 600, h = 420, a = eo(p(t, 16.0, 16.5)) * (1 - p(t, 19.9, 20.3));
+  if (a <= 0) return;
+  g.save(); g.globalAlpha = a;
+  fillRR(x, y, w, h, 28, C.ink2); strokeRR(x, y, w, h, 28, C.line, 2.5);
+  dot(x + 36, y + 38, 8, "#5A4B43"); dot(x + 62, y + 38, 8, "#5A4B43"); dot(x + 88, y + 38, 8, "#5A4B43");
+  txt(title, x + w - 30, y + 46, { size: 24, font: UI, w: 600, c: C.dim, align: "right" });
+  lines.forEach((ln, i) => { const shown = Math.floor(clamp((t - 16.5 - i * 0.28) / 0.5) * ln.length);
+    txt(ln.slice(0, shown), x + 36, y + 122 + i * 46, { size: 27, font: MONO, w: 500, c: i === 0 ? C.cream : "#C9BDB4" }); });
+  const r = p(t, 18.5, 18.8);
+  if (r > 0) { txt(result.word, x + 36, y + 318, { size: 84, w: 700, c: result.c, a: eo(r), scale: lerp(1.25, 1, eo5(r)) });
+    txt(result.sub, x + 36, y + 372, { size: 27, font: UI, w: 600, c: "#C9BDB4", a: eo(r) }); }
+  g.restore();
+}
+function scene4(t) {
+  const cx = CX, cy = CY;
+  panel(V ? 240 : 100, V ? 390 : 330, "alice · terminal", ["$ oneknock claim \\", "    --email asha.rao@example.org \\", "    --channel email"], t, { word: "GRANTED", c: C.go, sub: "yours for 72 hours. Go ahead." });
+  panel(V ? 240 : 1220, V ? 1130 : 330, "bob · Claude", ["● oneknock_claim", '    email: "asha.rao@example.org"', '    channel: "linkedin"'], t, { word: "TAKEN", c: C.knock, sub: "alice holds this person, on email." });
+  // the beams
+  const b = p(t, 17.6, 18.0);
+  const BEAMS = V ? [[cx, 810, cx, cy - 115, C.brass], [cx, 1130, cx, cy + 110, C.cream]] : [[700, cy, cx - 70, cy, C.brass], [1220, cy, cx + 70, cy, C.cream]];
+  if (b > 0 && t < 18.5) { for (const [x0, y0, x1, y1, col] of BEAMS) { const hx = lerp(x0, x1, eo(b)), hy = lerp(y0, y1, eo(b));
+      const gr = g.createLinearGradient(x0, y0, hx, hy); gr.addColorStop(0, "rgba(255,255,255,0)"); gr.addColorStop(1, col);
+      g.save(); g.globalAlpha = 1 - p(t, 18.0, 18.5); g.strokeStyle = gr; g.lineWidth = 6; g.lineCap = "round"; g.beginPath(); g.moveTo(x0, y0); g.lineTo(hx, hy); g.stroke(); g.restore();
+      dot(hx, hy, 9, col, 1 - p(t, 18.0, 18.3)); } }
+  ripple(t, 18.0, cx, cy, C.cream, 420, 3, 5);
+  // the registry: the knocker's ring, which closes on one claim
+  const fuse = eio(p(t, 20.3, 21.4)), gone = p(t, 21.8, 22.0);
+  const squeeze = 1 - 0.18 * Math.exp(-Math.max(0, t - 18.0) * 6) * (t >= 18 ? 1 : 0);
+  if (gone < 1) knocker(cx, cy, 3.0, { a: 1 - gone, glow: t >= 18.5 && t < 20 ? C.go : C.knock, glowAmt: 0.5 + 0.5 * Math.exp(-Math.abs(t - 18) * 3), ring: squeeze + 0.12 * Math.exp(-Math.max(0, t - 21.4) * 5) * (t >= 21.4 ? 1 : 0) });
+  if (t > 17.9 && t < 19.9) txt("Δ 0 ms", V ? cx + 250 : cx, V ? cy + 10 : cy + 190, { size: 28, font: MONO, w: 600, c: C.dim, align: "center", a: p(t, 17.9, 18.1) * (1 - p(t, 19.6, 19.9)) });
+  // three channels, one person
+  if (t > 20.2 && t < 21.6) ["Email", "LinkedIn", "X"].forEach((n, i) => { const ang = i * 2.094 + (t - 20.2) * 2.6 - 1.2, rad = lerp(V ? 330 : 360, 0, fuse);
+      chip(cx + Math.cos(ang) * rad, cy + Math.sin(ang) * rad * (V ? 1 : 0.62), n, { size: 34, a: p(t, 20.2, 20.5) * (1 - p(t, 21.2, 21.45)), border: C.brass }); });
+  ripple(t, 21.4, cx, cy, C.brass, 520, 3, 5);
+  const o = { size: V ? 92 : 100, align: "center" }, hy = V ? 260 : 220;
+  if (V) { line(t, "Two claims.", cx, 200, { ...o, t0: 16.3, t1: 18.3 }); line(t, "Same instant.", cx, 310, { ...o, t0: 16.4, t1: 18.3 }); }
+  else line(t, "Two claims. Same instant.", cx, hy, { ...o, t0: 16.3, t1: 18.3 });
+  if (t >= 18.5 && t < 20.3) { const a = "One is ", bq = "granted.", wa = width(a, o), wb = width(bq, o), x = cx - (wa + wb) / 2;
+    line(t, a, x, hy, { ...o, align: "left", t0: 18.5, t1: 20.0 }); line(t, bq, x + wa, hy, { ...o, align: "left", c: C.go, t0: 18.5, t1: 20.0 }); }
+  line(t, "Email. LinkedIn. X.", cx, hy, { ...o, t0: 20.3, t1: 21.3 });
+  line(t, "One person.", cx, hy, { ...o, c: C.brass, t0: 21.45, t1: 21.9 });
+  // what the test suite races
+  const big = { size: V ? 160 : 230, align: "center", dur: 0.1, fade: 0.03 }, by = V ? CY + 30 : 600;      // one word per hit, gone before the next
+  slam(t, "40 threads", cx, by, { ...big, t0: 22.0, t1: 22.44 });
+  slam(t, "24 clients", cx, by, { ...big, t0: 22.5, t1: 22.94 });
+  slam(t, "12 processes", cx, by, { ...big, size: V ? 136 : 200, t0: 23.0, t1: 23.44 });
+  slam(t, "1 grant.", cx, GRANT.y, { ...big, size: GRANT.size, c: C.go, t0: 23.5 });
+  line(t, "what the test suite races for one person", cx, V ? CY + 230 : 800, { t0: 22.1, size: V ? 27 : 30, font: MONO, w: 500, c: C.dim, align: "center" });
+}
+
+// ---- scene 5: see what's taken (24 to 32), on paper
+const ROWSUI = [["Asha Rao, Example Health", "a•••@example.org · in/ash•••", "sent", "You", "Email"],
+                ["Ben Okoro, Sample Clinic", "b•••@example.org", "claimed", "You", "Email", 25.5],
+                ["Chen Wei, Demo Labs", "c•••@example.org · @ch•••", "sent", "alice", "Email"],
+                ["Dana Silva, Mock Bio", "DS at Mock Bio", "claimed", "bob", "LinkedIn", 26.0],
+                ["Emeka Obi, Test Diagnostics", "in/eme•••", "sent", "bob", "LinkedIn"],
+                ["Gita Menon, Demo Labs", "@gi•••", "claimed", "bob", "X"]];
+function pill(x, y, state, pop = 1) {
+  const sent = state === "sent", label = sent ? "Contacted" : "Claimed", w = sent ? 150 : 124;
+  g.save(); g.translate(x + w / 2, y); g.scale(pop, pop); g.translate(-(x + w / 2), -y);
+  fillRR(x, y - 21, w, 42, 21, sent ? "#E3F4EA" : "#FDF0CF"); txt(label, x + w / 2, y + 1, { size: 22, font: UI, w: 700, c: sent ? C.goDark : "#8A5A00", align: "center", base: "middle" });
+  g.restore();
+}
+function dashboard(t, a) {
+  const x = 770, y = 170, w = 1060, h = 760;
+  g.save(); g.globalAlpha = a; g.translate(x + w / 2, y + h / 2); g.transform(1, -0.035, 0, 1, 0, 0); g.translate(-(x + w / 2), -(y + h / 2));
+  g.shadowColor = "rgba(26,20,18,0.22)"; g.shadowBlur = 70; g.shadowOffsetY = 30; fillRR(x, y, w, h, 28, C.card); g.shadowColor = "transparent";
+  strokeRR(x, y, w, h, 28, C.rule, 2);
+  knocker(x + 62, y + 62, 0.5, { tile: true }); txt("OneKnock", x + 100, y + 75, { size: 36, font: UI, w: 800, c: C.text });
+  txt("Who's been knocked on", x + 40, y + 150, { size: 30, font: UI, w: 800, c: C.text });
+  ["Everyone", "Mine", "Claimed", "Contacted"].forEach((n, i) => { const tx = x + 40 + [0, 150, 250, 380][i], tw = [130, 80, 110, 130][i];
+    if (i === 0) fillRR(tx, y + 176, tw, 42, 21, C.text); txt(n, tx + tw / 2, y + 198, { size: 21, font: UI, w: 700, c: i === 0 ? "#fff" : C.text2, align: "center", base: "middle" }); });
+  ROWSUI.forEach((r, i) => {
+    const k = eo(p(t, 24.35 + i * 0.1, 24.75 + i * 0.1)); if (k <= 0) return;
+    const ry = y + 276 + i * 78 + (1 - k) * 30;
+    g.save(); g.globalAlpha *= k;
+    g.fillStyle = C.rule; g.fillRect(x + 40, ry - 39, w - 80, 1.5);
+    if (r[3] === "You") { g.fillStyle = C.knock; g.fillRect(x + 40, ry - 30, 5, 60); }
+    txt(r[0], x + 62, ry - 4, { size: 25, font: UI, w: 700, c: C.text }); txt(r[1], x + 62, ry + 24, { size: 19, font: UI, w: 500, c: C.text2 });
+    const flip = r[5], st = flip && t >= flip ? "sent" : r[2], pop = flip ? 1 + 0.35 * Math.exp(-Math.max(0, t - flip) * 9) * (t >= flip ? 1 : 0) : 1;
+    pill(x + 560, ry, st, pop);
+    txt(r[3], x + 760, ry - 4, { size: 23, font: UI, w: 700, c: C.text }); txt("on " + r[4], x + 760, ry + 22, { size: 19, font: UI, w: 500, c: C.text2 });
+    g.restore();
+  });
+  g.restore();
+}
+function cursor(x, y, a) { g.save(); g.globalAlpha = a; g.translate(x, y); g.fillStyle = C.text; g.strokeStyle = "#fff"; g.lineWidth = 3; g.lineJoin = "round";
+  g.beginPath(); g.moveTo(0, 0); g.lineTo(0, 34); g.lineTo(9, 26); g.lineTo(16, 41); g.lineTo(22, 38); g.lineTo(15, 24); g.lineTo(27, 24); g.closePath(); g.stroke(); g.fill(); g.restore(); }
+function matchCard(t) {
+  const k = p(t, 26.6, 27.0), out = p(t, 28.3, 28.5); if (k <= 0 || out >= 1) return;
+  const x = 900, y = 400, w = 800, h = 330, taken = t >= 27.9, s = back(k);
+  g.save(); g.globalAlpha = clamp(k * 3) * (1 - out); g.translate(x + w / 2, y + h / 2); g.scale(s, s); g.translate(-(x + w / 2), -(y + h / 2));
+  g.shadowColor = "rgba(26,20,18,0.3)"; g.shadowBlur = 60; g.shadowOffsetY = 24;
+  fillRR(x, y, w, h, 26, taken ? "#FDE7E3" : "#FDF0CF"); g.shadowColor = "transparent"; strokeRR(x, y, w, h, 26, taken ? "#F3C1BA" : "#ECD596", 3);
+  if (!taken) {
+    txt("Possible match. Nothing reserved yet.", x + 40, y + 76, { size: 36, font: UI, w: 800, c: "#5E3D00" });
+    txt("#4  Dana Silva, Mock Bio · claimed by bob on LinkedIn", x + 40, y + 132, { size: 25, font: UI, w: 600, c: "#5E3D00" });
+    const press = t >= 27.72;
+    fillRR(x + 40, y + 200, 250, 76, 16, press ? C.text : "#fff"); strokeRR(x + 40, y + 200, 250, 76, 16, C.text, 3);
+    txt("Same person", x + 165, y + 239, { size: 27, font: UI, w: 700, c: press ? "#fff" : C.text, align: "center", base: "middle" });
+    fillRR(x + 314, y + 200, 290, 76, 16, "#fff"); strokeRR(x + 314, y + 200, 290, 76, 16, C.text, 3);
+    txt("Different person", x + 459, y + 239, { size: 27, font: UI, w: 700, c: C.text, align: "center", base: "middle" });
+  } else {
+    txt("Taken. Don't contact them.", x + 40, y + 120, { size: 52, font: UI, w: 800, c: "#7D1A14" });
+    txt("bob claimed this person on LinkedIn.", x + 40, y + 190, { size: 30, font: UI, w: 600, c: "#7D1A14" });
+  }
+  g.restore();
+  const m = eio(p(t, 27.0, 27.65)); cursor(lerp(1640, 1090, m), lerp(860, 650, m), p(t, 26.9, 27.1) * (1 - p(t, 28.1, 28.3)));
+}
+function darkCard(t) {
+  const a = eo(p(t, 28.45, 28.8)) ; if (a <= 0) return;
+  const x = 770, y = 250, w = 1060, h = 600;
+  g.save(); g.globalAlpha = a; g.shadowColor = "rgba(26,20,18,0.35)"; g.shadowBlur = 70; g.shadowOffsetY = 30; fillRR(x, y, w, h, 28, C.ink); g.shadowColor = "transparent";
+  if (t < 30.15) {
+    chip(x + 160, y + 62, "Claude · MCP tools", { size: 22, c: C.brass });
+    const L = [[28.7, '› oneknock_claim   x: "@gita_builds"', C.cream], [29.2, "   granted. Go ahead, then oneknock_sent", C.go],
+               [29.5, '› oneknock_claim   email: "asha.rao@example.org"', C.cream], [29.9, "   TAKEN. Do not contact.", C.knock]];
+    L.forEach(([at, s, c], i) => { const n = Math.floor(clamp((t - at) / 0.3) * s.length); txt(s.slice(0, n), x + 50, y + 190 + i * 92, { size: 31, font: MONO, w: 600, c }); });
+  } else {
+    const src = "asha.rao@example.org", hex = "9f2c41e0b7a35d18c6e4", k = p(t, 30.55, 31.35), rr2 = rng(Math.floor(t * 30) + 7);
+    let s = ""; for (let i = 0; i < src.length; i++) { const edge = k * (src.length + 3) - i; s += edge >= 3 ? hex[i] : edge > 0 ? "0123456789abcdef"[Math.floor(rr2() * 16)] : src[i]; }
+    txt("what you type", x + w / 2, y + 150, { size: 26, font: UI, w: 700, c: C.dim, align: "center", ls: 4, a: 1 - p(t, 30.6, 31.0) });
+    txt("what the registry keeps", x + w / 2, y + 150, { size: 26, font: UI, w: 700, c: C.brass, align: "center", ls: 4, a: p(t, 31.0, 31.35) });
+    txt(s, x + w / 2, y + 300, { size: 70, font: MONO, w: 700, c: k >= 1 ? C.brass : C.cream, align: "center" });
+    const h2 = p(t, 31.35, 31.6); if (h2 > 0) { chip(x + w / 2, y + 430, "shown as  a•••@example.org", { size: 30, a: eo(h2) }); }
+  }
+  g.restore();
+}
+function scene5(t) {
+  const hl = { size: 106, c: C.text }, x = V ? 80 : 110, up = V ? 20 : 0;      // upright: headline on top, product below
+  line(t, "See what's", x, 440 - up, { ...hl, t0: 24.4, t1: 26.3 }); line(t, "taken.", x, 580 - up, { ...hl, c: C.knock, t0: 24.55, t1: 26.3 });
+  line(t, "Review", x, 380 - up, { ...hl, t0: 26.5, t1: 28.3 }); line(t, "possible", x, 520 - up, { ...hl, t0: 26.6, t1: 28.3 }); line(t, "matches.", x, 660 - up, { ...hl, c: "#B87900", t0: 26.7, t1: 28.3 });
+  line(t, "Built for", x, 440 - up, { ...hl, t0: 28.5, t1: 30.0 }); line(t, "agents.", x, 580 - up, { ...hl, c: C.knock, t0: 28.65, t1: 30.0 });
+  if (V) { line(t, "Fingerprints,", x, 420, { ...hl, size: 96, t0: 30.2 }); line(t, "not a lead list.", x, 540, { ...hl, size: 96, c: C.knock, t0: 30.35 }); }
+  else { line(t, "Fingerprints,", x, 440, { ...hl, size: 88, t0: 30.2 }); line(t, "not a lead", x, 550, { ...hl, size: 88, c: C.knock, t0: 30.35 }); line(t, "list.", x, 660, { ...hl, size: 88, c: C.knock, t0: 30.45 }); }
+  g.save();
+  if (V) { const sc = 0.92; g.translate(52 - 770 * sc, 850 - 170 * sc); g.scale(sc, sc); }     // the product, moved under the headline
+  const dash = eo(p(t, 24.2, 24.7)) * (1 - p(t, 28.4, 28.7)); if (dash > 0) dashboard(t, dash);
+  matchCard(t); darkCard(t);
+  g.restore();
+}
+
+// ---- scene 6: keep the team in sync (32 to 37.5)
+function scene6(t) {
+  const pull = eio(p(t, 37.0, 37.5));
+  g.save();
+  if (pull > 0) { g.translate(CX, CY); g.scale(1 - pull * 0.97, 1 - pull * 0.97); g.rotate(pull * 1.2); g.translate(-CX, -CY); }
+  const { once } = field(t, CALM, "calm"); operators(1 - pull);
+  g.restore();
+  const o = { size: V ? 84 : 96, align: "center" }, y = V ? 210 : 150, cy = V ? 1800 : 990;
+  line(t, "Record the send.", CX, y, { ...o, t0: 32.4, t1: 34.3 });
+  line(t, "Keep the team in sync.", CX, y, { ...o, t0: 34.5, t1: 36.9 });
+  const a = p(t, 32.6, 33.0) * (1 - p(t, 36.9, 37.1));
+  txt("KNOCKED ON ONCE", CX - 20, cy, { size: 26, font: UI, w: 700, c: C.dim, ls: 5, align: "right", base: "middle", a });
+  txt(String(once), CX + 10, cy, { size: 84, font: MONO, w: 700, c: C.go, base: "middle", a });
+}
+
+// ---- scene 7: the end card (37.5 to 42)
+function scene7(t) {
+  const ly = V ? 640 : 320;
+  ripple(t, 37.5, CX, ly, C.knock, 1300, 5, 8);
+  const k = p(t, 37.5, 38.0);
+  knocker(CX, ly, (V ? 3.4 : 2.9) * back(k), { tile: true, a: clamp(k * 4) });
+  slam(t, "OneKnock.", CX, V ? 1100 : 720, { t0: 38.0, size: V ? 152 : 200, align: "center", c: C.knock });
+  line(t, "One person, one knock.", CX, V ? 1220 : 830, { t0: 38.8, size: 62, align: "center", c: C.text, w: 600 });
+  line(t, "FOR TEAMS AND THEIR AI AGENTS", CX, V ? 1340 : 930, { t0: 39.6, size: 26, font: UI, w: 700, c: C.text2, align: "center", ls: 7 });
+}
+
+// ---- the cut
+const KNOCKS = [[0.5, 14], [2.0, 14], [3.0, 14], [5.0, 8], [12.5, 22], [18.0, 12], [22.0, 10], [22.5, 10], [23.0, 10], [23.5, 18], [37.5, 26]];
+function circleWipe(t, t0, t1, color) { const k = eo(p(t, t0, t1)); if (k <= 0) return false; g.fillStyle = color; g.beginPath(); g.arc(CX, CY, k * 1150, 0, 6.2832); g.fill(); return k >= 1; }
+// ---- the cut to the music. OLD is the scenes' own clock, NEW is where each of those moments lands in the film.
+const OLD = [0, 0.5, 2.0, 3.0, 3.5, 4.25, 5.0, 6.0, 6.7, 7.7, 8.7, 9.9, 11.75, 12.0, 12.5, 13.0, 14.0, 15.4, 16.0, 17.6, 18.0, 18.5,
+  20.0, 20.3, 21.4, 21.9, 22.0, 22.5, 23.0, 23.5, 24.0, 26.5, 28.5, 30.2, 32.0, 34.4, 37.0, 37.5, 38.0, 38.8, 39.6, 42.0];
+const NEW = [0, 0.625, 1.875, 3.125, 5.0, 6.25, 7.5, 8.75, 10.0, 11.25, 12.5, 15.0, 19.7, 20.0, 20.625, 21.25, 22.5, 24.4, 25.0, 27.0,
+  27.5, 28.125, 29.8, 30.0, 31.25, 32.2, 32.5, 33.75, 35.0, 36.25, 37.5, 40.0, 42.5, 45.0, 47.5, 50.0, 54.4, 55.0, 56.25,
+  57.5, 58.4, 60.0];
+function warp(tn) { let i = 1; while (i < NEW.length - 1 && tn > NEW[i]) i++; return lerp(OLD[i - 1], OLD[i], clamp((tn - NEW[i - 1]) / (NEW[i] - NEW[i - 1]))); }
+const BEAT = 0.625;
+const band = (tn) => (tn >= 5 && tn < 19.7) || (tn >= 22.5 && tn < 32.5) || (tn >= 37.5 && tn < 55);     // when the drums are playing
+// the hits the band lands together: [second, weight]
+const HITS = [[5, 1], [6.25, 1], [7.5, 0.7], [10, 0.6], [11.25, 0.6], [12.5, 0.6], [13.75, 0.7], [15, 0.8], [22.5, 2], [25, 0.8], [27.5, 1.6],
+  [30, 0.6], [31.25, 1], [32.5, 1.5], [33.75, 1.5], [35, 1.5], [36.25, 2.2], [37.5, 0.8], [40, 0.5], [42.5, 0.5], [45, 0.5], [47.5, 1.2],
+  [50, 0.8], [52.5, 1], [53.75, 1], [55, 2.4], [56.25, 1.4]];
+function punch(tn) {
+  let z = band(tn) ? 0.007 * Math.exp(-((tn - 5) % BEAT) * 14) : 0;
+  for (const [at, w] of HITS) { const k = tn - at; if (k >= 0 && k < 0.5) z += 0.02 * w * Math.exp(-k * 11); }
+  return z;
+}
+const SPARKS = [[22.5, CX, V ? 1380 : 870, C.knock], [27.5, CX, CY, C.cream], [36.25, CX, V ? CY : 540, C.go], [55, CX, V ? 640 : 320, C.knock]];
+function fx(tn, paper) {
+  for (const [at, w] of HITS) { const k = tn - at; if (w >= 1 && k >= 0 && k < 0.3) { g.fillStyle = paper ? `rgba(255,75,43,${0.07 * w * Math.exp(-k * 16)})` : `rgba(255,246,233,${0.1 * w * Math.exp(-k * 16)})`; g.fillRect(0, 0, W, H); } }
+  if (band(tn)) { const k = (((tn - 5 - BEAT) % (2 * BEAT)) + 2 * BEAT) % (2 * BEAT), a = (paper ? 0.1 : 0.2) * Math.exp(-k * 9);      // two and four: the knock in the snare
+    if (a > 0.004) { const e = g.createRadialGradient(CX, CY, Math.min(W, H) * 0.42, CX, CY, 1150); e.addColorStop(0, "rgba(255,75,43,0)"); e.addColorStop(1, `rgba(255,75,43,${a})`); g.fillStyle = e; g.fillRect(0, 0, W, H); } }
+  g.save(); g.lineCap = "round";
+  SPARKS.forEach(([at, x, y, col], n) => { const k = tn - at; if (k < 0 || k >= 1.0) return;
+    const r = rng(900 + n); g.strokeStyle = col;
+    for (let i = 0; i < 90; i++) { const ang = r() * 6.2832, sp = 500 + r() * 1700, far = sp * (1 - Math.exp(-3.2 * k)) / 3.2 + 30, len = sp * Math.exp(-3.2 * k) * 0.04 + 2;
+      g.globalAlpha = Math.pow(1 - k, 2) * (0.35 + r() * 0.65); g.lineWidth = 1.5 + r() * 3;
+      g.beginPath(); g.moveTo(x + Math.cos(ang) * far, y + Math.sin(ang) * far); g.lineTo(x + Math.cos(ang) * (far - len), y + Math.sin(ang) * (far - len)); g.stroke(); } });
+  g.restore();
+}
+function draw(tn) {
+  tn = clamp(tn, 0, DURATION);
+  const t = warp(tn);
+  g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.shadowBlur = 0; g.shadowColor = "transparent";
+  g.fillStyle = C.ink; g.fillRect(0, 0, W, H);
+  let sx = 0, sy = 0;
+  for (const [at, amp] of KNOCKS) { const k = t - at; if (k >= 0 && k < 0.6) { const d = amp * Math.exp(-k * 9); sx += d * Math.sin(k * 90); sy += d * Math.cos(k * 70); } }
+  for (const [at, w] of HITS) { const k = tn - at; if (k >= 0 && k < 0.5) { const d = 6 * w * Math.exp(-k * 10); sx += d * Math.sin(k * 95); sy += d * Math.cos(k * 75); } }
+  const z = 1 + punch(tn);
+  g.save(); g.translate(sx, sy); g.translate(CX, CY); g.scale(z, z); g.translate(-CX, -CY);
+  let paper = false;
+  if (t < 6.2) { const s = lerp(1, 0.02, eio(p(t, 5.6, 6.2)));
+    g.save(); g.globalAlpha = 1 - p(t, 5.95, 6.2); g.translate(CX, CY); g.scale(s, s); g.translate(-CX, -CY); scene1(t); g.restore(); }
+  if (t >= 6.0 && t < 12.0) scene2(t);
+  if (t >= 12.0 && t < 16.0) scene3(t);
+  if (t >= 16.0 && t < 24.0) scene4(t);
+  if (t >= 24.0 && t < 32.4) { circleWipe(t, 24.0, 24.45, C.paper); if (t < 24.3) { g.save(); g.globalAlpha = 1 - p(t, 24.0, 24.3); txt("1 grant.", CX, GRANT.y, { size: GRANT.size, align: "center", c: C.go }); g.restore(); }
+    paper = true; scene5(t); }
+  if (t >= 32.0 && t < 37.5) { const full = circleWipe(t, 32.0, 32.45, C.ink); paper = !full && t < 32.45; if (t >= 32.2) scene6(t); }
+  if (t >= 37.5) { g.fillStyle = C.paper; g.fillRect(-60, -60, W + 120, H + 120); paper = true; scene7(t);
+    const fl = 1 - p(t, 37.5, 37.9); if (fl > 0) { g.fillStyle = `rgba(255,255,255,${fl * 0.9})`; g.fillRect(-60, -60, W + 120, H + 120); } }
+  g.restore();
+  if (!paper) vignette(0.5);
+  fx(tn, paper);
+  if (t >= 12.9 && t < 37.4) txt("ONEKNOCK", 64, V ? 110 : 74, { size: 22, font: UI, w: 800, c: C.knock, ls: 4, a: p(t, 12.9, 13.3) * (1 - p(t, 37.2, 37.4)) });
+}
+
+// ---- for render.py, and for watching in a browser
+window.DURATION = DURATION;
+window.seek = (t) => draw(t);
+const q = new URLSearchParams(location.search);
+if (q.has("still")) draw(parseFloat(q.get("still")));
+else if (!q.has("render")) {
+  const audio = new Audio("assets/score.wav"); let t0 = null;
+  const tick = (now) => { if (t0 === null) t0 = now; const t = audio.paused ? (now - t0) / 1000 : audio.currentTime; draw(t % DURATION); requestAnimationFrame(tick); };
+  draw(0); addEventListener("click", () => { audio.currentTime = 0; audio.play().catch(() => {}); t0 = null; }, { once: false });
+  requestAnimationFrame(tick);
+} else draw(0);
+</script>
+</body>
+</html>

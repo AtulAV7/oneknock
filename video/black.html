@@ -1,0 +1,433 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>OneKnock: the black cut</title>
+<style>
+  html, body { margin: 0; background: #000; height: 100%; overflow: hidden; }
+  canvas { display: block; width: 100vw; height: 100vh; object-fit: contain; background: #000; }
+</style>
+<script src="beats.js"></script>
+<script src="assets/shots/shots.js"></script>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+// The black cut: black screen, white condensed type, one word per chord. Nothing here runs on seconds. Every cut is
+// placed on a beat, and the beats come from beats.js, which beatmap.py writes from the song itself, so the picture
+// follows the recording, drift and all. Without beats.js it falls back to a steady 92 bpm grid.
+// The film is a pure function of time: draw(t) paints second t and nothing else. ?still=18.6 shows one frame;
+// ?v=1 lays it out for a phone held upright.
+"use strict";
+const Q = new URLSearchParams(location.search);
+const V = Q.has("v");
+const W = V ? 1080 : 1920, H = V ? 1920 : 1080, CX = W / 2, CY = H / 2, DURATION = 60;
+const BM = window.BEATMAP || { bpm: 92 };
+const SPB = 60 / BM.bpm;
+const BEATS = BM.beats && BM.beats.length > 8 ? BM.beats : null;
+const FIRST = BEATS ? BEATS[0] : (BM.first ?? 8 * SPB);      // the second the band comes in: beat 0
+const TYPE = '"DIN Condensed", Impact, "Helvetica Neue", sans-serif';
+const MONO = '"SF Mono", Menlo, Monaco, monospace';
+const C = { white: "#FFFFFF", hot: "#FFE500", go: "#19FF8C", stop: "#FF2D3A", dim: "#8A8A8A", faint: "#3A3A3A" };
+const cv = document.getElementById("c"); cv.width = W; cv.height = H;
+const g = cv.getContext("2d");
+
+// ---- time: seconds <-> beats. Beat 0 is the band coming in; the count before it is beats -8 to 0.
+function beatAt(t) {
+  if (!BEATS || t <= BEATS[0]) return (t - FIRST) / SPB;
+  let lo = 0, hi = BEATS.length - 1;
+  if (t >= BEATS[hi]) return hi + (t - BEATS[hi]) / SPB;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (BEATS[m] <= t) lo = m; else hi = m; }
+  return lo + (t - BEATS[lo]) / (BEATS[hi] - BEATS[lo]);
+}
+
+// ---- maths
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const lerp = (a, b, t) => a + (b - a) * t;
+const p = (t, a, b) => clamp((t - a) / (b - a));
+const eo = (x) => 1 - Math.pow(1 - x, 3);
+const eio = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
+const pop = (lb, hb, k = 4.5) => (lb >= hb ? Math.exp(-(lb - hb) * k) : 0);      // 1 on the hit, dying away after it
+function hash(n) { let x = Math.imul(n ^ 0x9E3779B9, 0x85EBCA6B); x ^= x >>> 13; x = Math.imul(x, 0xC2B2AE35); x ^= x >>> 16; return (x >>> 0) / 4294967296; }
+
+// ---- type
+const fits = new Map();
+function fit(s, maxW, font = TYPE) {
+  const key = font + s;
+  if (!fits.has(key)) { g.font = `700 100px ${font}`; fits.set(key, g.measureText(s).width); }
+  return 100 * maxW / fits.get(key);
+}
+// white type splits into red and cyan on a hit (k), the way a lens does when it is shaken
+function T(s, x, y, size, o = {}) {
+  g.save();
+  g.globalAlpha *= o.a ?? 1;
+  g.font = `700 ${size}px ${o.font || TYPE}`; g.textAlign = o.align || "center"; g.textBaseline = "alphabetic";
+  if (o.ls) g.letterSpacing = o.ls + "px";
+  const sc = o.scale ?? 1;
+  if (sc !== 1) { g.translate(x, y - size * 0.35); g.scale(sc, sc); g.translate(-x, -(y - size * 0.35)); }
+  const k = o.k ?? 0, c = o.c || C.white;
+  if (o.outline) { g.strokeStyle = c; g.lineWidth = o.outline; g.lineJoin = "round"; g.strokeText(s, x, y); }
+  else if (c === C.white && k > 0.03) {
+    const d = k * size * 0.045;
+    g.globalCompositeOperation = "lighter";
+    g.fillStyle = "#FF0000"; g.fillText(s, x - d, y);
+    g.fillStyle = "#00FFFF"; g.fillText(s, x + d, y);
+  } else { g.fillStyle = c; g.fillText(s, x, y); }
+  g.restore();
+}
+const M = (s, x, y, size, o = {}) => T(s, x, y, size, { font: MONO, ...o });
+
+// A poster stack: each line is set as wide as the frame allows and lands on its own beat.
+function stack(items, lb, o = {}) {
+  const maxW = o.w ?? W * 0.88, cap = o.cap ?? H * (V ? 0.23 : 0.34), LH = 0.84, MS = V ? 30 : 34;
+  let list = items;
+  if (o.solo) { const seen = items.filter((it) => lb >= it.b); list = seen.length ? [seen[seen.length - 1]] : []; }
+  let rows = list.map((it) => { const sz = Math.min(cap * (it.cap || 1), fit(it.s, maxW)); return { it, sz, h: sz * LH + (it.sub ? MS * 1.9 : 0) }; });
+  let total = rows.reduce((a, r) => a + r.h, 0);
+  const limit = o.h ?? H * 0.86;
+  if (total > limit) { const f = limit / total; rows = rows.map((r) => ({ it: r.it, sz: r.sz * f, h: r.h * f })); total = limit; }
+  let y = (o.cy ?? CY) - total / 2;
+  const q = 0, sq = o.squash ? eio(p(lb, o.squash[0], o.squash[1])) : 0;
+  rows.forEach((r, i) => {
+    const it = r.it;
+    if (lb >= it.b) {
+      const k = pop(lb, it.b), dx = (i % 2 ? 1 : -1) * q * W * 1.25;
+      const yy = lerp(y + r.sz * 0.78, (o.cy ?? CY) + r.sz * 0.3, sq);
+      T(it.s, CX + dx, yy, r.sz, { c: it.c, k: Math.max(k, q * 0.8), scale: 1 + 0.16 * k, a: 1 - sq * 0.75, outline: it.outline });
+      if (it.sub && sq < 0.05) M(it.sub, CX + dx, y + r.sz * LH + MS * 0.95, MS, { c: it.subc || C.dim, a: p(lb, it.b, it.b + 0.25) });
+    }
+    y += r.h;
+  });
+}
+
+// ---- the mark: a door knocker. The stud it hangs from, the ring, and the one mark it leaves.
+function knocker(x, y, r, o = {}) {
+  g.save(); g.globalAlpha *= o.a ?? 1;
+  const sw = o.swing ?? 0;
+  g.fillStyle = o.c || C.white; g.strokeStyle = o.c || C.white;
+  g.beginPath(); g.arc(x, y - r * 1.47, r * 0.39, 0, 7); g.fill();
+  g.save(); g.translate(x, y - r * 1.47); g.rotate(sw); g.translate(-x, -(y - r * 1.47));
+  g.lineWidth = r * 0.47; g.beginPath(); g.arc(x, y, r, 0, 7); g.stroke();
+  g.restore();
+  g.fillStyle = o.dot || C.hot; g.beginPath(); g.arc(x, y + r * 1.37, r * 0.24, 0, 7); g.fill();
+  g.restore();
+}
+function rings(x, y, lb, hits, o = {}) {      // a shockwave from every hit
+  for (const hb of hits) {
+    const a = lb - hb; if (a < 0 || a > 2.4) continue;
+    g.save(); g.globalAlpha *= (1 - a / 2.4) * (o.a ?? 0.8); g.strokeStyle = o.c || C.white; g.lineWidth = lerp(10, 1, a / 2.4);
+    g.beginPath(); g.arc(x, y, eo(a / 2.4) * Math.hypot(W, H) * 0.6, 0, 7); g.stroke(); g.restore();
+  }
+}
+function door(x, y, w, h, o = {}) {
+  g.save(); g.globalAlpha *= o.a ?? 1; g.strokeStyle = o.c || C.white; g.lineWidth = o.lw ?? 4;
+  g.strokeRect(x - w / 2, y - h / 2, w, h);
+  if (o.knob !== false) { g.fillStyle = o.c || C.white; g.beginPath(); g.arc(x + w * 0.32, y + h * 0.04, Math.max(1.5, w * 0.035), 0, 7); g.fill(); }
+  g.restore();
+}
+
+// ---- scenes. Each runs for two bars (eight beats). The band lands on beats 0, 1 and 3 of a bar, so the words do too;
+// the guitar answers alone in the back half of the second bar, which is where a scene leaves.
+// Scenes 0-3 are the riff before the singing (the problem, then the claim and the proof); 4-7 the verse, where the real
+// product is on screen; then the chorus and the name.
+
+// The count before the band: eight clicks, eight people writing to the same inbox.
+const SENDERS = ["EMAIL · alice", "LINKEDIN · bob", "X · agent-2", "EMAIL · agent-5", "LINKEDIN · agent-1", "X · alice", "EMAIL · bob", "X · agent-9"];
+function count(cb) {
+  const n = clamp(Math.floor(cb) + 1, 0, 8), rx = W * (V ? 0.3 : 0.36), ry = H * (V ? 0.36 : 0.34), tw = V ? 340 : 420, th = V ? 104 : 116;
+  for (let i = 0; i < n; i++) {
+    let ang = -Math.PI / 2 + i * Math.PI / 4 + 0.39, x = CX + Math.cos(ang) * rx, y = CY + Math.sin(ang) * ry;
+    if (V) { x = CX + (i < 4 ? 1 : -1) * 280; y = CY + [-620, -360, 360, 620][i < 4 ? i : 7 - i]; ang = Math.atan2(y - CY, x - CX); }      // upright: two columns
+    const k = pop(cb, i, 5);
+    g.save(); g.globalAlpha = 0.35 + 0.65 * k; g.strokeStyle = C.white; g.lineWidth = 1.5;
+    g.beginPath(); g.moveTo(CX + Math.cos(ang) * 150, CY + Math.sin(ang) * 150); g.lineTo(x - Math.cos(ang) * th * 0.7, y - Math.sin(ang) * th * 0.7); g.stroke();
+    g.globalAlpha = 1; g.fillStyle = "#000"; g.fillRect(x - tw / 2, y - th / 2, tw, th);
+    g.strokeStyle = k > 0.3 ? C.hot : C.white; g.lineWidth = 2 + 4 * k; g.strokeRect(x - tw / 2, y - th / 2, tw, th); g.restore();
+    M(SENDERS[i], x, y - 10, V ? 24 : 27, { c: C.dim });
+    M("Hi Asha, quick one", x, y + 30, V ? 27 : 31, {});
+  }
+  if (n > 0) T(String(n), CX, CY + (V ? 86 : 96), V ? 250 : 280, { k: pop(cb, n - 1, 5), scale: 1 + 0.2 * pop(cb, n - 1, 5) });
+  M("ONE INBOX", CX, CY + (V ? 150 : 160), V ? 22 : 24, { c: C.dim, ls: 8 });
+}
+
+function s0(lb) {      // knock knock knock
+  if (lb < 4) stack([{ b: 0, s: "KNOCK." }, { b: 1, s: "KNOCK." }, { b: 3, s: "KNOCK." }], lb);
+  else stack([{ b: 4, s: "ONE PERSON." }, { b: 5, s: "THREE MESSAGES.", c: C.hot }], lb, { lick: [6.7, 7.9] });
+}
+
+// a corridor of doors rushing at the camera, every one of them the same door
+const CH = ["EMAIL", "LINKEDIN", "X"];
+function tunnel(ph, a = 1) {
+  const N = 14, base = Math.floor(ph);
+  for (let n = N; n >= 0; n--) {
+    const z = (n - (ph - base)) * 0.45 + 0.12; if (z <= 0.1) continue;
+    const s = 1 / z, w = H * (V ? 0.3 : 0.46) * s, h = H * (V ? 0.62 : 0.9) * s, al = clamp(1.6 - z * 0.26) * clamp(z * 3) * a;
+    g.save(); g.translate(CX, CY); g.rotate(Math.sin((base + n) * 1.3) * 0.07); g.translate(-CX, -CY);
+    door(CX, CY, w, h, { a: al, lw: Math.max(1, 5 * s), knob: false });
+    if (s < 2.2) T(CH[(base + n) % 3], CX, CY - h / 2 - 10 * s, Math.max(8, 44 * s), { a: al, c: C.hot });
+    g.restore();
+  }
+}
+function s1(lb, b, t) {      // in the guitar's answer the corridor lurches forward on every note
+  tunnel(b * 0.9 + steps(13.1, 16, t) * 0.8, 0.5);
+  if (lb < 4) stack([{ b: 0, s: "2 LAPTOPS." }, { b: 1, s: "3 CHANNELS." }, { b: 3, s: "A DOZEN AGENTS." }], lb);
+  else stack([{ b: 4, s: "NOBODY" }, { b: 5, s: "CHECKED." }, { b: 6, s: "NOBODY COULD.", c: C.hot }], lb, { lick: [7.2, 7.95] });
+}
+
+function s2(lb) {      // everything stops. One door.
+  const dw = H * (V ? 0.2 : 0.26), dh = dw * 2, dx = CX, dy = CY + (V ? 240 : 40), open = eo(p(lb, 3, 4)) * (1 - p(lb, 4, 4.05));
+  if (lb < 4) {
+    if (open > 0) {      // light through the gap
+      g.save(); g.shadowColor = C.hot; g.shadowBlur = 80; g.fillStyle = C.hot;
+      g.fillRect(dx + dw / 2 - dw * 0.5 * open, dy - dh / 2, dw * 0.5 * open, dh); g.restore();
+    }
+    door(dx, dy, dw, dh, { lw: 5 });
+    stack([{ b: 0, s: "BEFORE" }, { b: 1, s: "YOU" }, { b: 3, s: "REACH OUT," }], lb, { solo: true, cy: V ? H * 0.26 : H * 0.2, cap: H * (V ? 0.1 : 0.16), w: W * (V ? 0.8 : 0.5) });
+  } else {
+    const k = pop(lb, 4, 1.2);
+    g.fillStyle = C.hot; g.fillRect(0, 0, W, H);
+    g.save(); g.globalAlpha = 0.16; rings(CX, CY, lb, [4, 5, 7], { c: "#000", a: 1 }); g.restore();
+    const sz = Math.min(H * 0.62, fit("CLAIM.", W * 0.9));
+    T("CLAIM.", CX, CY + sz * 0.36, sz, { c: "#000", scale: 1 + 0.3 * k + 0.06 * pop(lb, 5) + 0.06 * pop(lb, 7) });
+    M("one call. first one in holds the door.", CX, H - (V ? 300 : 110), V ? 30 : 34, { c: "#000", a: p(lb, 5, 5.3) });
+  }
+}
+
+// 76 requests at once: 40 threads, 24 clients, 12 processes. One gets the door.
+const SW = Array.from({ length: 76 }, (_, i) => ({ a: hash(i * 7 + 1) * 6.283, r: 0.55 + hash(i * 7 + 2) * 0.75, sp: 0.25 + hash(i * 7 + 3) * 0.5, kind: i < 40 ? 0 : i < 64 ? 1 : 2 }));
+function swarm(lb) {
+  const R = Math.min(W, H) * 0.5, inn = eio(p(lb, 3.4, 4)), out = eo(p(lb, 4, 5.2)), shown = lb < 1 ? 40 : lb < 3 ? 64 : 76;
+  SW.forEach((s, i) => {
+    if (i >= shown) return;
+    const ang = s.a + lb * s.sp * (i % 2 ? 1 : -1), win = i === 17;
+    let r = R * s.r * (1 - inn * 0.93);
+    if (lb >= 4) r = win ? 0 : R * (0.07 + out * (0.9 + s.r));
+    const x = CX + Math.cos(ang) * r * (V ? 0.8 : 1.5), y = CY + Math.sin(ang) * r * (V ? 1.5 : 0.8), k = i < 40 ? pop(lb, 0) : i < 64 ? pop(lb, 1) : pop(lb, 3);
+    g.save(); g.globalAlpha = lb >= 4 && !win ? 0.55 * (1 - out * 0.6) : 0.9;
+    g.fillStyle = lb >= 4 ? (win ? C.hot : C.stop) : C.white;
+    const sz = (s.kind === 2 ? 13 : s.kind === 1 ? 9 : 6) * (1 + 1.5 * k) * (win && lb >= 4 ? 3 : 1);
+    if (s.kind === 2) g.fillRect(x - sz, y - sz, sz * 2, sz * 2); else { g.beginPath(); g.arc(x, y, sz, 0, 7); g.fill(); }
+    g.restore();
+  });
+}
+function s4(lb) {
+  swarm(lb);
+  if (lb < 4) stack([{ b: 0, s: "40 THREADS." }, { b: 1, s: "24 CLIENTS." }, { b: 3, s: "12 PROCESSES." }], lb, { h: H * (V ? 0.5 : 0.8) });
+  else { rings(CX, CY, lb, [4], { c: C.hot }); stack([{ b: 4, s: "1 GRANT.", c: C.hot }, { b: 5, s: "IN EVERY" }, { b: 6, s: "TEST RUN." }], lb, { lick: [7.3, 7.95], h: H * (V ? 0.5 : 0.8) }); }
+}
+
+// ---- the product itself. These are photographs of the real dashboard and the real command line, taken by capture.py
+// while alice claimed Asha, bob was refused and alice marked the message sent. Nothing in them is drawn here.
+const SH = window.SHOTS || { boxes: {}, terminal: [] }, LK = V ? "t" : "w";
+const IMG = {};
+const loaded = Promise.all([1, 2, 3, 4, 5].map((n) => new Promise((res) => { const im = new Image(); im.onload = im.onerror = res; im.src = `assets/shots/${LK}-${n}.png`; IMG[n] = im; })));
+// One photograph in a frame. `f` runs 0 to 1 from the whole screen to a close view of one part of it (box, in picture pixels).
+function shot(n, box, f, o = {}) {
+  const im = IMG[n]; if (!im || !im.naturalWidth) return;
+  const iw = im.naturalWidth, ih = im.naturalHeight, asp = iw / ih;
+  const dh = V ? Math.min(H * 0.8, W * 0.9 / asp) : H * 0.84, dw = dh * asp, dx = CX - dw / 2, dy = CY - dh / 2 - (V ? 40 : 0);
+  let vw = iw, vx = 0, vy = 0;
+  if (box && f > 0) {
+    const tw = Math.min(iw, Math.max(box[2] * (o.pad ?? 1.3), box[3] * (o.pad ?? 1.3) * asp)), w = lerp(iw, tw, f);
+    vw = w; vx = clamp(lerp(0, box[0] + box[2] / 2 - tw / 2, f), 0, iw - w); vy = clamp(lerp(0, box[1] + box[3] / 2 - tw / asp / 2, f), 0, ih - w / asp);
+  }
+  g.save();
+  g.shadowColor = "rgba(255,255,255,0.35)"; g.shadowBlur = 60; g.fillStyle = "#FFF";
+  g.beginPath(); g.roundRect(dx, dy, dw, dh, 22); g.fill(); g.shadowBlur = 0; g.clip();
+  g.drawImage(im, vx, vy, vw, vw / asp, dx, dy, dw, dh);
+  if (o.ring) {      // a ring round the part that just changed
+    const sc = dw / vw, k = o.ring;
+    g.strokeStyle = o.ringc || C.hot; g.lineWidth = 6 + 14 * k; g.globalAlpha = 0.35 + 0.65 * k;
+    g.beginPath(); g.roundRect(dx + (box[0] - vx) * sc - 8, dy + (box[1] - vy) * sc - 8, box[2] * sc + 16, box[3] * sc + 16, 26); g.stroke();
+  }
+  g.restore();
+}
+function tag(text, lb) { M(text, V ? CX : W * 0.08 + 0, V ? 150 : H * 0.065, V ? 26 : 26, { c: C.hot, ls: 4, align: V ? "center" : "left", a: p(lb, 0, 0.2) }); }
+function verdict(word, sub, c, lb, hb) {      // the one word that sums the screen up, over a dark band at the foot
+  if (lb < hb) return;
+  const k = pop(lb, hb), sz = Math.min(H * (V ? 0.11 : 0.2), fit(word, W * (V ? 0.8 : 0.42))), y = V ? H - 190 : H - 70;
+  const gr = g.createLinearGradient(0, y - sz * 1.6, 0, H); gr.addColorStop(0, "rgba(0,0,0,0)"); gr.addColorStop(0.45, "rgba(0,0,0,0.88)"); gr.addColorStop(1, "#000");
+  g.fillStyle = gr; g.fillRect(-W, y - sz * 1.6, W * 3, H);
+  T(word, V ? CX : W * 0.08, y, sz, { c, align: V ? "center" : "left", scale: 1 + 0.14 * k });
+  if (sub) M(sub, V ? CX : W * 0.92, V ? y + 56 : y - 12, V ? 28 : 34, { c: C.white, align: V ? "center" : "right", a: p(lb, hb + 1, hb + 1.3) });
+}
+const B = (k) => SH.boxes[`${LK}-${k}`];
+function p1(lb) {      // alice claims Asha: the form, the click, GRANTED
+  const n = lb < 1 ? 1 : lb < 3 ? 2 : 3, f = lb < 3 ? eio(p(lb, 1, 3)) * 0.55 : 0.55 + 0.45 * eo(p(lb, 4, 4.5));
+  shot(n, lb < 3 ? B("2#knock") : B("3#result"), f, { ring: lb >= 3 ? Math.max(pop(lb, 3, 3), pop(lb, 4, 3)) : 0, ringc: C.go, pad: lb < 3 ? 1.15 : 1.5 });
+  tag("ALICE · LAPTOP 1 · THE REAL DASHBOARD", lb);
+  verdict("GRANTED.", "the first one in holds the door", C.go, lb, 4);
+}
+function p2(lb) {      // bob has only her LinkedIn. Same person: TAKEN
+  const f = lb < 3 ? eio(p(lb, 1, 3)) * 0.55 : 0.55 + 0.45 * eo(p(lb, 4, 4.5));
+  shot(4, B("4#result"), f, { ring: lb >= 3 ? Math.max(pop(lb, 3, 3), pop(lb, 4, 3)) : 0, ringc: C.stop, pad: 1.5 });
+  tag("BOB · LAPTOP 2 · HE ONLY HAS HER LINKEDIN", lb);
+  verdict("TAKEN.", "another channel, the same person", C.stop, lb, 4);
+}
+// the same story at the command line, exactly as it printed
+function wrap(line, n) { const out = []; let s = line; while (s.length > n) { let i = s.lastIndexOf(" ", n); if (i < n * 0.5) i = n; out.push(s.slice(0, i)); s = "    " + s.slice(i).trimStart(); } out.push(s); return out; }
+function p3(lb) {
+  const t = SH.terminal; if (t.length < 3) return;
+  const n = V ? 40 : 72, rows = [];
+  const say = (step, b0, b1, c) => {
+    wrap(`${step.who} $ ${step.cmd}`, n).forEach((l, i) => rows.push({ s: l, b: b0, c: C.white, type: i === 0 }));
+    step.out.split("\n").forEach((l, i) => wrap(l, n).forEach((w) => rows.push({ s: w, b: b1, c: i === 0 ? c : C.dim })));
+  };
+  say(t[1], 0, 1, C.go); rows.push({ s: "", b: 1 }); say(t[2], 3, 4, C.stop);
+  rows.push({ s: `exit ${t[2].exit}`, b: 5, c: C.hot });
+  const pw = W * (V ? 0.92 : 0.84), fs = fit("M".repeat(n), pw - 80, MONO), lh = fs * 1.55, ph = lh * rows.length + 110, px = CX - pw / 2, py = CY - ph / 2 - (V ? 60 : 30);
+  g.save(); g.fillStyle = "#0D0D0D"; g.strokeStyle = "#444"; g.lineWidth = 2; g.beginPath(); g.roundRect(px, py, pw, ph, 20); g.fill(); g.stroke();
+  for (let i = 0; i < 3; i++) { g.fillStyle = ["#FF5F57", "#FEBC2E", "#28C840"][i]; g.beginPath(); g.arc(px + 34 + i * 26, py + 30, 8, 0, 7); g.fill(); }
+  g.restore();
+  rows.forEach((r, i) => {
+    if (lb < r.b || !r.s) return;
+    const txt = r.type ? r.s.slice(0, Math.max(r.s.indexOf("$") + 2, Math.round(p(lb, r.b, r.b + 0.8) * r.s.length))) : r.s;
+    M(txt, px + 40 + (r.type ? 0 : pop(lb, r.b) * 24), py + 86 + i * lh, fs, { c: r.c, align: "left" });
+  });
+  tag("THE SAME THING IN THE TERMINAL, WORD FOR WORD", lb);
+  if (lb >= 5) M("exit code 2: a script or an agent stops here", CX, py + ph + (V ? 70 : 60), V ? 28 : 34, { c: C.white, a: p(lb, 5, 5.3) });
+}
+function p4(lb) {      // the message goes out and the registry says so
+  const f = eio(p(lb, 1, 3)) * 0.6 + 0.4 * eo(p(lb, 4, 4.5));
+  shot(5, B("5row"), f, { ring: lb >= 3 ? Math.max(pop(lb, 3, 3), pop(lb, 4, 3)) : 0, ringc: C.go, pad: 1.08 });
+  tag("ALICE SENDS IT · MARK SENT", lb);
+  verdict("ON THE RECORD.", "one shared registry", C.hot, lb, 4);
+}
+
+function s8(lb) {      // the line
+  rings(CX, CY, lb, [0, 1, 3, 4, 5, 7]);
+  stack([{ b: 0, s: "ONE" }, { b: 1, s: "PERSON." }, { b: 4, s: "ONE" }, { b: 5, s: "KNOCK.", c: C.hot }], lb, { solo: true, cap: H * (V ? 0.3 : 0.74), w: W * 0.94 });
+}
+
+function s9(lb) {      // the name
+  const r = V ? 92 : 104, my = V ? CY - 330 : CY - 230, drop = eo(p(lb, 0, 0.35));
+  const sz = Math.min(H * 0.3, fit("ONEKNOCK", W * (V ? 0.86 : 0.6))), base = my + r * 2.2 + sz * 0.78, grow = 1 + 0.03 * p(lb, 0, 12);
+  g.save(); g.translate(CX, CY); g.scale(grow, grow); g.translate(-CX, -CY);
+  rings(CX, my, lb, [0, 4, 8], { a: 0.5 });
+  knocker(CX, lerp(-200, my, drop), r, { swing: Math.sin(lb * Math.PI * 2) * 0.5 * Math.exp(-lb * 0.9) });
+  if (lb >= 1) T("ONEKNOCK", CX, base, sz, { k: pop(lb, 1), scale: 1 + 0.14 * pop(lb, 1), ls: 4 });
+  if (lb >= 3) M("ONE PERSON, ONE KNOCK.", CX, base + (V ? 80 : 90), V ? 34 : 42, { c: C.hot, ls: V ? 6 : 10, a: p(lb, 3, 3.3) });
+  if (lb >= 4) M("claim before you reach out", CX, base + (V ? 150 : 160), V ? 28 : 32, { c: C.dim, ls: 3, a: p(lb, 4, 4.6) });
+  g.restore();
+}
+// four beats of everything so far, one word per note the band plays
+const RECAP = ["KNOCK.", "CLAIM.", "1 GRANT.", "GRANTED.", "TAKEN.", "ON THE RECORD.", "ONE PERSON.", "ONE KNOCK."];
+function recap(lb, t) {
+  const n = Math.round(steps(72, 76, t, 0.001)), last = lastStep(72, 76, t), word = RECAP[Math.min(n, RECAP.length - 1)], flip = n % 2 === 1;
+  if (flip) { g.fillStyle = C.white; g.fillRect(-W, -H, W * 3, H * 3); }
+  const sz = Math.min(H * (V ? 0.3 : 0.62), fit(word, W * 0.92)), k = last == null ? pop(lb, 0) : Math.exp(-(t - last) * 9);
+  T(word, CX, CY + sz * 0.36, sz, { c: flip ? "#000" : n % 3 === 1 ? C.hot : C.white, k: flip ? 0 : k, scale: 1 + 0.18 * k });
+}
+const SCENES = [s0, s1, s2, s4, p1, p2, p3, p4, s8];
+function scene(b, t) {
+  if (b < 0) return count(b + 8);
+  if (b < 72) { const c = Math.floor(b / 8); return SCENES[c](b - c * 8, b, t); }
+  if (b < 76) return recap(b - 72, t);
+  return s9(b - 76);
+}
+const INVERT = [0, 32, 64, 68];      // beats where the whole frame flips to negative for an instant
+
+// ---- grain, drawn once and slid about
+const noise = document.createElement("canvas"); noise.width = noise.height = 256;
+{ const n = noise.getContext("2d"), im = n.createImageData(256, 256);
+  for (let i = 0; i < 65536; i++) { const v = Math.floor(hash(i + 99) * 255); im.data[i * 4] = im.data[i * 4 + 1] = im.data[i * 4 + 2] = v; im.data[i * 4 + 3] = 255; }
+  n.putImageData(im, 0, 0); }
+const grain = g.createPattern(noise, "repeat");
+
+const HITS = BM.hits || [];
+const HB = HITS.map((h) => beatAt(h[0]));      // each strike, as a beat
+// the notes struck between two beats: how many have sounded by second t, each counted in over `rise` seconds
+function steps(b0, b1, t, rise = 0.1) { let n = 0; for (let i = 0; i < HITS.length; i++) if (HB[i] >= b0 && HB[i] < b1) n += eo(p(t, HITS[i][0], HITS[i][0] + rise)); return n; }
+function lastStep(b0, b1, t) { let r = null; for (let i = 0; i < HITS.length; i++) if (HB[i] >= b0 && HB[i] < b1 && HITS[i][0] <= t) r = HITS[i][0]; return r; }
+function hitLevel(t, b) {      // how hard the band is hitting right now, 0 to 1: the sharp trigger
+  const soft = b >= 76 ? 0.35 : b >= 64 ? 1.25 : 1;
+  if (HITS.length) {
+    let lo = 0, hi = HITS.length; while (lo < hi) { const m = (lo + hi) >> 1; if (HITS[m][0] <= t) lo = m + 1; else hi = m; }
+    let k = 0; for (let i = Math.max(0, lo - 4); i < lo; i++) k = Math.max(k, Math.pow(HITS[i][1], 1.3) * Math.exp(-(t - HITS[i][0]) * 9));
+    return Math.min(1, k * soft);
+  }
+  if (b < -8) return 0;
+  if (b < 0) return 0.35 * pop(b, Math.floor(b), 6);
+  const lb = b % 4, hb = lb >= 3 ? 3 : Math.min(1, Math.floor(lb));
+  return (hb === 0 ? 1 : 0.8) * pop(lb, hb, 5) * soft;
+}
+const ENV = BM.env || null;
+function envAt(name, t) {      // the song's bass or overall loudness at second t, 0 to 1: the smooth driver
+  if (!ENV) return 0;
+  const x = clamp(t * ENV.rate, 0, ENV[name].length - 1.001), i = Math.floor(x);
+  return lerp(ENV[name][i], ENV[name][i + 1], x - i);
+}
+
+// ---- the camera between scenes. A move that starts slow, is fastest at the cut and lands slow hides the cut inside it:
+// odd cuts push through the frame, even cuts whip sideways.
+const CUTS = [0, 8, 16, 24, 32, 40, 48, 56, 64, 72, 76];
+const IMPACT = [0, 20, 32, 64, 76];      // two black frames before the biggest hits, so the hit has something to land on
+function camera(b) {
+  for (let i = 0; i < CUTS.length; i++) {
+    const c = CUTS[i], u = p(b, c - 0.42, c), v = p(b, c, c + 0.4);
+    if (b < c && u > 0) { const q = u * u * u; return i % 2 ? { z: 1 + 1.1 * q, x: 0, on: q } : { z: 1 + 0.15 * q, x: -W * 1.05 * q, on: q }; }
+    if (b >= c && v < 1) { const q = 1 - eo(v); return i % 2 ? { z: 1 - 0.24 * q, x: 0, on: q } : { z: 1, x: W * 0.4 * q, on: q }; }
+  }
+  return { z: 1, x: 0, on: 0 };
+}
+
+function paint(t, frame) {      // one instant of the film, before grain and fades
+  const b = beatAt(t), k = hitLevel(t, b), cam = camera(b), bass = envAt("bass", t);
+  g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.globalCompositeOperation = "source-over"; g.shadowBlur = 0;
+  g.fillStyle = "#000"; g.fillRect(0, 0, W, H);
+  g.save();
+  const z = (1 + 0.035 * k + 0.014 * bass) * cam.z;
+  g.translate(CX + cam.x + (hash(frame) - 0.5) * 26 * k, CY + (hash(frame + 7) - 0.5) * 26 * k); g.scale(z, z); g.translate(-CX, -CY);
+  if (b >= 64 && b < 76) {      // in the chorus, a ring that breathes with the bass
+    g.save(); g.globalAlpha = 0.07 + 0.2 * bass; g.strokeStyle = C.white; g.lineWidth = 2 + 5 * bass;
+    g.beginPath(); g.arc(CX, CY, Math.min(W, H) * (0.43 + 0.05 * bass), 0, 7); g.stroke(); g.restore();
+  }
+  scene(b, t);
+  g.restore();
+  for (const hb of IMPACT) if (b >= hb - 0.075 && b < hb) { g.fillStyle = "#000"; g.fillRect(0, 0, W, H); }
+  for (const hb of INVERT) if (b >= hb && b < hb + 0.14) { g.globalCompositeOperation = "difference"; g.fillStyle = "#FFF"; g.fillRect(0, 0, W, H); g.globalCompositeOperation = "source-over"; }
+  if (k > 0.02) { g.globalAlpha = 0.1 * k; g.fillStyle = "#FFF"; g.fillRect(0, 0, W, H); g.globalAlpha = 1; }
+  return cam.on;
+}
+
+const acc = document.createElement("canvas"); acc.width = W; acc.height = H;
+const ag = acc.getContext("2d");
+const LEAD = 1 / 60;      // the picture runs one frame ahead of the sound: the eye is slower than the ear, so this reads as dead on
+function draw(t0) {
+  const t = t0 + LEAD, b = beatAt(t), frame = Math.round(t0 * 60);
+  const moving = camera(b).on;
+  if (moving > 0.02) {      // during a camera move, ten instants across the frame's exposure, averaged: motion blur
+    const n = Math.round(10 + 14 * moving), shutter = 0.9 / 60;      // more instants where the move is fastest
+    for (let i = 0; i < n; i++) { paint(t + (i / (n - 1) - 0.5) * shutter, frame); ag.globalAlpha = 1 / (i + 1); ag.drawImage(cv, 0, 0); }
+    g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.globalCompositeOperation = "source-over"; g.drawImage(acc, 0, 0);
+  } else paint(t, frame);
+  // the beat, kept in the corner like a metronome
+  if (b >= -8) for (let i = 0; i < 4; i++) {
+    const on = ((Math.floor(b) % 4) + 4) % 4 === i;
+    g.fillStyle = on ? C.hot : C.faint; g.globalCompositeOperation = "difference";
+    g.fillRect(CX - 46 + i * 26, H - (V ? 150 : 48), 14, on ? 14 : 4); g.globalCompositeOperation = "source-over";
+  }
+  g.save(); g.globalAlpha = 0.07; g.globalCompositeOperation = "screen"; g.translate(-Math.floor(hash(frame + 3) * 256), -Math.floor(hash(frame + 5) * 256));
+  g.fillStyle = grain; g.fillRect(0, 0, W + 256, H + 256); g.restore();
+  const vg = g.createRadialGradient(CX, CY, Math.min(W, H) * 0.45, CX, CY, Math.hypot(W, H) * 0.62);
+  vg.addColorStop(0, "rgba(0,0,0,0)"); vg.addColorStop(1, "rgba(0,0,0,0.6)"); g.fillStyle = vg; g.fillRect(0, 0, W, H);
+  const fade = Math.max(1 - p(t0, 0, 0.25), p(t0, DURATION - 0.8, DURATION - 0.1));
+  if (fade > 0) { g.globalAlpha = fade; g.fillStyle = "#000"; g.fillRect(0, 0, W, H); g.globalAlpha = 1; }
+}
+
+window.DURATION = DURATION;
+loaded.then(() => {
+window.seek = (t) => draw(t);
+if (Q.has("still")) draw(parseFloat(Q.get("still")));
+else if (!Q.has("render")) {      // watching in a browser: click to start, with the song if it is in assets/
+  draw(1);
+  addEventListener("click", () => {
+    const a = new Audio("assets/song.m4a"); a.play().catch(() => {});
+    const t0 = performance.now();
+    (function tick() { const t = (performance.now() - t0) / 1000; if (t < DURATION) { draw(t); requestAnimationFrame(tick); } })();
+  }, { once: true });
+} else draw(0);
+});
+</script>
+</body>
+</html>
