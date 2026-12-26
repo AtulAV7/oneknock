@@ -20,7 +20,17 @@ def _raw(base, method, path, body=None, headers=None):
     r = c.getresponse()
     data = r.read()
     c.close()
-    return r.status, data, dict(r.getheaders())
+    return r.status, data, _headers(r)
+
+
+def _headers(r) -> dict:
+    """A response's headers. Of several with one name (two cookies) the first is the one under that name, and all
+    of them are under the name with an "s" added."""
+    out = {}
+    for k, v in r.getheaders():
+        out.setdefault(k, v)
+        out.setdefault(k + "s", []).append(v)
+    return out
 
 
 def test_two_clients_one_registry(served):
@@ -378,7 +388,7 @@ def _raw_bytes(base, method, path, body, headers):
     r = c.getresponse()
     data = r.read()
     c.close()
-    return r.status, data, dict(r.getheaders())
+    return r.status, data, _headers(r)
 
 
 # ---- connections that go quiet, too many at once, and refusals that must be heard
@@ -435,31 +445,126 @@ def test_past_its_ceiling_the_server_says_busy_instead_of_queueing(tmp_path):
         httpd.server_close()
 
 
-def test_only_so_many_imports_run_at_once(served):
-    import socket
-    import threading as th
-    base, reg = served
-    httpd_imports = None
+def _server_of(reg):
     for obj in __import__("gc").get_objects():          # the fixture's server
         if type(obj).__name__ == "Server" and getattr(obj, "registry", None) is reg:
-            httpd_imports = obj
-    httpd_imports.imports = th.BoundedSemaphore(1)
+            return obj
+
+
+def test_an_import_that_arrives_slowly_or_is_never_read_keeps_nobody_else_from_importing(served):
+    """An import held its place while its body arrived and until its answer was read. Two requests that dripped in,
+    from anybody with a token, stopped imports and exports for every project."""
+    import socket
+    import threading as th
+    import time
+    base, reg = served
+    httpd = _server_of(reg)
     u = urlparse(base)
-    body = json.dumps({"rows": [{"identifiers": {"x": "@example_gita"}, "owner": "alice", "channel": "x"}]}).encode()
-    held = socket.create_connection((u.hostname, u.port), timeout=10)
-    held.sendall(b"POST /api/import HTTP/1.1\r\nHost: " + u.netloc.encode() + b"\r\nX-OneKnock-Operator: alice\r\n"
-                 b"Content-Type: application/json\r\nContent-Length: %d\r\n\r\n" % len(body))
-    for _ in range(100):                                # until the server has taken the only place
-        if not httpd_imports.imports.acquire(blocking=False):
-            break
-        httpd_imports.imports.release()
-        __import__("time").sleep(0.02)
-    code, out = _post(base, "/api/import", {"rows": []})
+    row = {"identifiers": {"x": "@example_gita"}, "channel": "x"}
+    body = json.dumps({"rows": [dict(row, owner="alice")]}).encode()
+
+    def hold(who):          # a request whose body has not come yet
+        s = socket.create_connection((u.hostname, u.port), timeout=10)
+        s.sendall(b"POST /api/import HTTP/1.1\r\nHost: " + u.netloc.encode() + b"\r\nX-OneKnock-Operator: " + who.encode()
+                  + b"\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n" % len(body))
+        return s
+    slow = [hold("alice"), hold("bob")]
+    time.sleep(0.3)
+    # the two that are still arriving hold no place among the two that may be worked on: carol's goes straight through
+    code, out = _post(base, "/api/import", {"rows": [dict(row, owner="carol")], "apply": True}, "carol")
+    assert code == 200 and out["summary"] == {"imported": 1}
+    code, _, headers = _raw(base, "GET", "/api/export", headers={"X-OneKnock-Operator": "carol"})
+    assert code == 200
+    # one at a time for each caller: alice's second is refused while her first is still coming
+    code, out = _post(base, "/api/import", {"rows": []}, "alice")
+    assert code == 429 and "already have an import running" in out["error"]
+    for s in slow:
+        s.sendall(body)
+        assert b" 200 " in s.recv(65536)
+        s.close()
+    assert _post(base, "/api/import", {"rows": []}, "alice")[0] == 200
+    # only so many bodies are held at once, whoever they are from
+    httpd.uploads = th.BoundedSemaphore(1)
+    held = hold("dave")
+    time.sleep(0.3)
+    code, out = _post(base, "/api/import", {"rows": []}, "erin")
     assert code == 429 and "busy with other imports" in out["error"]
     held.sendall(body)
     assert b" 200 " in held.recv(65536)
     held.close()
-    assert _post(base, "/api/import", {"rows": []})[0] == 200
+    assert _post(base, "/api/import", {"rows": []}, "erin")[0] == 200
+    assert httpd._importing == set() and httpd._crowd == {}
+
+
+def test_a_request_with_far_too_many_headers_and_one_visitor_with_too_many_requests(tmp_path, monkeypatch):
+    import socket
+    import threading as th
+    import oneknock.server as srv
+    reg = Registry(tmp_path / "t.db")
+    token = reg.add_operator("alice")
+    httpd = make_server(reg, "127.0.0.1", 0, shared=True)
+    th.Thread(target=httpd.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{httpd.server_address[1]}"
+    auth = {"Authorization": "Bearer " + token}
+    try:
+        # headers: a megabyte of them used to be read and kept, per connection
+        code, _, _ = _raw(base, "GET", "/api/health", headers={"X-Pad": "a" * 40000})
+        assert code == 431
+        code, _, _ = _raw(base, "GET", "/api/health", headers={f"X-Pad-{i}": "a" * 900 for i in range(40)})
+        assert code == 431
+        assert _raw(base, "GET", "/api/health", headers={"X-Pad": "a" * 20000})[0] == 200
+        # one visitor's requests in flight: past the limit they are refused, and other visitors are not
+        monkeypatch.setattr(srv, "MAX_PER_VISITOR", 2)
+        u = urlparse(base)
+        held = []
+        for _ in range(2):
+            s = socket.create_connection((u.hostname, u.port), timeout=10)
+            s.sendall(b"POST /api/claim HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer " + token.encode()
+                      + b"\r\nX-Forwarded-For: 203.0.113.7\r\nContent-Type: application/json\r\nContent-Length: 50\r\n\r\n")
+            held.append(s)
+        __import__("time").sleep(0.3)
+        code, data, _ = _raw(base, "GET", "/api/me", headers={**auth, "X-Forwarded-For": "203.0.113.7"})
+        assert code == 429 and b"too many requests at once" in data
+        assert _raw(base, "GET", "/api/me", headers={**auth, "X-Forwarded-For": "203.0.113.8"})[0] == 200
+        for s in held:
+            s.close()
+        for _ in range(50):
+            if _raw(base, "GET", "/api/me", headers={**auth, "X-Forwarded-For": "203.0.113.7"})[0] == 200:
+                break
+            __import__("time").sleep(0.05)
+        assert _raw(base, "GET", "/api/me", headers={**auth, "X-Forwarded-For": "203.0.113.7"})[0] == 200
+        assert httpd._crowd == {}
+        # a header line Python can't read ends the header block for it, Content-Length and all
+        with socket.create_connection((u.hostname, u.port), timeout=5) as s:
+            s.sendall(b"POST /api/check HTTP/1.1\r\nHost: x\r\nX-Odd : 1\r\nAuthorization: Bearer " + token.encode()
+                      + b"\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}")
+            got = b""
+            while chunk := s.recv(65536):
+                got += chunk
+        assert got.count(b"HTTP/1.1 ") == 1 and got.startswith(b"HTTP/1.1 400") and b"Connection: close" in got
+        # an address that can't be taken apart is the sender's mistake
+        with socket.create_connection((u.hostname, u.port), timeout=5) as s:
+            s.sendall(b"GET http://[::1/x HTTP/1.1\r\nHost: x\r\n\r\n")
+            assert s.recv(65536).startswith(b"HTTP/1.1 400")
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_a_batch_of_tool_calls_cannot_ask_for_megabytes(served, monkeypatch):
+    import oneknock.server as srv
+    base, reg = served
+    for i in range(30):
+        reg.claim("alice", {"email": f"p{i}@example.org"}, "email", label="x" * 100)
+    monkeypatch.setattr(srv, "MCP_ANSWER", 20000)
+    calls = [{"jsonrpc": "2.0", "id": i, "method": "tools/call", "params": {"name": "oneknock_list", "arguments": {}}}
+             for i in range(10)]
+    code, data, _ = _raw(base, "POST", "/mcp", calls, {"Content-Type": "application/json", "X-OneKnock-Operator": "alice"})
+    answers = json.loads(data)
+    done = [a for a in answers if "result" in a]
+    assert code == 200 and len(answers) == 10 and 1 <= len(done) < 10
+    assert all("send the rest separately" in a["error"]["message"] for a in answers if "error" in a)
+    assert [a["id"] for a in answers] == list(range(10))
 
 
 def test_small_things_about_addresses_and_methods(served):
@@ -609,3 +714,31 @@ def test_a_request_that_drips_in_is_cut_off_however_steadily_it_drips(served, mo
                     cut = time.monotonic() - began
         assert cut is not None and cut < 5, cut         # not the twenty seconds the whole drip would have taken
     assert reg.stats()["people"] == 0 and _raw(base, "GET", "/api/health")[0] == 200
+
+
+def test_a_place_is_given_back_when_no_thread_can_be_started_and_ipv6_loopback_can_be_listened_on(tmp_path, monkeypatch):
+    import socketserver
+    import threading as th
+    reg = Registry(tmp_path / "t.db")
+    httpd = make_server(reg, "127.0.0.1", 0)
+    httpd.slots = th.BoundedSemaphore(2)
+
+    def no_thread(self, request, client_address):
+        raise RuntimeError("can't start new thread")
+    monkeypatch.setattr(socketserver.ThreadingMixIn, "process_request", no_thread)
+    for _ in range(5):
+        with pytest.raises(RuntimeError):
+            httpd.process_request(None, ("127.0.0.1", 1))
+    assert httpd.slots._value == 2                      # each failure used to cost a place for good
+    httpd.server_close()
+    monkeypatch.undo()
+    try:
+        six = make_server(reg, "::1", 0)
+    except OSError:
+        pytest.skip("no IPv6 loopback on this machine")
+    th.Thread(target=six.serve_forever, daemon=True).start()
+    try:
+        assert _raw(f"http://[::1]:{six.server_address[1]}", "GET", "/api/health")[0] == 200
+    finally:
+        six.shutdown()
+        six.server_close()

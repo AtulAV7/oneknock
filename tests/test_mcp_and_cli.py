@@ -383,3 +383,107 @@ def test_the_client_still_lists_from_a_server_that_only_knows_the_older_request(
     finally:
         older.shutdown()
         older.server_close()
+
+
+# ---- upkeep on the server's machine, run by hand
+
+def _run(*args, cwd, **env):
+    return subprocess.run([sys.executable, "-m", "oneknock.cli", *args], capture_output=True, text=True, timeout=30,
+                          cwd=cwd, env={"PYTHONPATH": SRC, "PATH": "", **env})
+
+
+def test_an_upkeep_command_run_without_the_servers_settings_does_not_lock_the_server_out(tmp_path):
+    """The install steps add the first person before the service has ever started, from a shell that doesn't have
+    the pepper. That recorded "this folder has no pepper", and the service, which has one, then refused to start."""
+    from oneknock.accounts import Accounts
+    from oneknock.registry import Registry, WrongPepper
+    import pytest
+    folder = tmp_path / "data"
+    assert _run("user", "add", "you@example.org", "--accounts", str(folder), cwd=tmp_path).returncode == 0
+    server = Accounts(folder, pepper="the real pepper")              # the service starts, and records its pepper
+    assert server.users() == ["you@example.org"]
+    by_hand = _run("user", "list", "--accounts", str(folder), cwd=tmp_path)             # now it is checked
+    assert by_hand.returncode == 1 and "different ONEKNOCK_PEPPER" in by_hand.stderr and "--env-file" in by_hand.stderr
+    env = tmp_path / "oneknock.env"
+    env.write_text('# settings\nONEKNOCK_BIND=127.0.0.1\nONEKNOCK_PEPPER="the real pepper"\n; a comment\n'
+                   "ONEKNOCK_MAIL_FROM=OneKnock <login@example.org>\nPATH=/nowhere\n\nnot a setting\n")
+    ok = _run("--env-file", str(env), "user", "list", "--accounts", str(folder), cwd=tmp_path)
+    assert ok.returncode == 0 and ok.stdout.strip() == "you@example.org"
+    assert _run("--env-file", str(tmp_path / "missing.env"), "user", "list", "--accounts", str(folder), cwd=tmp_path).returncode == 1
+    # the same for a registry kept under operator tokens: adding an operator records no pepper either
+    assert _run("operator", "add", "alice", "--db", "reg.db", cwd=tmp_path).returncode == 0
+    Registry(tmp_path / "reg.db", pepper="the real pepper").claim("alice", {"email": "a@example.org"}, "email")
+    assert _run("operator", "list", "--db", "reg.db", cwd=tmp_path).stdout.strip() == "alice"
+    with pytest.raises(WrongPepper):
+        Registry(tmp_path / "reg.db", pepper="another")
+
+
+def test_the_server_says_where_its_registry_is_and_when_it_made_a_new_one(tmp_path):
+    """Started from another folder, it made an empty ./oneknock.db there and said only "db: oneknock.db"."""
+    import time
+
+    def first_line(*args):
+        p = subprocess.Popen([sys.executable, "-m", "oneknock.cli", "serve", "--port", "0", *args], cwd=tmp_path,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env={"PYTHONPATH": SRC, "PATH": ""})
+        try:
+            return p.stdout.readline()
+        finally:
+            p.terminate()
+            p.wait(10)
+    where = str(tmp_path / "oneknock.db").replace("/private", "")       # macOS puts its temporary folders under /private
+    new = first_line()
+    assert f"db: {where}" in new.replace("/private", "") and "NEW, empty registry" in new
+    again = first_line()
+    assert "NEW" not in again and where in again.replace("/private", "")
+    time.sleep(0.2)
+    for args, words in ((["--port", "99999"], "--port must be between"), (["--db", "no/such/folder/x.db"], "can't open or make")):
+        bad = _run("serve", *args, cwd=tmp_path)
+        assert bad.returncode == 1 and words in bad.stderr and "Traceback" not in bad.stderr, bad.stderr
+
+
+def test_a_long_import_that_stops_part_way_says_what_is_already_in(tmp_path, monkeypatch, capsys):
+    import http.server
+    import threading
+    from oneknock import cli
+    calls = []
+
+    class Flaky(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            rows = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["rows"]
+            calls.append(len(rows))
+            ok = len(calls) < 3
+            body = json.dumps({"applied": True, "summary": {"imported": len(rows)},
+                               "rows": [{"row": i + 1, "outcome": "imported"} for i in range(len(rows))]}
+                              if ok else {"error": "internal error"}).encode()
+            self.send_response(200 if ok else 500)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+    flaky = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Flaky)
+    threading.Thread(target=flaky.serve_forever, daemon=True).start()
+    f = tmp_path / "long.csv"
+    f.write_text("email\n" + "".join(f"p{i}@example.org\n" for i in range(7)))
+    monkeypatch.setattr(cli, "CHUNK", 2)
+    monkeypatch.setenv("ONEKNOCK_URL", f"http://127.0.0.1:{flaky.server_address[1]}")
+    monkeypatch.setenv("ONEKNOCK_OPERATOR", "alice")
+    monkeypatch.delenv("ONEKNOCK_TOKEN", raising=False)
+    try:
+        assert cli.main(["import", str(f), "--channel", "email", "--apply"]) == 1
+        said = capsys.readouterr().err
+        assert "The first 4 rows of the file (to line 5) were imported" in said and "again is safe" in said
+    finally:
+        flaky.shutdown()
+        flaky.server_close()
+
+
+def test_the_stdio_tools_answer_a_list_of_messages_on_one_line(served):
+    base, _ = served
+    p = subprocess.run([sys.executable, "-m", "oneknock.mcp_server"], env=_env(base, "alice"), text=True,
+                       input=json.dumps([INIT, READY, {"jsonrpc": "2.0", "id": 2, "method": "ping"}, 7]) + "\n",
+                       capture_output=True, timeout=60)
+    assert p.returncode == 0
+    [answers] = [json.loads(ln) for ln in p.stdout.splitlines()]
+    assert [a.get("id") for a in answers] == [1, 2, None] and answers[2]["error"]["code"] == -32600

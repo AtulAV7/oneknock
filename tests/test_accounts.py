@@ -57,6 +57,7 @@ class Site:
     def sign_in(self, email):
         code, _, h = self.post("/auth/login", {"email": email, "code": self.code_for(email)})
         assert code == 200
+        self.last = h                           # the answer's headers, for a test that looks at the cookies
         return h["Set-Cookie"].split(";")[0]
 
     def project(self, cookie, name="Outreach"):
@@ -351,8 +352,12 @@ def test_a_person_can_be_removed_entirely(site):
 
 def test_the_whole_server_sends_only_so_many_codes(hosted, monkeypatch):
     monkeypatch.setattr("oneknock.accounts.CODES_IN_ALL", 3)
+    assert "signups" not in hosted.get("/api/health")[1]
     got = [hosted.post("/auth/code", {"email": f"p{i}@example.org"})[0] for i in range(4)]
-    assert got == [200, 200, 200, 429]
+    # the fourth is answered like the others, or the answer would tell an account from a stranger; no code goes out,
+    # and every visitor alike is told that sign-ups are paused
+    assert got == [200, 200, 200, 200] and [m[0] for m in hosted.mail] == ["p0@example.org", "p1@example.org", "p2@example.org"]
+    assert hosted.get("/api/health")[1]["signups"] == "paused"
 
 
 # ---- strangers can sign up, so they must not be able to spoil it for everybody else
@@ -361,7 +366,7 @@ def test_a_flood_of_sign_ups_does_not_lock_members_out(hosted, monkeypatch):
     monkeypatch.setattr("oneknock.accounts.CODES_IN_ALL", 3)
     for i in range(3):
         assert hosted.post("/auth/code", {"email": f"p{i}@example.org"}, **{"X-Forwarded-For": f"203.0.113.{i}"})[0] == 200
-    assert hosted.post("/auth/code", {"email": "p9@example.org"})[0] == 429
+    assert hosted.post("/auth/code", {"email": "p9@example.org"})[0] == 200 and len(hosted.mail) == 3     # nothing sent
     assert hosted.sign_in(ALICE)
 
 
@@ -515,12 +520,22 @@ def test_the_sign_in_page_is_told_when_emails_are_failing(tmp_path, clock):
 
     def broken(*_):
         raise ConnectionRefusedError(61, "Connection refused")
+    def bounced(*_):
+        import smtplib
+        raise smtplib.SMTPRecipientsRefused({"x@example.org": (550, b"no such user")})
     assert "mail" not in s.get("/api/health")[1]
-    working, s.httpd.mailer = s.httpd.mailer, broken
+    working, s.httpd.mailer = s.httpd.mailer, bounced
+    assert s.post("/auth/code", {"email": ALICE})[0] == 200
+    assert "mail" not in s.get("/api/health")[1]                     # one address refusing mail says nothing of the rest
+    s.httpd.mailer = broken
     assert s.post("/auth/code", {"email": ALICE})[0] == 200          # the answer itself gives nothing away
     assert s.get("/api/health")[1]["mail"] == "failing"
     s.httpd.mailer = working
     s.code_for(ALICE)
+    # An email going out does not unsay it: set by one failure and cleared by the next success, the flag told
+    # whoever watched it which addresses the server writes to. It passes with time.
+    assert s.get("/api/health")[1]["mail"] == "failing"
+    s.httpd.mail_failed -= 301
     assert "mail" not in s.get("/api/health")[1]
     s.httpd.shutdown()
 
@@ -547,7 +562,7 @@ def test_upkeep_commands_work_on_what_is_there_and_never_make_an_empty_file(tmp_
     assert done.returncode == 0 and "scrubbed 1 records in 1 project(s)" in done.stdout
     assert site.get("/api/people", alice, p)[1]["people"][0]["label"] is None
     code = cli("user", "code", ALICE, "--accounts", str(folder))
-    got = re.search(r"\b(\d{4} \d{4})\b", code.stdout)
+    got = re.search(r"\b(\d{4} \d{4} \d{4})\b", code.stdout)
     assert code.returncode == 0 and got and site.post("/auth/login", {"email": ALICE, "code": got.group(1)})[0] == 200
     assert cli("user", "code", EVE, "--accounts", str(folder)).returncode == 1          # nobody added her
     site.httpd.shutdown()
@@ -777,28 +792,56 @@ def test_what_cannot_be_a_code_is_not_a_try_and_a_visitor_gets_only_so_many_wron
     assert site.post("/auth/login", {"email": ALICE, "code": "0000 0000"}, **noisy)[0] == 401
 
 
-def test_a_code_made_on_the_server_works_in_any_browser(site):
-    site.code_for(ALICE)                                # this browser has asked before, and has its own code waiting
-    printed = site.acc.new_code(ALICE, "console")       # what `oneknock user code` does
+def test_a_code_made_on_the_server_works_in_any_browser_and_cannot_be_spoiled(site):
+    """`oneknock user code` is the way in when an email doesn't arrive, or when a stranger has used up the address's
+    codes for the hour. It went through the same limit, and five wrong guesses from anybody used it up."""
+    for _ in range(5):
+        site.post("/auth/code", {"email": ALICE}, cookie="")            # a stranger uses up the hour's codes
+    assert site.post("/auth/code", {"email": ALICE}, cookie="")[0] == 429
+    printed = site.acc.new_code(ALICE, "", "console")                   # what `oneknock user code` does: no limit
+    assert re.fullmatch(r"\d{4} \d{4} \d{4}", printed)
+    for _ in range(8):                                                  # ...and guesses at it, which use nothing up
+        out = site.post("/auth/login", {"email": ALICE, "code": "0000 0000 0000"}, cookie="")
+        assert out[0] == 401 and "whoever runs the server" in out[1]["error"]
+    assert site.post("/auth/login", {"email": ALICE, "code": printed[:9]}, cookie="")[0] == 401     # not as a short code
     assert site.post("/auth/login", {"email": ALICE, "code": printed}, cookie="")[0] == 200
-    printed = site.acc.new_code(ALICE, "console")
-    assert site.post("/auth/login", {"email": ALICE, "code": printed})[0] == 200
-    printed = site.acc.new_code(ALICE, "console")
-    for _ in range(5):                                  # it has no browser to belong to, so its tries are everyone's
-        site.post("/auth/login", {"email": ALICE, "code": "0000 0000"}, cookie="")
-    assert site.post("/auth/login", {"email": ALICE, "code": printed}, cookie="")[0] == 401
+    assert site.post("/auth/login", {"email": ALICE, "code": printed}, cookie="")[0] == 401          # once
+    again = site.acc.new_code(ALICE, "", "console")
+    assert site.post("/auth/login", {"email": ALICE, "code": again})[0] == 200          # in a browser that asked before, too
+
+
+def test_a_browser_that_signed_in_before_keeps_its_own_allowance_of_codes(site):
+    """Five codes an hour go to one address, whoever asks. So anybody who knew an address could ask five times an
+    hour and its owner was told "too many requests" for as long as that went on."""
+    cookie = site.sign_in(ALICE)
+    known = [c.split(";")[0] for c in site.last["Set-Cookies"] if "-known=" in c][0]
+    for part in ("Max-Age=34560000", "HttpOnly", "Secure", "SameSite=Strict"):
+        assert part in [c for c in site.last["Set-Cookies"] if "-known=" in c][0]
+    assert ALICE not in known and site.get("/api/me", cookie)[0] == 200
+    for _ in range(4):                                                  # a stranger, with no such cookie
+        assert site.post("/auth/code", {"email": ALICE}, cookie="")[0] == 200
+    out = site.post("/auth/code", {"email": ALICE}, cookie="")
+    assert out[0] == 429 and "whoever runs the server" in out[1]["error"]
+    assert site.post("/auth/code", {"email": ALICE}, cookie=known)[0] == 200            # her own browser still gets one
+    assert site.post("/auth/code", {"email": BOB}, cookie=known)[0] == 200              # the mark is for her address only:
+    for _ in range(5):
+        site.post("/auth/code", {"email": "eve@example.org"}, cookie="")
+    assert site.post("/auth/code", {"email": "eve@example.org"}, cookie=known)[0] == 429     # it opens nothing for another
+    assert site.post("/auth/code", {"email": ALICE}, cookie="oneknock-known=" + "0" * 64)[0] == 429     # nor does a made-up one
 
 
 def test_the_cap_on_new_sign_ups_is_a_setting_and_the_server_says_when_it_is_reached(tmp_path, clock, capsys, monkeypatch):
     s = Site(tmp_path, clock, signup="open", signups_per_hour=2)
     for who in ("one@example.org", "two@example.org"):
         assert s.post("/auth/code", {"email": who})[0] == 200
-    code, out, _ = s.post("/auth/code", {"email": "three@example.org"})
-    assert code == 429 and "signing up right now" in out["error"]
-    assert s.post("/auth/code", {"email": ALICE})[0] == 200           # somebody already here still gets a code
+    assert s.post("/auth/code", {"email": "three@example.org"})[0] == 200 and len(s.mail) == 2      # answered alike, not sent
+    assert s.get("/api/health")[1]["signups"] == "paused"
+    assert s.post("/auth/code", {"email": ALICE})[0] == 200 and s.mail[-1][0] == ALICE     # somebody already here gets hers
     assert capsys.readouterr().err.count("ONEKNOCK_SIGNUPS_PER_HOUR") == 1
-    assert s.post("/auth/code", {"email": "four@example.org"})[0] == 429
+    assert s.post("/auth/code", {"email": "four@example.org"})[0] == 200 and len(s.mail) == 3
     assert capsys.readouterr().err == ""                              # said once, not on every refusal
+    clock.forward(1.1)
+    assert "signups" not in s.get("/api/health")[1]
     s.httpd.shutdown(), s.httpd.server_close()
     from oneknock import cli
 
@@ -991,3 +1034,43 @@ def test_a_list_made_with_another_pepper_is_not_adopted(tmp_path, clock):
     assert out["applied"] and out["name"] == "Imported list" and out["people"] == 3
     reg = same.registry(same.project(ALICE, out["id"]))
     assert reg.check(WHO, viewer=BOB)["verdict"] == "taken"
+
+
+# ---- what a role allows is read when the change is made, not when the request began
+
+def test_a_project_never_ends_up_without_its_owner(site):
+    """A hand-over and a removal that crossed left projects nobody could administer: the old owner's "remove" went
+    by the role it had read before, and so did the new owner's "leave"."""
+    alice = site.sign_in(ALICE)
+    p = site.project(alice)
+    site.post("/api/members", {"email": BOB}, alice, p)
+    acc = site.acc
+    before_a, before_b = acc.project(ALICE, p), acc.project(BOB, p)          # as two requests read them, before:
+    acc.hand_over(ALICE, before_a, BOB)                                       # ...the project changes hands
+    with pytest.raises(Invalid, match="needs its owner"):
+        acc.remove_member(ALICE, before_a, BOB)                               # alice still believed she owned it
+    with pytest.raises(Invalid, match="needs its owner"):
+        acc.remove_member(BOB, before_b, BOB)                                 # bob still believed he was a member
+    with pytest.raises(Exception, match="only the project's owner"):
+        acc.add_member(ALICE, before_a, EVE)
+    with pytest.raises(Exception, match="only the project's owner"):
+        acc.delete_project(before_a, before_a["name"], ALICE)
+    assert {m["email"]: m["role"] for m in acc.members(before_a)} == {BOB: "owner", ALICE: "member"}
+    acc.remove_member(ALICE, acc.project(ALICE, p), ALICE)                    # a member can still leave
+    acc.delete_project(acc.project(BOB, p), "Outreach", BOB)
+    assert acc.overview() == []
+
+
+def test_adding_removing_and_adding_again_sends_one_invitation(site, clock):
+    alice = site.sign_in(ALICE)
+    p = site.project(alice)
+    sent = lambda: [m[0] for m in site.mail if "added to a project" in m[1]]       # noqa: E731
+    assert site.post("/api/members", {"email": BOB}, alice, p)[1] == {"email": BOB, "added": True}
+    for _ in range(3):
+        site.post("/api/members/remove", {"email": BOB}, alice, p)
+        assert site.post("/api/members", {"email": BOB}, alice, p)[1]["added"] is True
+    assert sent() == [BOB]
+    clock.forward(25)
+    site.post("/api/members/remove", {"email": BOB}, alice, p)
+    site.post("/api/members", {"email": BOB}, alice, p)
+    assert sent() == [BOB, BOB]

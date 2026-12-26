@@ -29,6 +29,7 @@ CODE_MINUTES, CODE_TRIES, SESSION_DAYS = 10, 5, 30
 CODES_PER_EMAIL, CODES_PER_IP, INVITES_PER_PERSON = 5, 30, 20        # per hour, per hour, per day
 CODES_IN_ALL = 300      # an hour, to addresses that are new here, so sign-ups can't be used to send mail in bulk
 LOGIN_FAILS = 30        # wrong codes an hour from one visitor, whatever addresses they were for
+CONSOLE = "console"     # who asked, for a code made on the server's own machine rather than by a browser
 MAX_PROJECT_BYTES = 100 * 1024 * 1024       # about 100,000 people; hosted service only, so nobody can fill the disk
 MAX_PROJECTS, MAX_TOKENS = 20, 20                                    # per person; per person and project
 PLANS = {"free": (1, 3), "team": (MAX_PROJECTS, 25)}                 # projects owned, people in each; hosted service only
@@ -91,11 +92,12 @@ class Accounts(Store):
     COLUMNS = (("users", "plan", "ALTER TABLE users ADD COLUMN plan TEXT NOT NULL DEFAULT 'free'"),)
 
     def __init__(self, folder, pepper: str | None = None, signup: str = "invite", clock=None,
-                 plans: bool = False, signups_per_hour: int | None = None):
+                 plans: bool = False, signups_per_hour: int | None = None, sealing: bool = True):
         if signup not in ("invite", "open"):
             raise Invalid("signup must be invite or open")
         self.folder, self.pepper, self.signup, self.plans = Path(folder), pepper or None, signup, plans
-        self.signups_per_hour, self._said_full = signups_per_hour, 0.0
+        self.signups_per_hour, self._said_full, self.paused_until = signups_per_hour, 0.0, 0.0
+        self.sealing = sealing
         self.folder.mkdir(mode=0o700, parents=True, exist_ok=True)       # a new folder is ours alone
         (self.folder / "projects").mkdir(mode=0o700, exist_ok=True)
         super().__init__(self.folder / "accounts.db", **({"clock": clock} if clock else {}))
@@ -116,7 +118,12 @@ class Accounts(Store):
         return path.read_text().strip() or "-"
 
     def _opened(self, c) -> None:
-        seal(c, self.pepper)        # every project's list is keyed by it, so the wrong one is caught at the start
+        """Every project's list is keyed by the pepper, so the wrong one is caught at the start. Which pepper is the
+        right one is recorded by the server when it first starts, not by an upkeep command (`sealing=False`): one
+        run by hand without the server's settings would otherwise record "none", and the server would then refuse
+        its own folder."""
+        if self.sealing or c.execute("SELECT 1 FROM meta WHERE key = 'pepper'").fetchone():
+            seal(c, self.pepper)
 
     def _limit(self, c, kind: str, who: str, most: int, seconds: float, say: str | None = None):
         now = self.clock()
@@ -178,63 +185,81 @@ class Accounts(Store):
     def _code_hash(self, email: str, code: str) -> str:
         return hmac.new(self._code_key, f"code:{email}:{code}".encode(), hashlib.sha256).hexdigest()
 
-    def new_code(self, email: str, ip: str, asker: str = "") -> str | None:
-        """A code to send to `email`, or None if that address may not sign in (which the caller must not reveal).
+    def known_mark(self, email: str) -> str:
+        """What a browser that has signed in as `email` carries from then on. It names nobody to anyone who reads it,
+        and only the server can make one."""
+        return hmac.new(self._code_key, f"known:{email}".encode(), hashlib.sha256).hexdigest()
+
+    def new_code(self, email: str, ip: str, asker: str = "", known: str = "") -> str | None:
+        """A code to send to `email`, or None if none goes out (which the caller must not reveal).
 
         `asker` names the browser that asked (a hash of a cookie only it holds). The code works from that browser
         alone, and each browser has a code of its own: somebody else asking for a code for the same address neither
-        replaces this one nor can use up its five tries. A code made on the server itself has no asker and works
-        anywhere."""
+        replaces this one nor can use up its five tries.
+
+        `known` is the mark of a browser that has signed in before. One that carries the right mark for this address
+        has an allowance of its own, so a stranger who asks for five codes an hour for somebody's address can't keep
+        that person out of the browser they always use.
+
+        asker="console" is the server's own machine (`oneknock user code`): no limits, since no email goes out, and
+        a longer code that works in any browser and that wrong guesses can't use up."""
         email = clean_email(email)
+        console = asker == CONSOLE
         with self._tx() as c:
-            self._limit(c, "code-ip", _visitor(ip), CODES_PER_IP, 3600)
-            self._limit(c, "code", email, CODES_PER_EMAIL, 3600)
+            if not console:
+                self._limit(c, "code-ip", _visitor(ip), CODES_PER_IP, 3600)
+                trusted = bool(known) and hmac.compare_digest(known, self.known_mark(email))
+                self._limit(c, "code-known" if trusted else "code", email, CODES_PER_EMAIL, 3600,
+                            "too many codes were asked for this address in the last hour. Wait an hour, or ask whoever "
+                            "runs the server for one")
             if not c.execute("SELECT 1 FROM users WHERE email = ?", (email,)).fetchone():
                 if self.signup != "open":
                     return None
                 most = self.signups_per_hour or CODES_IN_ALL
                 try:        # members can sign in during a flood of sign-ups
-                    self._limit(c, "code-all", "", most, 3600,
-                                "a lot of people are signing up right now; try again in an hour")
+                    self._limit(c, "code-all", "", most, 3600)
                 except Refused:
+                    # The answer stays the same as for anybody else, or it would say who has an account. The page
+                    # learns from /api/health that sign-ups are paused, which is true for every visitor alike.
+                    self.paused_until = self.clock() + 600
                     if self.clock() - self._said_full > 600:        # whoever runs the server hears of it, not of each
                         self._said_full = self.clock()
                         sys.stderr.write(f"oneknock: codes went to {most} new addresses in the last hour, so new "
-                                         "sign-ups are refused for now; the limit is ONEKNOCK_SIGNUPS_PER_HOUR\n")
-                    raise
-            code = f"{secrets.randbelow(10 ** 8):08d}"
+                                         "sign-ups are paused for now; the limit is ONEKNOCK_SIGNUPS_PER_HOUR\n")
+                    return None
+            digits = 12 if console else 8
+            code = f"{secrets.randbelow(10 ** digits):0{digits}d}"
             c.execute("INSERT OR REPLACE INTO pending VALUES (?,?,?,?,0)",
                       (email, asker, self._code_hash(email, code), self.clock() + CODE_MINUTES * 60))
-        return code[:4] + " " + code[4:]
+        return " ".join(code[i:i + 4] for i in range(0, digits, 4))
 
     def sign_in(self, email: str, code, asker: str = "", ip: str = "") -> str | None:
         """A new session secret if the code is right, else None.
 
-        A code is tried only by the browser that asked for it (`asker`), or by anyone when it was made on the server
-        itself. A wrong try counts against those codes alone, and against the visitor who made it."""
+        An eight-digit code is tried only by the browser that asked for it (`asker`), five times at most. A
+        twelve-digit one was made on the server's own machine: it works anywhere, and wrong guesses don't use it up,
+        because there are too many to guess among. Either way a wrong try counts against the visitor who made it."""
         email = clean_email(email)
         code = re.sub(r"\s", "", code) if isinstance(code, str) else ""
-        if not (len(code) == 8 and code.isascii() and code.isdigit()):
+        if not (len(code) in (8, 12) and code.isascii() and code.isdigit()):
             return None             # not something a code can be: never compared, whoever it was for
+        mine = CONSOLE if len(code) == 12 else asker
         visitor = _visitor(ip) if ip else ""
         with self._tx() as c:
             now = self.clock()
             if visitor and c.execute("SELECT COUNT(*) n FROM attempts WHERE kind = 'login-fail' AND who = ? AND at > ?",
                                      (visitor, now - 3600)).fetchone()["n"] >= LOGIN_FAILS:
                 raise Refused(429, "too many wrong codes from this network; wait an hour, then ask for a new code")
-            rows = c.execute("SELECT * FROM pending WHERE email = ? AND asker IN (?, '')", (email, asker)).fetchall()
-            want = self._code_hash(email, code)
-            right = [r for r in rows if r["expires_at"] >= now and hmac.compare_digest(r["hash"], want)]
-            if not right:
-                for r in rows:
-                    if r["expires_at"] < now or r["tries"] + 1 >= CODE_TRIES:
-                        c.execute("DELETE FROM pending WHERE email = ? AND asker = ?", (email, r["asker"]))
-                    else:
-                        c.execute("UPDATE pending SET tries = tries + 1 WHERE email = ? AND asker = ?", (email, r["asker"]))
+            r = c.execute("SELECT * FROM pending WHERE email = ? AND asker = ?", (email, mine)).fetchone()
+            if not (r and r["expires_at"] >= now and hmac.compare_digest(r["hash"], self._code_hash(email, code))):
+                if r and (r["expires_at"] < now or (mine != CONSOLE and r["tries"] + 1 >= CODE_TRIES)):
+                    c.execute("DELETE FROM pending WHERE email = ? AND asker = ?", (email, mine))
+                elif r and mine != CONSOLE:
+                    c.execute("UPDATE pending SET tries = tries + 1 WHERE email = ? AND asker = ?", (email, mine))
                 if visitor:
                     c.execute("INSERT INTO attempts VALUES ('login-fail', ?, ?)", (visitor, now))
                 return None
-            c.execute("DELETE FROM pending WHERE email = ? AND asker = ?", (email, right[0]["asker"]))
+            c.execute("DELETE FROM pending WHERE email = ? AND asker = ?", (email, mine))
             c.execute("DELETE FROM sessions WHERE expires_at < ?", (now,))
             self._add(c, email)
             secret = secrets.token_urlsafe(32)
@@ -301,14 +326,17 @@ class Accounts(Store):
         self._registry(pid, make=True)
         return {"id": pid, "name": name, "role": "owner", "owner": email}
 
-    def delete_project(self, project: dict, name):
-        """The project and its whole list, for good. The owner types the name, so it can't happen by a slip."""
+    def delete_project(self, project: dict, name, actor: str | None = None):
+        """The project and its whole list, for good. The owner types the name, so it can't happen by a slip.
+        `actor` is whoever asked: that they still own it is checked as part of the deletion itself."""
         if project["role"] != "owner":
             raise Refused(403, "only the project's owner can delete it")
         if name != project["name"]:
             raise Invalid("that isn't the project's name, so nothing was deleted")
         with self._lock:                # nothing can open, or make, this project's list while it is being removed
             with self._tx() as c:
+                if actor is not None and self._role(c, project["id"], actor) != "owner":
+                    raise Refused(403, "only the project's owner can delete it")
                 for table, column in (("tokens", "project_id"), ("members", "project_id"), ("projects", "id")):
                     c.execute(f"DELETE FROM {table} WHERE {column} = ?", (project["id"],))
             self._open.pop(project["id"], None)
@@ -321,14 +349,23 @@ class Accounts(Store):
             return [dict(r) for r in c.execute("SELECT email, role FROM members WHERE project_id = ? "
                                                "ORDER BY role DESC, added_at", (project["id"],))]
 
-    def add_member(self, actor: str, project: dict, email) -> tuple[str, bool]:
+    @staticmethod
+    def _role(c, project_id: str, email: str) -> str | None:
+        r = c.execute("SELECT role FROM members WHERE project_id = ? AND email = ?", (project_id, email)).fetchone()
+        return r["role"] if r else None
+
+    def add_member(self, actor: str, project: dict, email) -> tuple[str, bool, bool]:
+        """(the address, whether it was added just now, whether to send the invitation). Who may do it is read
+        again inside the write: the project may have changed hands since the request began."""
         email = clean_email(email)
         if project["role"] != "owner":
             raise Refused(403, "only the project's owner can add people")
         plan = self.plan(actor) if self.plans else None
         with self._tx() as c:
+            if self._role(c, project["id"], actor) != "owner":
+                raise Refused(403, "only the project's owner can add people")
             if c.execute("SELECT 1 FROM members WHERE project_id = ? AND email = ?", (project["id"], email)).fetchone():
-                return email, False
+                return email, False, False
             n = c.execute("SELECT COUNT(*) n FROM members WHERE project_id = ?", (project["id"],)).fetchone()["n"]
             if plan and n >= PLANS[plan][1]:
                 raise Refused(402, "the free plan has three people in a project; the Team plan has more" if plan == "free"
@@ -338,7 +375,13 @@ class Accounts(Store):
             now = self.clock()
             self._add(c, email)
             c.execute("INSERT INTO members VALUES (?,?,'member',?)", (project["id"], email, now))
-        return email, True
+            # one invitation a day to an address from a project: adding, removing and adding again sends no more
+            told = project["id"] + ">" + email
+            invite = not c.execute("SELECT 1 FROM attempts WHERE kind = 'invited' AND who = ? AND at > ?",
+                                   (told, now - 86400)).fetchone()
+            if invite:
+                c.execute("INSERT INTO attempts VALUES ('invited', ?, ?)", (told, now))
+        return email, True, invite
 
     def remove_member(self, actor: str, project: dict, email):
         """The owner removes somebody, or a member leaves. Their tokens for the project stop working at once."""
@@ -348,9 +391,18 @@ class Accounts(Store):
         if project["role"] == "owner" and email == actor:
             raise Invalid("a project needs its owner, so you can't leave this one")
         with self._tx() as c:
-            c.execute("DELETE FROM tokens WHERE project_id = ? AND email = ?", (project["id"], email))
-            if not c.execute("DELETE FROM members WHERE project_id = ? AND email = ?", (project["id"], email)).rowcount:
+            # As things stand now, not as they stood when the request began: a project handed over a moment ago
+            # must not lose its new owner to the old one's "remove", or to the new owner's own "leave".
+            mine, theirs = self._role(c, project["id"], actor), self._role(c, project["id"], email)
+            if theirs is None or mine is None:
                 raise Refused(404, "that person isn't in this project")
+            if theirs == "owner":
+                raise Invalid("a project needs its owner, so you can't leave this one" if email == actor else
+                              "a project needs its owner; they can make somebody else the owner and then leave")
+            if email != actor and mine != "owner":
+                raise Refused(403, "only the project's owner can remove people")
+            c.execute("DELETE FROM tokens WHERE project_id = ? AND email = ?", (project["id"], email))
+            c.execute("DELETE FROM members WHERE project_id = ? AND email = ?", (project["id"], email))
 
     def hand_over(self, actor: str, project: dict, email) -> str:
         """The owner makes somebody already in the project its owner, and stays in it as a member. A project whose
@@ -371,9 +423,8 @@ class Accounts(Store):
                 projects, people = PLANS[r["plan"] if r and r["plan"] in PLANS else "free"]
                 owned = c.execute("SELECT COUNT(*) n FROM members WHERE email = ? AND role = 'owner'", (email,)).fetchone()["n"]
                 here = c.execute("SELECT COUNT(*) n FROM members WHERE project_id = ?", (project["id"],)).fetchone()["n"]
-                if owned >= projects or here > people:
-                    raise Refused(402, "their plan doesn't have room for this project: it allows "
-                                       f"{projects} project(s) with {people} people in each")
+                if owned >= projects or here > people:     # said without numbers: which plan somebody is on is theirs to tell
+                    raise Refused(402, "their plan doesn't have room for this project")
             self._own(c, project["id"], email)
         return email
 
@@ -407,6 +458,10 @@ class Accounts(Store):
         owner = clean_email(owner)
         name = _text(name, 60) or "Imported list"
         renames = {clean_owner(old): clean_email(new) for old, new in (renames or {}).items()}
+        with self._tx(write=False) as c:
+            if not c.execute("SELECT 1 FROM meta WHERE key = 'pepper'").fetchone():
+                raise Invalid("start the server on this folder once first: until then it isn't recorded which "
+                              "ONEKNOCK_PEPPER this server uses, and a list adopted with another would match nobody")
         pid = secrets.token_hex(8)
         dest = self.folder / "projects" / f"{pid}.db"
 

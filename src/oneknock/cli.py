@@ -127,8 +127,9 @@ def _serve(a) -> int:
         print("oneknock: WARNING: this server's lists were made without ONEKNOCK_PEPPER, so the fingerprints in its "
               "files are not keyed. It keeps working. Do NOT add a pepper now: every list already here would stop "
               "matching anybody (everybody free, every \"stop\" forgotten).", file=sys.stderr, flush=True)
+    made = not a.accounts and not os.path.exists(a.db)
     if a.accounts:
-        acc = _accounts(a)
+        acc = _accounts(a, sealing=True)
         if env("ONEKNOCK_SMTP_URL"):
             from .mail import smtp_mailer
             mailer = smtp_mailer(env("ONEKNOCK_SMTP_URL"), env("ONEKNOCK_MAIL_FROM") or "")
@@ -142,16 +143,26 @@ def _serve(a) -> int:
                       "--owner EMAIL (see \"Moving from operator tokens\" in docs/shared-deployment.md).",
                       file=sys.stderr, flush=True)
     else:
-        reg = Registry(a.db, pepper=env("ONEKNOCK_PEPPER"))
+        try:
+            reg = Registry(a.db, pepper=env("ONEKNOCK_PEPPER"))
+        except sqlite3.Error as e:
+            raise ValueError(f"can't open or make the registry at {os.path.abspath(a.db)} ({e}). Check that its "
+                             "folder exists and can be written to") from None
+    if not 0 <= a.port <= 65535:
+        raise ValueError("--port must be between 0 and 65535")
     httpd = make_server(reg, a.host, a.port, behind_tls=a.behind_tls, verbose=a.verbose, shared=a.shared,
                         accounts=acc, mailer=mailer, public_url=env("ONEKNOCK_PUBLIC_URL"), hosted=_on("ONEKNOCK_HOSTED"),
-                        checkout=env("ONEKNOCK_CHECKOUT_URL"), repo=env("ONEKNOCK_REPO_URL"))
+                        checkout=env("ONEKNOCK_CHECKOUT_URL"), repo=env("ONEKNOCK_REPO_URL"),
+                        connections=max(16, min(512, (_files() - 64) // 6)))
     mode = ("email sign-in" + ("" if mailer else ", codes are printed here") if acc else
             "shared: tokens required, always" if httpd.shared else
             "tokens required" if reg.operators() else "open mode: this machine only, no tokens")
     here = f"http://{a.host}:{httpd.server_address[1]}"
     where = f"{httpd.app_url} (listening on {here})" if env("ONEKNOCK_PUBLIC_URL") else here
-    print(f"OneKnock {__version__} at {where}  ({mode})  db: {a.accounts or a.db}", flush=True)
+    # The whole path, and whether the registry is new. Started from another folder, a server used to make an empty
+    # ./oneknock.db there without a word, and everybody already contacted read as free.
+    print(f"OneKnock {__version__} at {where}  ({mode})  db: {os.path.abspath(a.accounts or a.db)}"
+          + ("  (a NEW, empty registry, made just now)" if made else ""), flush=True)
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
@@ -159,6 +170,59 @@ def _serve(a) -> int:
     finally:
         httpd.server_close()
     return 0
+
+
+def _files() -> int:
+    """How many files this process may have open, raised as far as it is allowed to. Every connection is one, and a
+    request opens the database beside it: a server that takes more connections than it has files answers them with
+    errors."""
+    try:
+        import resource
+    except ImportError:                 # not on this system
+        return 1024
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    for want in (16384, 8192, 4096, 2048):
+        if soft >= want:
+            break
+        if hard == resource.RLIM_INFINITY or hard >= want:
+            try:
+                resource.setrlimit(resource.RLIMIT_NOFILE, (want, hard))
+                soft = want
+                break
+            except (ValueError, OSError):       # the system's own ceiling is lower than what it reports
+                continue
+    return soft if soft != resource.RLIM_INFINITY else 16384
+
+
+def _load_env(path: str) -> None:
+    """Take the server's settings from its environment file, as systemd reads it: KEY=value lines, quotes around a
+    value dropped, # and ; for comments. Upkeep commands need the same pepper the server has."""
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line or line[0] in "#;" or "=" not in line:
+                continue
+            key, _, value = line.partition("=")
+            key, value = key.strip(), value.strip()
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+                value = value[1:-1]
+            if key.startswith("ONEKNOCK_"):
+                os.environ[key] = value
+
+
+def _as_owner(path: str) -> None:
+    """Started as root, carry on as whoever owns the data. A file made by root in the server's folder shuts the
+    server out of its own database."""
+    if not hasattr(os, "geteuid") or os.geteuid() != 0:
+        return
+    p = Path(path).resolve()
+    while not p.exists() and p != p.parent:
+        p = p.parent
+    owner = p.stat()
+    if owner.st_uid:
+        os.setgroups([])
+        os.setgid(owner.st_gid)
+        os.setuid(owner.st_uid)
 
 
 def _mail_check(mailer) -> None:
@@ -210,7 +274,7 @@ def _existing_registry(path: str, hint: str = "") -> str:
     return path
 
 
-def _accounts(a, new: bool = True):
+def _accounts(a, new: bool = True, sealing: bool = False):
     from .accounts import Accounts
     if not new and not (Path(a.accounts) / "accounts.db").exists():
         raise ValueError(f"there is no server with email sign-in in {a.accounts}")
@@ -218,7 +282,7 @@ def _accounts(a, new: bool = True):
     if cap and (not cap.isascii() or not cap.isdecimal() or not int(cap)):
         raise SystemExit("ONEKNOCK_SIGNUPS_PER_HOUR must be a whole number above 0")
     return Accounts(a.accounts, pepper=os.environ.get("ONEKNOCK_PEPPER"), signups_per_hour=int(cap) if cap else None,
-                    signup=os.environ.get("ONEKNOCK_SIGNUP") or "invite", plans=_on("ONEKNOCK_HOSTED"))
+                    signup=os.environ.get("ONEKNOCK_SIGNUP") or "invite", plans=_on("ONEKNOCK_HOSTED"), sealing=sealing)
 
 
 def _on(name: str) -> bool:
@@ -235,7 +299,8 @@ def _on(name: str) -> bool:
 def _user(a) -> int:
     acc = _accounts(a, new=a.action == "add")
     if a.action == "code":
-        code = acc.new_code(a.email or "", "console")       # no asker: it works in whichever browser types it
+        from .accounts import CONSOLE
+        code = acc.new_code(a.email or "", "", CONSOLE)     # made here: no limit, and it works in whichever browser
         if not code:
             print(f"oneknock: {a.email} may not sign in here; add them first (oneknock user add)", file=sys.stderr)
             return 1
@@ -321,7 +386,7 @@ def _operator(a) -> int:
         raise ValueError(f"there is no registry at {a.db}; give its path with --db")
     if not made:
         _existing_registry(a.db)
-    reg = Registry(a.db, pepper=os.environ.get("ONEKNOCK_PEPPER"))
+    reg = Registry(a.db, check_pepper=False)       # names and tokens only: no fingerprint is read or written here
     if a.action == "add":
         token = reg.add_operator(a.name)
         print(f"Operator {a.name} added to {os.path.abspath(a.db)}" + (" (a new registry, made just now)" if made else "")
@@ -377,7 +442,14 @@ def _import(a, client: Client) -> int:
     out: dict = {"applied": bool(a.apply), "summary": {}, "rows": []}
     parts = list(_parts(rows))
     for start, some in parts:                      # a long file goes up in parts; each part is all or nothing
-        part = client.import_rows(some, apply=a.apply)
+        try:
+            part = client.import_rows(some, apply=a.apply)
+        except ClientError as e:
+            if not (a.apply and start):
+                raise
+            raise ClientError(f"{e}\nThe first {start} rows of the file (to line {lines[start - 1]}) were imported "
+                              "before this happened; the rest were not. Importing the same file again is safe: "
+                              "what is already in is left as it is.") from None
         for k, n in part["summary"].items():
             out["summary"][k] = out["summary"].get(k, 0) + n
         out["rows"] += [dict(r, row=r["row"] + start) for r in part["rows"]]
@@ -431,6 +503,9 @@ def main(argv: list[str] | None = None) -> int:
     ap = _Parser(prog="oneknock", description="One person, one knock.")
     ap.add_argument("--version", action="version", version=__version__)
     ap.add_argument("--json", action="store_true", help="print the server's answer as JSON")
+    ap.add_argument("--env-file", metavar="FILE",
+                    help="for the upkeep commands on the server's machine: read the server's settings from this "
+                         "file first, as the service does (for example /etc/oneknock.env)")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     s = sub.add_parser("serve", help="run the registry server")
@@ -511,6 +586,10 @@ def main(argv: list[str] | None = None) -> int:
 
     a = ap.parse_args(argv)
     try:
+        if a.env_file:
+            _load_env(a.env_file)
+        if a.cmd in ("user", "project", "operator", "scrub"):
+            _as_owner(getattr(a, "accounts", None) or os.path.dirname(os.path.abspath(a.db)))
         if a.cmd == "serve":
             return _serve(a)
         if a.cmd == "user":
@@ -568,7 +647,14 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if a.cmd == "import":
             return _import(a, client)
-    except (ClientError, ValueError, OSError, csv.Error) as e:
+    except (ClientError, ValueError, OSError, csv.Error, sqlite3.Error, OverflowError) as e:
+        print(f"oneknock: {e}" + (" If you ran this by hand on the server's machine, give it the server's settings: "
+                                  "oneknock --env-file /etc/oneknock.env ..." if type(e).__name__ == "WrongPepper" else ""),
+              file=sys.stderr)
+        return 1
+    except Exception as e:      # noqa: BLE001  a refusal from the accounts (too many, not allowed) is not a crash
+        if type(e).__name__ != "Refused":
+            raise
         print(f"oneknock: {e}", file=sys.stderr)
         return 1
     return 1

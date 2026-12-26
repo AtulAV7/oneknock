@@ -236,6 +236,9 @@
         if (h.mail === "failing" && !$("f-code").hidden) {
           $("sent").replaceChildren("A code was asked for ", el("b", { text: email }), ".");
           say($("signin-msg"), "The email with your code could not be sent just now. Try again in a few minutes. If it keeps happening, tell whoever runs this server.");
+        } else if (h.signups === "paused" && !$("f-code").hidden) {
+          // said to everybody alike, so it gives nothing away about this address
+          say($("signin-msg"), "A great many new sign-ups were asked for in the last hour, so new ones are paused for now. If you already have an account, your code is on its way. If you are new, try again in an hour.");
         }
       } catch { /* the next action will say the server can't be reached */ }
     }, 2500);

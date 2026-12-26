@@ -53,13 +53,18 @@ On an Ubuntu VM, as root, with this repository's `src/` and `deploy/` copied to 
 ```
 useradd --system --shell /usr/sbin/nologin oneknock
 install -d -o oneknock -g oneknock -m 700 /var/lib/oneknock
-sudo -u oneknock PYTHONPATH=/opt/oneknock/src python3 -m oneknock.cli user add you@example.com --accounts /var/lib/oneknock
+alias oneknock='PYTHONPATH=/opt/oneknock/src python3 -m oneknock.cli --env-file /etc/oneknock.env'
+oneknock user add you@example.com --accounts /var/lib/oneknock
 cp /opt/oneknock/deploy/oneknock*.{service,timer} /etc/systemd/system/ && systemctl daemon-reload
 systemctl enable --now oneknock.service oneknock-backup.timer
 ```
 
-- Always run `user` and `project` as the `oneknock` user: files created by root would lock the server out of its
-  database.
+- Run the upkeep commands (`user`, `project`, `scrub`) as root with `--env-file /etc/oneknock.env`, as the alias above
+  does. They then have the server's settings, the pepper above all, and carry on as the owner of the data folder, so
+  the files they make are the server's own. Run without the settings, a command is refused once the server has
+  started, because its pepper would not be the server's.
+- At the top of the main Caddyfile, cut slow senders off before they reach the server:
+  `{ servers { timeouts { read_header 10s` / `read_body 2m } } }`. The server has deadlines of its own as well.
 - The first person signs in, creates a project and adds the others on the dashboard.
 - The proxy must pass the original `Host` header and add the visitor's address to `X-Forwarded-For`. Caddy does both.
 - Serve it under one host name, and redirect any other to it (`www.` to the bare name, say). The sign-in cookie
@@ -84,13 +89,13 @@ data folder needs converting: each database brings itself up to date when it is 
 
 ## Looking after it
 
-All of these run on the server's machine, as the `oneknock` user, with the same settings the server has (the pepper
-above all). `oneknock` here is `PYTHONPATH=/opt/oneknock/src python3 -m oneknock.cli`.
+All of these run on the server's machine, as root, with the server's settings: `oneknock` here is the alias from
+the install steps, `PYTHONPATH=/opt/oneknock/src python3 -m oneknock.cli --env-file /etc/oneknock.env`.
 
 | Command | Does |
 |---|---|
 | `oneknock user add EMAIL --accounts DIR` | Lets an address sign in. `user list` shows who can |
-| `oneknock user code EMAIL --accounts DIR` | Prints a sign-in code, for when an email doesn't arrive. It works in any browser, once, for ten minutes |
+| `oneknock user code EMAIL --accounts DIR` | Prints a sign-in code, for when an email doesn't arrive or somebody else has used up the address's codes for the hour. Twelve digits, good in any browser, once, for ten minutes |
 | `oneknock user remove EMAIL --accounts DIR` | Says what it would erase: the person and the projects they own. Add `--yes` to do it |
 | `oneknock project list --accounts DIR` | Every project: its id, how many people are in it, its owner and name |
 | `oneknock project owner ID EMAIL --accounts DIR` | Gives a project to an address, when its owner can no longer sign in. The old owner stays in it as a member |
@@ -162,14 +167,18 @@ it refuses requests that arrive through a proxy.
 
 ## What it is sized for
 
-- One process. Up to 512 connections at a time; past that a connection is told the server is busy. Two imports or
-  exports at once; a third is asked to try again in a minute.
-- A request has 20 seconds to arrive once it has begun, and a connection that goes quiet is dropped.
+- One process. Up to 512 connections at a time (fewer if the system allows it few open files); past that a
+  connection is told the server is busy. One visitor has at most 64 requests in hand at once.
+- A request has 20 seconds to arrive once it has begun, plus time for its size, however steadily it arrives. Its
+  headers are at most 32 KiB. An answer nobody reads is given up on in the same way.
 - A request is at most 2 MiB (an import of 5000 rows; the command line sends a longer file in parts) and everything
-  else at most 64 KiB.
+  else at most 64 KiB. Two imports or exports are worked on at once, eight may be arriving, and each person has one
+  at a time. An export is written to disk and sent in pieces, so its size is not held in memory.
 - Sign-in: five codes an hour to one address, thirty from one network, thirty wrong codes an hour from one network,
-  and `ONEKNOCK_SIGNUPS_PER_HOUR` codes an hour to addresses that are new. Somebody who knows a person's address can
-  use up that person's five codes for an hour; `oneknock user code` gets them in meanwhile.
+  and `ONEKNOCK_SIGNUPS_PER_HOUR` codes an hour to addresses that are new; past that, new sign-ups are paused and the
+  sign-in page says so. A browser that has signed in before has five codes an hour of its own, so a stranger asking
+  for somebody's codes can't keep them out of the browser they always use. On a new device they can be held up for
+  an hour; `oneknock user code` gets them in meanwhile.
 
 ## Before real contacts go in
 

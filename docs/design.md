@@ -83,7 +83,10 @@ A server started with `--accounts DIR` adds people and projects around the regis
 - **Sign-in** is an eight-digit code sent by email: ten minutes, one use, five tries, five codes an hour per address.
   A code belongs to the browser that asked for it (a ten-minute cookie marks it), so somebody who only knows an
   address can neither use up the tries of a code its owner is waiting for nor replace it. A visitor gets 30 wrong
-  codes an hour. A code printed on the server with `oneknock user code` works in any browser.
+  codes an hour. A browser that has signed in keeps a mark for that address (a keyed hash, for about a year) and
+  with it an allowance of codes of its own, which a stranger asking for the same address can't use up. A code
+  printed on the server with `oneknock user code` has twelve digits, works in any browser, and is not used up by
+  wrong guesses.
   The session is an HttpOnly, SameSite=Strict cookie for 30 days. Codes, sessions and tokens are stored as hashes.
 - **Who may sign in**: by default only an address somebody added. The answer to "send me a code" is the same either way,
   so it doesn't reveal who has an account.
@@ -105,9 +108,9 @@ plans: free is one project of three people, Team is twenty of twenty-five. A ser
 
 **Limits that keep one visitor from spoiling it for the rest**: sign-in codes are capped per address, per network and, for
 new addresses, for the whole server; an identifier longer than 500 characters is ignored; a name shared by more than 50
-records is refused rather than compared; a hosted project stops growing at 100 MB; a request has 20 seconds to arrive
-and a quiet connection is dropped; at most 512 connections are open and two imports run at once. "Do not contact" is
-always recorded.
+records is refused rather than compared; a hosted project stops growing at 100 MB; a request has a time to have
+arrived by, and so has the reading of its answer; headers are capped at 32 KiB; at most 512 connections are open, 64
+requests in hand for one visitor, and two imports worked on at once. "Do not contact" is always recorded.
 
 Not built: taking payments automatically (`oneknock user plan EMAIL team` is run by hand after a payment), renaming a
 project, undoing an import, a list of signed-in devices.

@@ -996,12 +996,14 @@ class Registry(Store):
             return {"people": total, "states": states, "owners": owners, "sent_by_channel": channels,
                     "double_holds": double}
 
-    def export(self) -> list[list]:
+    def export(self):
         """Every record, oldest first, as rows for a spreadsheet: what a project's people can take away with them.
-        It holds what the list holds, so no addresses: labels, masked hints, and who did what when."""
-        head = ["record", "label", "known by", "state", "held by", "channel", "claimed at", "claim ends", "sent at"]
+        It holds what the list holds, so no addresses: labels, masked hints, and who did what when. The rows come
+        one at a time, so a list of any size is never all in memory; read them to the end without dawdling, since
+        the database is held at one moment in time until then."""
+        yield ["record", "label", "known by", "state", "held by", "channel", "claimed at", "claim ends", "sent at"]
         with self._tx(write=False) as c:
-            now, rows = self.clock(), [head]
+            now = self.clock()
             for r in c.execute(
                     "SELECT p.id, p.label, p.dnc, h.owner, h.channel, h.state, h.claimed_at, h.expires_at, h.sent_at, "
                     "(SELECT GROUP_CONCAT(COALESCE(a.hint, a.kind), char(31)) FROM aliases a WHERE a.person_id = p.id "
@@ -1010,10 +1012,9 @@ class Registry(Store):
                 known = " | ".join(dict.fromkeys((r["known"] or "").split("\x1f"))).replace("name_org", "name")
                 state = ("do_not_contact" if r["dnc"] else "free" if r["owner"] is None else "sent"
                          if r["state"] == "sent" else "claimed" if r["expires_at"] > now else "expired")
-                rows.append([r["id"], r["label"] or "", known, state, r["owner"] or "", r["channel"] or "",
-                             _iso(r["claimed_at"]) or "", (_iso(r["expires_at"]) if r["state"] == "claimed" else "") or "",
-                             _iso(r["sent_at"]) or ""])
-            return rows
+                yield [r["id"], r["label"] or "", known, state, r["owner"] or "", r["channel"] or "",
+                       _iso(r["claimed_at"]) or "", (_iso(r["expires_at"]) if r["state"] == "claimed" else "") or "",
+                       _iso(r["sent_at"]) or ""]
 
     def events(self, limit: int = 50, action: str | None = None) -> list[dict]:
         """The latest events, newest first; `action` keeps one kind ("double_hold")."""

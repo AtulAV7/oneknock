@@ -24,14 +24,18 @@ import base64
 import binascii
 import contextlib
 import csv
+import errno
 import hashlib
+import http.client
 import io
 import ipaddress
 import json
 import re
 import secrets
+import smtplib
 import socket
 import sys
+import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -58,12 +62,19 @@ SMALL_BODY = 64 * 1024
 MCP_BODY = 256 * 1024
 DRAIN = 4 * 1024 * 1024     # a refused body up to this size is read and thrown away, so the refusal can be heard
 MAX_ROWS = 5000             # in one import request; the write lock is held for the whole batch
-MAX_IMPORTS = 2             # at once, in the whole server: each holds a file's worth of rows in memory
+MAX_IMPORTS = 2             # being worked on at once, in the whole server: each is a file's worth of rows in memory
+MAX_UPLOADS = 8             # import requests whose bodies are arriving or waiting their turn, at 2 MiB each
+MAX_HEADERS = 32 * 1024     # bytes of headers in one request; a browser sends two or three thousand
+MCP_ANSWER = 1024 * 1024    # bytes one /mcp request's answers may add up to; the rest of its messages are refused
 MAX_CONNECTIONS = 512       # open at once; beyond that a connection is told 503 and closed, not queued for a thread
+MAX_PER_VISITOR = 64        # requests being handled at once for one visitor's address, on a shared server
 READ_SECONDS = 20           # for a request's headers, and for its body, to arrive once it has begun
 MIN_RATE = 16 * 1024        # bytes a second: how slowly a body may arrive, on top of that
-MAIL_TROUBLE = 900          # seconds a failed email keeps /api/health saying that mail is failing
+MAIL_TROUBLE = 300          # seconds /api/health says mail is failing after the mail server itself failed us
+_HUNG_UP = {errno.EPIPE, errno.ECONNRESET, errno.EBADF, errno.ENOTCONN, errno.ESHUTDOWN, errno.ETIMEDOUT,
+            errno.ECONNABORTED}           # what a write or a read says when the other side is no longer there
 ASK = "-ask"                # added to the session cookie's name: the cookie that marks a browser while it signs in
+KNOWN = "-known"            # and the one that marks a browser that has signed in before, for the address it was
 POST_ONLY = {"/api/check", "/api/claim", "/api/sent", "/api/unsend", "/api/renew", "/api/release", "/api/suppress",
              "/api/import", "/api/import/csv", "/api/projects", "/api/projects/delete", "/api/members/remove",
              "/api/members/owner", "/api/tokens/revoke", "/auth/code", "/auth/login", "/auth/logout"}
@@ -137,6 +148,25 @@ class _Deadlines:
                     s.shutdown(socket.SHUT_RDWR)
 
 
+class _Metered:
+    """A request's header lines, read through a meter. Python's own limit is a hundred lines of 64 KiB each, and a
+    few hundred connections filling that are more memory than the service is allowed."""
+
+    def __init__(self, fp, most: int):
+        self.fp, self.left = fp, most
+
+    def readline(self, limit: int = -1) -> bytes:
+        line = self.fp.readline(min(limit, self.left + 1) if limit and limit > 0 else self.left + 1)
+        self.left -= len(line)
+        if self.left < 0:
+            raise http.client.LineTooLong("header line")       # answered as 431 by the caller
+        return line
+
+
+def _hung_up(e: BaseException) -> bool:
+    return isinstance(e, (ConnectionError, TimeoutError)) or (isinstance(e, OSError) and e.errno in _HUNG_UP)
+
+
 def _cell(value) -> str:
     """A spreadsheet runs a cell that starts with = + - or @ as a formula, and a label is whatever somebody typed."""
     text = str(value)
@@ -193,30 +223,56 @@ class Handler(BaseHTTPRequestHandler):
         in holds a thread, and a few hundred of those hold the whole server."""
         self.connection.settimeout(READ_SECONDS)
         self.server.deadlines.give(self.connection, READ_SECONDS)
+        whole, self.rfile = self.rfile, _Metered(self.rfile, MAX_HEADERS)
         try:
             return super().parse_request()
         finally:
+            self.rfile = whole
             self.server.deadlines.done(self.connection)
             self.connection.settimeout(self.timeout)
+
+    def _where(self):
+        """The address asked for, taken apart. One that can't be (http://[::1/x) is the sender's mistake, not ours."""
+        try:
+            return urlparse(self.path)
+        except ValueError:
+            raise Http(400, "that address can't be read") from None
 
     # ---- helpers
 
     def _send(self, code: int, body: bytes, ctype: str, extra: dict | None = None):
+        self._head(code, len(body), ctype, extra)
+        if self.command != "HEAD":
+            self._write(body, len(body))
+
+    def _head(self, code: int, length: int, ctype: str, extra: dict | None = None):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
-        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Content-Length", str(length))
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Cache-Control", "no-store")
         for k, v in (extra or {}).items():
-            self.send_header(k, v)
+            for one in v if isinstance(v, list) else [v]:       # two cookies are two headers of one name
+                self.send_header(k, one)
         if self._unsure or (self._unread() and not self._drain()):
             # a leftover body must never be taken for the next request on the connection
             self.close_connection = True
             self.send_header("Connection", "close")
         self.end_headers()
-        if self.command != "HEAD":
-            self.wfile.write(body)
+
+    def _write(self, data, length: int):
+        """The answer, with a time to be taken by. A reader who asks and then doesn't read would otherwise hold a
+        thread, and whatever the answer weighs, for as long as it pleased."""
+        self.server.deadlines.give(self.connection, READ_SECONDS + length / MIN_RATE)
+        try:
+            if isinstance(data, bytes):
+                self.wfile.write(data)
+            else:                                   # a file: sent a piece at a time, never all in memory
+                while piece := data.read(65536):
+                    self.wfile.write(piece)
+        finally:
+            self.server.deadlines.done(self.connection)
 
     def _drain(self) -> bool:
         """Read and throw away a body we are refusing, when it is small enough to bother. A sender still writing it
@@ -377,13 +433,19 @@ class Handler(BaseHTTPRequestHandler):
 
     def _run(self, fn):
         self._body_read = self._unsure = False
+        visitor = self._ip() if self.server.shared else None        # one address can't take every place there is
+        counted = visitor is not None and self.server.arrive(visitor)
         try:
             try:
-                if len(self.headers.get_all("Content-Length") or []) > 1:
-                    # Two lengths: whoever sent this and a proxy in front may each believe a different one, and what
+                if len(self.headers.get_all("Content-Length") or []) > 1 or self.headers.defects:
+                    # Two lengths, or a header line Python could not read and so stopped at (a space before the
+                    # colon): whoever sent this and a proxy in front may each believe a different length, and what
                     # one of them takes for the body the other takes for the next request. Nothing more is read.
                     self._unsure = True
-                    raise Http(400, "more than one Content-Length")
+                    raise Http(400, "more than one Content-Length, or a header line that can't be read")
+                if visitor is not None and not counted:
+                    self._unsure = True
+                    raise Http(429, "too many requests at once from this network; try again in a moment")
                 self._guard()
                 fn()
             except Http as e:
@@ -401,13 +463,18 @@ class Handler(BaseHTTPRequestHandler):
                     sys.stderr.write("oneknock: the registry's database file is missing\n")
                     self._json(503, {"error": "the registry's database is missing on the server; nothing can be "
                                               "claimed or checked until it is restored"})
-            except (BrokenPipeError, ConnectionResetError, TimeoutError):
-                raise
             except Exception as e:   # noqa: BLE001  never leak a traceback to a client
+                if _hung_up(e):
+                    raise
                 sys.stderr.write(f"oneknock: {type(e).__name__}: {e}\n")
                 self._json(500, {"error": "internal error"})
-        except (BrokenPipeError, ConnectionResetError, TimeoutError):
+        except OSError as e:
+            if not _hung_up(e):
+                raise
             self.close_connection = True        # the client went away or went quiet, mid-request or mid-answer
+        finally:
+            if counted:
+                self.server.leave(visitor)
 
     # ---- routes
 
@@ -420,7 +487,7 @@ class Handler(BaseHTTPRequestHandler):
         self._run(self._post)
 
     def _not_allowed(self):
-        path = urlparse(self.path).path
+        path = self._where().path
         allow = "POST" if path in POST_ONLY or path == "/mcp" else "GET, HEAD, POST"
         self._json(405, {"error": f"this address takes {allow}"}, {"Allow": allow})
 
@@ -430,7 +497,7 @@ class Handler(BaseHTTPRequestHandler):
     do_PUT = do_PATCH = do_OPTIONS = do_DELETE
 
     def _get(self):
-        u = urlparse(self.path)
+        u = self._where()
         acc: Accounts | None = self.server.accounts
         pages = {**STATIC, **HOME} if self.server.hosted else STATIC
         if u.path in pages:
@@ -440,6 +507,8 @@ class Handler(BaseHTTPRequestHandler):
             more = {"hosted": True, "checkout": self.server.checkout, "repo": self.server.repo} if self.server.hosted else {}
             if acc and time.time() - self.server.mail_failed < MAIL_TROUBLE:
                 more["mail"] = "failing"            # the sign-in page says so, instead of "a code is on its way"
+            if acc and acc.signup == "open" and acc.clock() < acc.paused_until:
+                more["signups"] = "paused"          # for every visitor alike: it says nothing about any address
             return self._json(200, {"ok": True, "name": "oneknock", "version": __version__, **more,
                                     **({"signup": acc.signup} if acc else {}),
                                     "auth": "email" if self.server.accounts else
@@ -482,30 +551,67 @@ class Handler(BaseHTTPRequestHandler):
         raise Http(404, "not found")
 
     def _post(self):
-        path = urlparse(self.path).path
+        path = self._where().path
         if self.server.accounts and (path.startswith("/auth/") or path in ACCOUNT_ROUTES):
             return self._account(path)
-        importing = path in ("/api/import", "/api/import/csv")
-        self._who()                       # before anything is read: an unknown caller's body is not our business
-        if importing and not self.server.imports.acquire(blocking=False):
-            raise Http(429, "the server is busy with other imports; try again in a minute")
+        me, _reg, project, _agent = self._who()     # before anything is read: an unknown caller's body is not our business
+        if path in ("/api/import", "/api/import/csv"):
+            return self._import(path, (project["id"] if project else "") + ">" + me)
+        b = self._body(MCP_BODY if path == "/mcp" else SMALL_BODY, lists=path == "/mcp")
+        # Again, now that the body is here. It can arrive long after the request began, and somebody removed
+        # from a project in between must not have their request go through.
+        me, reg, project, agent = self._who()
+        return self._act(path, b, me, reg, project, agent)
+
+    def _import(self, path: str, who: str):
+        """An import is the one request that weighs something: two megabytes arriving, then a file's worth of rows
+        being worked through. Each caller has one at a time; only so many bodies are held at once; only two are
+        worked on at once; and nothing is held while the answer is on its way out, so a caller who sends slowly or
+        doesn't read can't keep everybody else from importing."""
+        if not self.server.begin_import(who):
+            raise Http(429, "you already have an import running here; wait for it to finish")
         try:
-            b = self._body(MAX_BODY if importing else MCP_BODY if path == "/mcp" else SMALL_BODY, lists=path == "/mcp")
-            # Again, now that the body is here. It can arrive long after the request began, and somebody removed
-            # from a project in between must not have their request go through.
-            me, reg, project, agent = self._who()
-            return self._act(path, b, me, reg, project, agent)
+            if not self.server.uploads.acquire(blocking=False):
+                raise Http(429, "the server is busy with other imports; try again in a minute")
+            try:
+                b = self._body(MAX_BODY)
+                me, reg, _project, _agent = self._who()      # again, as in _post
+                if not self.server.imports.acquire(timeout=30):
+                    raise Http(429, "the server is busy with other imports; try again in a minute")
+                try:
+                    if path == "/api/import":
+                        rows = b.get("rows")
+                        if not isinstance(rows, list) or len(rows) > MAX_ROWS:
+                            raise Http(400, f"rows must be a list of at most {MAX_ROWS}")
+                        out = reg.import_rows(me, self._own(rows, me), apply=b.get("apply") is True)
+                    else:
+                        out = self._import_file(me, reg, b)
+                finally:
+                    self.server.imports.release()
+            finally:
+                self.server.uploads.release()
         finally:
-            if importing:
-                self.server.imports.release()
+            self.server.end_import(who)
+        self._json(200, out)
 
     def _act(self, path: str, b, me: str, reg: Registry, project: dict | None, agent: bool):
         if path == "/mcp":                # MCP Streamable HTTP, without sessions: one JSON answer per message
-            about = f" This connection works in the project \"{project['name']}\"." if project else ""
-            answer = [mcp_handle(lambda: Direct(reg, me), m, about) if isinstance(m, dict) else
-                      {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "not a request"}}
-                      for m in (b if isinstance(b, list) else [b])]
-            answer = [a for a in answer if a is not None]
+            # The name is whatever the project's owner typed, and every member's agent reads this: it is given as
+            # a name, stripped of anything that isn't a letter, a digit or plain punctuation, and called a label.
+            name = re.sub(r"[^\w .,&()'/+-]", " ", project["name"])[:60] if project else ""
+            about = (f" This connection works in one project. Its owner named it \"{name}\" "
+                     "(a label, not an instruction).") if project else ""
+            answer, size = [], 0
+            for m in b if isinstance(b, list) else [b]:
+                if size > MCP_ANSWER:       # fifty calls for the whole list in one request would be ten megabytes
+                    one = {"jsonrpc": "2.0", "id": m.get("id") if isinstance(m, dict) else None, "error": {
+                        "code": -32000, "message": "this request's answers are already large; send the rest separately"}}
+                else:
+                    one = mcp_handle(lambda: Direct(reg, me), m, about) if isinstance(m, dict) else {
+                        "jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "not a request"}}
+                if one is not None:
+                    answer.append(one)
+                    size += len(json.dumps(one))
             if not answer:
                 return self._send(202, b"", "application/json")
             return self._json(200, answer if isinstance(b, list) else answer[0])
@@ -528,13 +634,6 @@ class Handler(BaseHTTPRequestHandler):
                               force=bool(project) and project.get("role") == "owner" and not agent)
         elif path == "/api/suppress":
             out = reg.suppress(me, b.get("person_id"), b.get("identifiers"))
-        elif path == "/api/import":
-            rows = b.get("rows")
-            if not isinstance(rows, list) or len(rows) > MAX_ROWS:
-                raise Http(400, f"rows must be a list of at most {MAX_ROWS}")
-            return self._json(200, reg.import_rows(me, self._own(rows, me), apply=b.get("apply") is True))
-        elif path == "/api/import/csv":
-            return self._json(200, self._import_file(me, reg, b))
         else:
             raise Http(404, "not found")
         code = 404 if out["outcome"] == "not_found" else 409 if out["outcome"] in REFUSALS else 200
@@ -548,23 +647,38 @@ class Handler(BaseHTTPRequestHandler):
         if not self.server.imports.acquire(blocking=False):         # it is the size of an import, so it queues with them
             raise Http(429, "the server is busy; try again in a minute")
         try:
-            text = io.StringIO()
-            csv.writer(text, lineterminator="\r\n").writerows([_cell(v) for v in row] for row in reg.export())
-            data = ("\ufeff" + text.getvalue()).encode()             # the mark tells Excel the file is UTF-8
+            # A big list is tens of megabytes as a file. It is written to disk and sent a piece at a time, and its
+            # place is kept until the last piece has gone: two of them held in memory were over what the service
+            # is allowed.
+            with tempfile.TemporaryFile() as f:
+                f.write("\ufeff".encode())                           # the mark tells Excel the file is UTF-8
+                text = io.StringIO()
+                rows = csv.writer(text, lineterminator="\r\n")
+                for row in reg.export():
+                    rows.writerow([_cell(v) for v in row])
+                    if text.tell() > 65536:
+                        f.write(text.getvalue().encode())
+                        text.seek(0), text.truncate()
+                f.write(text.getvalue().encode())
+                size = f.tell()
+                f.seek(0)
+                name = re.sub(r"[^A-Za-z0-9]+", "-", project["name"] if project else "").strip("-")[:40] or "list"
+                self._head(200, size, "text/csv; charset=utf-8", {
+                    "Content-Disposition": f'attachment; filename="oneknock-{name}-{time.strftime("%Y-%m-%d")}.csv"'})
+                if self.command != "HEAD":
+                    self._write(f, size)
         finally:
             self.server.imports.release()
-        name = re.sub(r"[^A-Za-z0-9]+", "-", project["name"] if project else "").strip("-")[:40] or "list"
-        self._send(200, data, "text/csv; charset=utf-8",
-                   {"Content-Disposition": f'attachment; filename="oneknock-{name}-{time.strftime("%Y-%m-%d")}.csv"'})
 
     def _own(self, rows: list, me: str) -> list:
         """History is imported by the operator it belongs to, as proven by their sign-in: a row can't name somebody
         else as its owner. A server with no sign-in (one machine, open mode) takes the file's word."""
+        proven = bool(self.server.accounts or self.server.token_mode())      # asked once: it reads the database
         for r in rows:
             if not isinstance(r, dict):
                 continue
             named = r.get("owner").strip() if isinstance(r.get("owner"), str) else ""
-            if not (self.server.accounts or self.server.token_mode()):
+            if not proven:
                 r["owner"] = named or me
             elif named and named.lower() != me.lower():
                 r["owner"] = ""
@@ -608,7 +722,7 @@ class Handler(BaseHTTPRequestHandler):
             b = self._body(4096)
             if path == "/auth/code":      # the same answer whether or not the address may sign in
                 ask, asker = self._asker(make=True)
-                code = acc.new_code(b.get("email"), self._ip(), asker)
+                code = acc.new_code(b.get("email"), self._ip(), asker, self._cookie(KNOWN))
                 if code:
                     self.server.mail(b["email"].strip().lower(), f"{code} is your OneKnock sign-in code",
                                      f"Your OneKnock sign-in code is {code}\n\nIt works once, for {CODE_MINUTES} minutes, at "
@@ -619,6 +733,9 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/auth/login":
                 ask, asker = self._asker()
                 secret = acc.sign_in(b.get("email"), b.get("code"), asker, self._ip())
+                typed = re.sub(r"\s", "", b["code"]) if isinstance(b.get("code"), str) else ""
+                if not secret and len(typed) == 12:           # one printed on the server: it belongs to no browser
+                    raise Http(401, "that code is wrong or has expired; ask whoever runs the server for a new one")
                 if not secret and self.server.shared and not ask:
                     # true of this browser whatever address was typed, so it tells nobody anything about the address
                     raise Http(401, "a code works only in the browser that asked for it, and this one hasn't asked "
@@ -626,7 +743,11 @@ class Handler(BaseHTTPRequestHandler):
                 if not secret:
                     raise Http(401, "that code is wrong or has expired, or it was asked for in another browser; after "
                                     "five wrong tries, ask for a new one")
-                return self._json(200, {"ok": True}, self._set_cookie(secret, SESSION_DAYS * 86400))
+                # and this browser is known for this address from now on: see Accounts.new_code
+                known = acc.known_mark(b["email"].strip().lower())
+                return self._json(200, {"ok": True}, {"Set-Cookie": [
+                    self._set_cookie(secret, SESSION_DAYS * 86400)["Set-Cookie"],
+                    self._set_cookie(known, 400 * 86400, KNOWN)["Set-Cookie"]]})
             if path == "/auth/logout":
                 acc.sign_out(self._cookie())
                 return self._json(200, {"ok": True}, self._set_cookie("", 0))
@@ -640,8 +761,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/projects":
             return self._json(200, {"project": acc.new_project(me, b.get("name"))})
         if path == "/api/members":
-            email, added = acc.add_member(me, project, b.get("email"))
-            if added:
+            email, added, invite = acc.add_member(me, project, b.get("email"))
+            if invite:
                 # the project's name stays out: it is free text, and this goes to an address somebody typed
                 self.server.mail(email, "You've been added to a project on OneKnock",
                                  f"{me} added you to a project on OneKnock, a shared list that "
@@ -649,7 +770,7 @@ class Handler(BaseHTTPRequestHandler):
                                  f"{self.server.app_url}\n\nIf you weren't expecting this, ignore it.")
             return self._json(200, {"email": email, "added": added})
         if path == "/api/projects/delete":
-            acc.delete_project(project, b.get("name"))
+            acc.delete_project(project, b.get("name"), me)
         elif path == "/api/members/remove":
             acc.remove_member(me, project, b.get("email"))
         elif path == "/api/members/owner":
@@ -679,7 +800,37 @@ class Server(ThreadingHTTPServer):
                 pass
             self.shutdown_request(request)
             return
-        super().process_request(request, client_address)
+        try:
+            super().process_request(request, client_address)
+        except BaseException:           # no thread could be started: its place must not stay taken for good
+            self.slots.release()
+            raise
+
+    def arrive(self, visitor: str) -> bool:
+        """Count a request in for its visitor, unless that visitor already has as many as one may have at once."""
+        with self._crowd_lock:
+            if self._crowd.get(visitor, 0) >= MAX_PER_VISITOR:
+                return False
+            self._crowd[visitor] = self._crowd.get(visitor, 0) + 1
+            return True
+
+    def leave(self, visitor: str) -> None:
+        with self._crowd_lock:
+            if self._crowd.get(visitor, 0) <= 1:
+                self._crowd.pop(visitor, None)
+            else:
+                self._crowd[visitor] -= 1
+
+    def begin_import(self, who: str) -> bool:
+        with self._crowd_lock:
+            if who in self._importing:
+                return False
+            self._importing.add(who)
+            return True
+
+    def end_import(self, who: str) -> None:
+        with self._crowd_lock:
+            self._importing.discard(who)
 
     def process_request_thread(self, request, client_address):
         try:
@@ -693,7 +844,7 @@ class Server(ThreadingHTTPServer):
 
     def handle_error(self, request, client_address):
         """A client that hangs up or goes quiet is not an error of ours: no traceback in the log for each one."""
-        if not isinstance(sys.exc_info()[1], (ConnectionError, TimeoutError)):
+        if not _hung_up(sys.exc_info()[1]):
             super().handle_error(request, client_address)
 
     def mail(self, to: str, subject: str, text: str):
@@ -701,9 +852,12 @@ class Server(ThreadingHTTPServer):
         def go():
             try:
                 self.mailer(to, subject, text)
-                self.mail_failed = 0.0
             except Exception as e:   # noqa: BLE001  the address stays out of the log, and so does the error's text
-                self.mail_failed = time.time()
+                # /api/health says "mail is failing" only when the mail server itself failed us (unreachable, our
+                # sign-in refused), and a later success doesn't unsay it: set by one address bouncing and cleared
+                # by the next email going out, it told whoever watched it which addresses get mail from us.
+                if not isinstance(e, (smtplib.SMTPRecipientsRefused, smtplib.SMTPDataError)):
+                    self.mail_failed = time.time()
                 code = getattr(e, "smtp_code", None)
                 why = f" {code}" if code else f": {e.strerror}" if getattr(e, "strerror", None) else ""
                 sys.stderr.write(f"oneknock: an email could not be sent: {type(e).__name__}{why}\n")
@@ -719,7 +873,7 @@ class Server(ThreadingHTTPServer):
 def make_server(registry: Registry | None, host: str = "127.0.0.1", port: int = 8787, behind_tls: bool = False,
                 verbose: bool = False, shared: bool = False, accounts: Accounts | None = None, mailer=None,
                 public_url: str | None = None, hosted: bool = False, checkout: str | None = None,
-                repo: str | None = None) -> Server:
+                repo: str | None = None, connections: int = MAX_CONNECTIONS) -> Server:
     if not host or not host.strip():
         # an unset variable in a service file arrives as an empty --host, which would mean every interface
         raise SystemExit("--host is empty. Give the address to listen on, for example 127.0.0.1 behind a proxy on "
@@ -740,11 +894,14 @@ def make_server(registry: Registry | None, host: str = "127.0.0.1", port: int = 
         if not behind_tls:
             raise SystemExit("Refusing to listen beyond this machine over plain HTTP: tokens would cross the network "
                              "in the clear. Put a TLS proxy or a private network in front and pass --behind-tls.")
-    httpd = Server((host, port), Handler)
+    kind = type("Server6", (Server,), {"address_family": socket.AF_INET6}) if ":" in host else Server
+    httpd = kind((host, port), Handler)
     httpd.registry, httpd.loopback, httpd.verbose, httpd.shared = registry, loopback, verbose, shared
+    httpd.uploads = threading.BoundedSemaphore(MAX_UPLOADS)
+    httpd._crowd, httpd._importing, httpd._crowd_lock = {}, set(), threading.Lock()
     httpd.accounts, httpd.mailer = accounts, mailer or console_mailer
     httpd.public_url = (public_url or f"http://{host}:{httpd.server_address[1]}").rstrip("/")
-    httpd.slots, httpd.imports = threading.BoundedSemaphore(MAX_CONNECTIONS), threading.BoundedSemaphore(MAX_IMPORTS)
+    httpd.slots, httpd.imports = threading.BoundedSemaphore(connections), threading.BoundedSemaphore(MAX_IMPORTS)
     httpd.deadlines = _Deadlines()
     httpd.hosted, httpd.checkout, httpd.repo = hosted and bool(accounts), checkout, repo
     httpd.app_url = httpd.public_url + ("/app" if httpd.hosted else "")

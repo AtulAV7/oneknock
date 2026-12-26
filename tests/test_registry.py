@@ -676,7 +676,7 @@ def test_the_export_holds_what_the_list_holds_and_no_address(reg, clock):
     reg.claim("alice", {"email": "free@example.org"}, "email")
     reg.release("alice", 4)
     clock.forward(2)
-    rows = reg.export()
+    rows = list(reg.export())
     assert rows[0] == ["record", "label", "known by", "state", "held by", "channel", "claimed at", "claim ends", "sent at"]
     by = {r[0]: r for r in rows[1:]}
     assert [by[n][3] for n in (1, 2, 3, 4)] == ["sent", "expired", "do_not_contact", "free"]
@@ -684,7 +684,7 @@ def test_the_export_holds_what_the_list_holds_and_no_address(reg, clock):
     assert "a•••@example.org" in by[1][2] and "asha.rao" not in str(rows) and "stop@example.org" not in str(rows)
     assert by[3][1] == "" and by[2][7] != "" and by[1][7] == ""
     reg.sent("alice", 1, {"email": "a.second@example.org"})                # a second address, masked like the first
-    assert reg.export()[1][2].split(" | ").count("a•••@example.org") == 1 and "in/" in reg.export()[1][2]
+    assert list(reg.export())[1][2].split(" | ").count("a•••@example.org") == 1 and "in/" in list(reg.export())[1][2]
     assert len(rows) == 5 == reg.stats()["people"] + 1
 
 

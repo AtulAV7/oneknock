@@ -193,12 +193,18 @@ def main() -> int:
         except ValueError:
             reply = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse error"}}
         else:
-            try:
-                reply = handle(Client, msg) if isinstance(msg, dict) else None
-            except Exception as e:   # noqa: BLE001  one odd message must not end the session
-                sys.stderr.write(f"oneknock: {type(e).__name__}: {e}\n")
-                reply = {"jsonrpc": "2.0", "id": msg.get("id") if isinstance(msg, dict) else None,
-                         "error": {"code": -32603, "message": "internal error"}}
+            def one(m):
+                if not isinstance(m, dict):
+                    return {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "not a request"}}
+                try:
+                    return handle(Client, m)
+                except Exception as e:   # noqa: BLE001  one odd message must not end the session
+                    sys.stderr.write(f"oneknock: {type(e).__name__}: {e}\n")
+                    return {"jsonrpc": "2.0", "id": m.get("id"), "error": {"code": -32603, "message": "internal error"}}
+            if isinstance(msg, list):       # several messages on one line: each is answered, in one list
+                reply = [r for r in map(one, msg[:50]) if r is not None] or None
+            else:
+                reply = one(msg) if isinstance(msg, dict) else None
         if reply is not None:
             sys.stdout.write(json.dumps(reply) + "\n")
             sys.stdout.flush()

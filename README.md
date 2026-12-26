@@ -129,7 +129,8 @@ Or use **Import a CSV** on the dashboard. Either way you see what would happen f
 - Importing the same file twice changes nothing. A person somebody else already contacted is reported as a conflict
   and left alone. Ambiguous identities are listed for review; nothing is merged.
 - `oneknock export --out list.csv` writes the list back out: labels, masked hints and who did what, never addresses,
-  because the registry doesn't keep them.
+  because the registry doesn't keep them. On a server with sign-in the command line works with an agent's token,
+  which can't take the whole list: use **Download the whole list as a CSV** on the dashboard there.
 
 ## Limits
 
