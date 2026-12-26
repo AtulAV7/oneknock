@@ -347,7 +347,9 @@ def test_the_list_and_the_totals_filtered_in_sql_say_what_the_records_say(reg, c
     count = lambda s: sum(1 for p in everyone if p["state"] == s)      # noqa: E731
     assert st["people"] == len(everyone)
     assert st["states"] == {"claimed": count("claimed"), "sent": count("sent"),
-                            "do_not_contact": count("do_not_contact"), "free": count("free") + count("expired")}
+                            "do_not_contact": count("do_not_contact"), "free": count("free"),
+                            "expired": count("expired")}          # each total is what its tab in the list shows
+    assert sum(st["states"].values()) == st["people"]
     for name, n in st["owners"].items():
         mine = [p for p in everyone if p["owner"] == name]
         assert n == {"claimed": sum(p["state"] == "claimed" for p in mine), "sent": sum(p["state"] == "sent" for p in mine)}

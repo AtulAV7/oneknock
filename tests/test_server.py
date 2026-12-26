@@ -484,3 +484,19 @@ def test_small_things_about_addresses_and_methods(served):
                          {**h, "Content-Type": "application/json"})
     answers = json.loads(data)
     assert code == 200 and [a.get("id") for a in answers] == [1, 2, None] and answers[2]["error"]["code"] == -32600
+
+
+def test_the_dashboard_import_says_how_each_status_was_read_and_takes_the_files_own_word_for_sent(served):
+    base, reg = served
+    text = ("Email,Stage\na@example.org,Replied\nb@example.org,Nurture\nc@example.org,nurture\nd@example.org,Queued\n"
+            "e@example.org,Unsubscribed\n")
+    code, out = _csv(base, text)
+    assert code == 200 and out["summary"] == {"imported": 1, "do_not_contact": 1}
+    assert out["statuses"] == [{"status": "Replied", "read": "sent", "rows": 1},
+                               {"status": "Nurture", "read": "left out", "rows": 2},
+                               {"status": "Queued", "read": "left out", "rows": 1},
+                               {"status": "Unsubscribed", "read": "do not contact", "rows": 1}]
+    code, out = _csv(base, text, sent=["Nurture", 7, None], apply=True)
+    assert code == 200 and out["summary"] == {"imported": 3, "do_not_contact": 1}
+    assert reg.stats()["states"] == {"claimed": 0, "sent": 3, "do_not_contact": 1, "free": 0, "expired": 0}
+    assert _csv(base, text, sent="Nurture")[1]["summary"] == {"unchanged": 1, "do_not_contact": 1}      # not a list: ignored

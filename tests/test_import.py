@@ -271,7 +271,7 @@ def test_an_opt_out_in_the_file_becomes_do_not_contact(reg):
     for who in ("asha.rao", "ben.okoro", "chen.wei"):
         assert reg.check({"email": f"{who}@example.org"}, viewer="bob")["verdict"] == "do_not_contact"
         assert reg.claim("bob", {"email": f"{who}@example.org"}, "email")["outcome"] == "do_not_contact"
-    assert reg.stats()["states"] == {"claimed": 0, "sent": 0, "do_not_contact": 3, "free": 0}
+    assert reg.stats()["states"] == {"claimed": 0, "sent": 0, "do_not_contact": 3, "free": 0, "expired": 0}
     assert all(p["label"] is None for p in reg.people())
 
 
@@ -336,3 +336,117 @@ def test_an_import_that_left_rows_out_does_not_end_as_a_success(served, tmp_path
     assert "imported        1" in said and "1 row(s) were left out and need a look" in said
     assert reg.stats()["states"]["sent"] == 1               # the good row is in; the status is about the other one
     assert cli.main(["--json", *args]) == 1
+
+
+# ---- files as other tools really write them
+
+def _parse(text, **kw):
+    from oneknock.importer import parse_csv
+    tally = {}
+    rows, skipped = parse_csv(text.encode(), tally=tally, **kw)
+    return rows, skipped, tally
+
+
+def test_an_export_that_starts_with_notes_is_read_from_the_line_that_names_the_columns(reg):
+    """LinkedIn's list of connections: three lines of notes, then First Name, Last Name, URL, Email Address,
+    Company, Position, Connected On. None of URL, Email Address and Connected On used to be recognised, so every
+    row went in by name alone and the dates were lost."""
+    rows, skipped = read_csv(str(FX / "linkedin_connections.csv"), "linkedin", "alice", True)
+    assert skipped == [] and [r["line"] for r in rows] == [5, 6, 8]            # as a spreadsheet numbers them
+    first = rows[0]
+    assert first["identifiers"] == {"email": "asha.rao@example.org", "x": "", "name": "Asha Rao", "org": "Example Health",
+                                    "linkedin": "https://www.linkedin.com/in/asha-rao-example"}
+    assert [r["sent_at"] for r in rows] == ["2026-12-21", "2026-11-03", "2026-10-15"]
+    assert rows[2]["identifiers"]["org"] == "Example Labs, Inc." and rows[2]["label"] == "Gita Menon, Example Labs, Inc."
+    for r in rows:
+        r.pop("line")
+    assert reg.import_rows("alice", rows, apply=True)["summary"] == {"imported": 3}
+    assert reg.claim("bob", {"linkedin": "linkedin.com/in/emeka-obi-example"}, "email")["outcome"] == "taken"
+    # the same with semicolons, as Excel saves it in much of Europe
+    text = (FX / "linkedin_connections.csv").read_text()
+    again, _, _ = _parse(text.replace('"Example Labs, Inc."', "Example Labs Inc").replace(",", ";"), default_channel="linkedin")
+    assert [r["identifiers"]["linkedin"] for r in again] == [r["identifiers"]["linkedin"] for r in rows]
+
+
+def test_a_file_with_no_line_naming_its_columns_says_so():
+    with pytest.raises(ValueError, match="needs a line that names its columns"):
+        _parse("asha.rao@example.org,Asha Rao\nemeka.obi@example.org,Emeka Obi\n")
+
+
+def test_column_names_other_tools_use_and_two_columns_with_one_name():
+    rows, _, _ = _parse("E-mail Address,Email ID,Company Name,LinkedIn Profile,Twitter Handle,Date Sent,Sent By\n"
+                        "a@example.org,ignored@example.org,Example Co,in/a-example,@a_example,2026-12-01 10:00:00 +0530,Alice\n",
+                        default_channel="email")
+    assert rows[0]["identifiers"] == {"email": "a@example.org", "linkedin": "in/a-example", "x": "@a_example", "name": "",
+                                      "org": "Example Co"}
+    assert rows[0]["sent_at"] == "2026-12-01T10:00:00+05:30" and rows[0]["owner"] == "Alice"
+    # two columns both called Email: the first that has something in it, not silently the last
+    rows, _, _ = _parse("Email,Name,Email\nwork@example.org,Asha,home@example.org\n,Emeka,emeka@example.org\n",
+                        default_channel="email")
+    assert [r["identifiers"]["email"] for r in rows] == ["work@example.org", "emeka@example.org"]
+    # "Email" beats a postal "Address" wherever it stands, and an empty Email cell never falls back to the street
+    rows, _, _ = _parse("Address,Email\n12 Example Street,a@example.org\n14 Example Street,\n", default_channel="email")
+    assert [r["identifiers"]["email"] for r in rows] == ["a@example.org", ""]
+
+
+def test_a_url_column_is_a_profile_only_when_it_says_so():
+    rows, _, _ = _parse("Name,URL\nAsha,https://www.linkedin.com/in/asha-rao-example\nEmeka,https://x.com/emeka_example\n"
+                        "Gita,https://twitter.com/gita_example\nHari,https://example.org/about-us\n", default_channel="other")
+    got = [(r["identifiers"]["linkedin"], r["identifiers"]["x"]) for r in rows]
+    assert got == [("https://www.linkedin.com/in/asha-rao-example", ""), ("", "https://x.com/emeka_example"),
+                   ("", "https://twitter.com/gita_example"), ("", "")]                   # a company's site is nobody
+    rows, _, _ = _parse("Name,Profile\nEmeka,https://x.com/emeka_example\nAsha,in/asha-rao-example\n", default_channel="x")
+    assert [(r["identifiers"]["linkedin"], r["identifiers"]["x"]) for r in rows] == [
+        ("", "https://x.com/emeka_example"), ("in/asha-rao-example", "")]
+
+
+def test_a_column_of_yes_and_no_is_read_as_that_and_never_as_everybody_contacted(reg):
+    """A "Sent?" column was taken for a date column. "No" is not a date, so every row was imported as contacted
+    today, the ones that said No included, and each of those people was then blocked for the whole team."""
+    rows, skipped, _ = _parse("Email,Sent?\na@example.org,Yes\nb@example.org,No\nc@example.org,\nd@example.org,y\n"
+                              "e@example.org,TRUE\nf@example.org,0\n", default_channel="email", default_owner="alice")
+    assert [r["identifiers"]["email"] for r in rows] == ["a@example.org", "d@example.org", "e@example.org"]
+    assert [s["line"] for s in skipped] == [3, 4, 7] and "says no" in skipped[0]["reason"] and "is empty" in skipped[1]["reason"]
+    assert all(r["sent_at"] is None and "warnings" not in r for r in rows)
+    # beside a status column: no wins, yes fills an empty status, and a status that says queued still wins
+    rows, skipped, _ = _parse("Email,Contacted,Status\na@example.org,yes,\nb@example.org,no,Sent\nc@example.org,,Replied\n"
+                              "d@example.org,yes,Queued\ne@example.org,,\nf@example.org,yes,Unsubscribed\n",
+                              default_channel="email")
+    assert [(r["identifiers"]["email"], r.get("stop", False)) for r in rows] == [
+        ("a@example.org", False), ("c@example.org", False), ("f@example.org", True)]
+    assert [s["line"] for s in skipped] == [3, 5, 6]
+    # a column of real dates is still a column of dates
+    rows, _, _ = _parse("Email,Sent\na@example.org,2026-12-01\nb@example.org,\n", default_channel="email")
+    assert [r["sent_at"] for r in rows] == ["2026-12-01", None]
+
+
+def test_the_words_a_status_is_read_by_and_the_count_of_how_each_was_read():
+    statuses = ["Sent", "Yes", "Y", "Completed", "Accepted", "Invited", "Reply received", "Meeting booked", "Finished",
+                "Got a reply", "In conversation", "No", "Not invited", "Not completed", "To be completed", "Incomplete",
+                "Stage 3", "Won't contact", "N", "Opted out"]
+    text = "Email,Status\n" + "".join(f"p{i}@example.org,{s}\n" for i, s in enumerate(statuses)) + "p99@example.org,sent\n"
+    rows, skipped, tally = _parse(text, default_channel="email")
+    read = {k: v[0] for k, v in tally.items()}
+    assert [k for k, v in read.items() if v == "sent"] == statuses[:11]
+    assert [k for k, v in read.items() if v == "left out"] == statuses[11:19] and read["Opted out"] == "do not contact"
+    assert tally["Sent"] == ["sent", 2] and len(rows) == 13 and len(skipped) == 8          # counted whatever the case
+    # the file's own word for "sent", named by the person importing it
+    rows, skipped, tally = _parse(text, default_channel="email", sent_words=["stage 3", " ", "nothing like this"])
+    assert tally["Stage 3"] == ["sent", 1] and len(rows) == 14 and len(skipped) == 7
+
+
+def test_the_command_line_shows_how_statuses_were_read_and_takes_sent_status(served, tmp_path, monkeypatch, capsys):
+    from oneknock import cli
+    base, reg = served
+    f = tmp_path / "stages.csv"
+    f.write_text("Email,Stage\na@example.org,Replied\nb@example.org,Nurture\nc@example.org,Nurture\nd@example.org,Queued\n")
+    monkeypatch.setenv("ONEKNOCK_URL", base)
+    monkeypatch.setenv("ONEKNOCK_OPERATOR", "alice")
+    monkeypatch.delenv("ONEKNOCK_TOKEN", raising=False)
+    args = ["import", str(f), "--channel", "email", "--owner", "alice"]
+    assert cli.main(args) == 0
+    said = capsys.readouterr().out
+    assert "status read as sent: Replied (1)" in said and "status read as left out: Nurture (2), Queued (1)" in said
+    assert "--sent-status" in said
+    assert cli.main([*args, "--sent-status", "nurture, Other", "--apply"]) == 0
+    assert "imported        3" in capsys.readouterr().out and reg.stats()["states"]["sent"] == 3

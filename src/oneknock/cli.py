@@ -307,7 +307,8 @@ def _parts(rows: list[dict]):
 
 def _import(a, client: Client) -> int:
     from .importer import read_csv
-    rows, skipped = read_csv(a.file, a.channel, a.owner, a.name_labels)
+    tally: dict = {}
+    rows, skipped = read_csv(a.file, a.channel, a.owner, a.name_labels, (a.sent_status or "").split(","), tally)
     lines = [r.pop("line") for r in rows]
     notes = {i: list(r.pop("warnings")) for i, r in enumerate(rows) if "warnings" in r}
     out: dict = {"applied": bool(a.apply), "summary": {}, "rows": []}
@@ -323,6 +324,7 @@ def _import(a, client: Client) -> int:
     look = sum(out["summary"].get(k, 0) for k in ("invalid", "review"))       # left out, for a person to settle
     if a.json:
         print(json.dumps({"skipped": skipped, "notes": [{"line": lines[i], "notes": n} for i, n in sorted(notes.items())],
+                          "statuses": [{"status": k, "read": v[0], "rows": v[1]} for k, v in tally.items()],
                           **out}, indent=2))
         return 1 if look else 0
     _out(("APPLIED" if out["applied"] else "PREVIEW (nothing written; add --apply to write)") + f": {a.file}")
@@ -333,6 +335,14 @@ def _import(a, client: Client) -> int:
             _out(f"  {k.replace('_', ' '):15} {out['summary'][k]}")
     if skipped:
         _out(f"  {'not sent, left out':15} {len(skipped)}")
+    if tally:                   # how the file's own words were read, so a wrong reading shows before anything is written
+        for read in ("sent", "do not contact", "left out"):
+            some = sorted(((n, k) for k, (r, n) in tally.items() if r == read), reverse=True)
+            if some:
+                _out(f"  status read as {read}: " + ", ".join(f"{k} ({n})" for n, k in some[:12])
+                     + (f", and {len(some) - 12} more" if len(some) > 12 else ""))
+        if any(r == "left out" for r, _ in tally.values()):
+            _out("  If a status that was left out means the message went out, name it: --sent-status \"Stage 3,Nurture\"")
     if len(parts) > 1 and not out["applied"]:
         _out(f"  (previewed in {len(parts)} parts: a person listed twice in different parts counts as new in both)")
     for r in out["rows"]:
@@ -418,6 +428,8 @@ def main(argv: list[str] | None = None) -> int:
     im.add_argument("--channel", choices=CHANNELS, help="for files with no channel column")
     im.add_argument("--owner", help="for files with no owner column")
     im.add_argument("--apply", action="store_true", help="write it (without this, nothing changes)")
+    im.add_argument("--sent-status", metavar="WORDS",
+                    help="statuses in this file that also mean a message was sent, separated by commas")
     im.add_argument("--name-labels", action="store_true",
                     help="label each person 'Name, Company' from the file, to recognise them in the list")
 

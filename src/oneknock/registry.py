@@ -864,7 +864,7 @@ class Registry(Store):
     def stats(self) -> dict:
         with self._tx(write=False) as c:
             now = self.clock()
-            states = {"claimed": 0, "sent": 0, "do_not_contact": 0, "free": 0}
+            states = {"claimed": 0, "sent": 0, "do_not_contact": 0, "free": 0, "expired": 0}
             owners: dict[str, dict] = {}
             channels: dict[str, int] = {}
             states["do_not_contact"] = c.execute(
@@ -873,15 +873,16 @@ class Registry(Store):
             for r in c.execute(
                     "SELECT h.owner, h.channel, CASE WHEN h.state = 'sent' THEN 'sent' WHEN h.expires_at > ? "
                     "THEN 'claimed' END AS st, COUNT(*) n FROM holds h JOIN persons p ON p.id = h.person_id "
-                    "WHERE p.dnc = 0 GROUP BY h.owner, h.channel, st", (now,)):
+                    "WHERE p.dnc = 0 AND p.merged_into IS NULL GROUP BY h.owner, h.channel, st", (now,)):
                 st = r["st"]
-                if not st:                    # an expired claim: the person is free again
+                if not st:                    # a claim that ran out unused: anyone may claim the person again
+                    states["expired"] += r["n"]
                     continue
                 states[st] += r["n"]
                 owners.setdefault(r["owner"], {"claimed": 0, "sent": 0})[st] += r["n"]
                 if st == "sent":
                     channels[r["channel"]] = channels.get(r["channel"], 0) + r["n"]
-            states["free"] = total - states["claimed"] - states["sent"] - states["do_not_contact"]
+            states["free"] = total - sum(states.values())       # the five add up to `people`, as the list's tabs do
             double = c.execute("SELECT COUNT(*) n FROM events WHERE action = 'double_hold'").fetchone()["n"]
             return {"people": total, "states": states, "owners": owners, "sent_by_channel": channels,
                     "double_holds": double}

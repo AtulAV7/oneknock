@@ -67,7 +67,7 @@ def test_two_claude_sessions_share_one_registry(served):
                 _call(3, "oneknock_list", mine=True, state="sent"))
     assert done[1]["result"]["structuredContent"]["outcome"] == "recorded"
     assert [p["label"] for p in done[2]["result"]["structuredContent"]["people"]] == ["Asha Rao"]
-    assert reg.stats()["states"] == {"claimed": 1, "sent": 1, "do_not_contact": 0, "free": 0}
+    assert reg.stats()["states"] == {"claimed": 1, "sent": 1, "do_not_contact": 0, "free": 0, "expired": 0}
 
 
 def test_possible_match_tells_claude_to_ask_the_user(served):

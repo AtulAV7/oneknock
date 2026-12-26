@@ -497,8 +497,11 @@ class Handler(BaseHTTPRequestHandler):
         except (binascii.Error, ValueError):
             raise Http(400, "send the file as base64 text") from None
         channel = b.get("channel") if isinstance(b.get("channel"), str) else None
+        words = b.get("sent") if isinstance(b.get("sent"), list) else []
+        tally: dict = {}
         try:
-            rows, skipped = parse_csv(data, channel or None, name_labels=b.get("labels") is True)
+            rows, skipped = parse_csv(data, channel or None, name_labels=b.get("labels") is True,
+                                      sent_words=[w for w in words[:50] if isinstance(w, str)], tally=tally)
         except (ValueError, csv.Error) as e:       # empty, no column we know, a cell too long to be a CSV cell
             raise Http(400, str(e)) from None
         if len(rows) > MAX_ROWS:
@@ -511,7 +514,8 @@ class Handler(BaseHTTPRequestHandler):
             r["line"] = line
             if w and r["outcome"] != "invalid":
                 r["notes"] = w + r.get("notes", [])
-        return {**out, "skipped": skipped}
+        return {**out, "skipped": skipped,
+                "statuses": [{"status": k, "read": v[0], "rows": v[1]} for k, v in tally.items()][:200]}
 
     def _account(self, path: str):
         """Signing in, projects, people and tokens. A person does these in the browser; an agent token can't."""
