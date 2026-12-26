@@ -1,0 +1,3 @@
+# The launch films stay out of source archives: they are large to build and cut to music that is not ours to share.
+video/ export-ignore
+.gitattributes export-ignore

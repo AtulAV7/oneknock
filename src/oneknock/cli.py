@@ -1,10 +1,10 @@
 """oneknock: the command line.
 
   oneknock serve                              run the registry server (the one source of truth)
-  oneknock check --email a@b.org              is this person free?
-  oneknock claim --email a@b.org --channel email [--label "..."]
-  oneknock sent 12            |  oneknock sent --email a@b.org
-  oneknock release 12         |  oneknock stop --email a@b.org     (do not contact)
+  oneknock check --email a@example.org              is this person free?
+  oneknock claim --email a@example.org --channel email [--label "..."]
+  oneknock sent 12            |  oneknock sent --email a@example.org
+  oneknock release 12         |  oneknock stop --email a@example.org     (do not contact)
   oneknock list [--mine] [--state sent] [--q text]
   oneknock stats
   oneknock import history.csv --channel email --owner alice         (a preview; add --apply to write)

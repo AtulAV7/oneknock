@@ -12,18 +12,4 @@ __pycache__/
 .env
 .env.*
 .mcp.json
-
-# the film: rendered video, stills and the composed soundtrack are built, not stored
-video/out/
-video/assets/*.wav
-
-# the beat map is read from whichever song the film is cut to
-video/beats.js
-video/assets/song.*
 .DS_Store
-video/assets/shots/
-video/assets/motion/
-video/resolve/*.wav
-video/resolve/*.log
-video/resolve/OneKnock Build.lua
-video/resolve/probe.txt

@@ -46,15 +46,15 @@ def test_two_claude_sessions_share_one_registry(served):
     """Two separate MCP server processes (two laptops' Claude sessions), one registry server."""
     base, reg = served
     a = _mcp(base, "alice", INIT, READY,
-             _call(2, "oneknock_claim", email="asha.rao@example.org", linkedin="in/asha-rao-12ab", channel="email",
+             _call(2, "oneknock_claim", email="asha.rao@example.org", linkedin="in/asha-rao-example", channel="email",
                    label="Asha Rao"))[1]["result"]
     assert a["isError"] is False and a["structuredContent"]["outcome"] == "granted"
     assert a["content"][0]["text"].startswith("Granted")
     pid = a["structuredContent"]["person"]["person_id"]
 
     b = _mcp(base, "bob", INIT, READY,
-             _call(2, "oneknock_check", linkedin="https://www.linkedin.com/in/asha-rao-12ab/"),
-             _call(3, "oneknock_claim", linkedin="https://www.linkedin.com/in/asha-rao-12ab/", channel="linkedin"),
+             _call(2, "oneknock_check", linkedin="https://www.linkedin.com/in/asha-rao-example/"),
+             _call(3, "oneknock_claim", linkedin="https://www.linkedin.com/in/asha-rao-example/", channel="linkedin"),
              _call(4, "oneknock_sent", person_id=pid),
              _call(5, "oneknock_claim", name="Asha Rao", org="Example Health", channel="x"))
     assert b[1]["result"]["structuredContent"]["verdict"] == "taken"
@@ -87,7 +87,7 @@ def test_errors_are_reported_not_raised(served):
              {"jsonrpc": "2.0", "id": 4, "method": "resources/list"})
     assert r[1]["result"]["isError"] is True and "identifier" in r[1]["result"]["content"][0]["text"]
     assert r[2]["error"]["code"] == -32602 and r[3]["error"]["code"] == -32601
-    down = _mcp("http://127.0.0.1:9", "alice", INIT, _call(2, "oneknock_claim", x="@asha_builds", channel="x"))
+    down = _mcp("http://127.0.0.1:9", "alice", INIT, _call(2, "oneknock_claim", x="@example_asha", channel="x"))
     assert down[1]["result"]["isError"] is True and "don't contact anyone" in down[1]["result"]["content"][0]["text"]
 
 

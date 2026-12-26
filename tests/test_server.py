@@ -26,10 +26,10 @@ def test_two_clients_one_registry(served):
     base, _ = served
     alice, abhi = Client(base, operator="alice"), Client(base, operator="bob")
     assert alice.health()["auth"] == "open"
-    got = alice.claim({"email": "asha.rao@example.org", "linkedin": "in/asha-rao-12ab"}, "email", label="Asha Rao")
+    got = alice.claim({"email": "asha.rao@example.org", "linkedin": "in/asha-rao-example"}, "email", label="Asha Rao")
     assert got["outcome"] == "granted"
-    assert abhi.check({"linkedin": "https://linkedin.com/in/asha-rao-12ab"})["verdict"] == "taken"
-    assert abhi.claim({"linkedin": "in/asha-rao-12ab"}, "linkedin")["outcome"] == "taken"
+    assert abhi.check({"linkedin": "https://linkedin.com/in/asha-rao-example"})["verdict"] == "taken"
+    assert abhi.claim({"linkedin": "in/asha-rao-example"}, "linkedin")["outcome"] == "taken"
     assert abhi.sent(got["person"]["person_id"])["outcome"] == "not_yours"
     assert alice.sent(got["person"]["person_id"], note="batch-01")["outcome"] == "recorded"
     assert [p["state"] for p in abhi.people(q="Asha")] == ["sent"]
@@ -44,7 +44,7 @@ def test_simultaneous_claims_over_http_exactly_one_grant(served):
     def go(i):
         c = Client(base, operator=f"laptop{i}")
         gate.wait()
-        r = c.claim({"x": "@asha_builds"} if i % 2 else {"x": "https://x.com/Asha_Builds"}, "x")
+        r = c.claim({"x": "@example_asha"} if i % 2 else {"x": "https://x.com/Example_Asha"}, "x")
         with lock:
             out.append(r["outcome"])
     ts = [threading.Thread(target=go, args=(i,)) for i in range(n)]
@@ -103,8 +103,8 @@ def test_token_mode_the_token_decides_who_you_are(token_server):
         Client(base, token="ok_guess").stats()
     liar = Client(base, token=tokens["bob"], operator="alice")   # claims to be alice; the token says otherwise
     assert liar.me() == {"operator": "bob"}
-    assert Client(base, token=tokens["alice"]).claim({"x": "@asha_builds"}, "x")["outcome"] == "granted"
-    assert liar.claim({"x": "@asha_builds"}, "x")["outcome"] == "taken"
+    assert Client(base, token=tokens["alice"]).claim({"x": "@example_asha"}, "x")["outcome"] == "granted"
+    assert liar.claim({"x": "@example_asha"}, "x")["outcome"] == "taken"
 
 
 def test_the_server_refuses_to_be_exposed_unsafely(tmp_path):
@@ -141,7 +141,7 @@ def test_token_mode_ignores_the_name_header_for_every_write(token_server):
     base, tokens = token_server
     h = {"Authorization": "Bearer " + tokens["bob"], "X-OneKnock-Operator": "alice",
          "Content-Type": "application/json"}
-    code, data, _ = _raw(base, "POST", "/api/claim", {"identifiers": {"x": "@gita_builds"}, "channel": "x"}, h)
+    code, data, _ = _raw(base, "POST", "/api/claim", {"identifiers": {"x": "@example_gita"}, "channel": "x"}, h)
     person = json.loads(data)["person"]
     assert code == 200 and person["owner"] == "bob"                    # not alice, whatever the header says
     alice = Client(base, token=tokens["alice"])
@@ -149,7 +149,7 @@ def test_token_mode_ignores_the_name_header_for_every_write(token_server):
     assert alice.release(person["person_id"])["outcome"] == "not_yours"
     # no token, only a name: nothing works, reads included
     for method, path, body in (("GET", "/api/people", None), ("GET", "/api/stats", None), ("GET", "/api/me", None),
-                               ("POST", "/api/check", {"identifiers": {"x": "@gita_builds"}}),
+                               ("POST", "/api/check", {"identifiers": {"x": "@example_gita"}}),
                                ("POST", "/api/suppress", {"person_id": person["person_id"]})):
         assert _raw(base, method, path, body, {"X-OneKnock-Operator": "bob",
                                                "Content-Type": "application/json"})[0] == 401
@@ -220,11 +220,11 @@ def test_agents_can_use_the_server_directly_over_http_mcp(token_server):
 
     def call(who, tool, **args):
         return _rpc(base, "tools/call", {"name": tool, "arguments": args}, tokens[who])[1]["result"]
-    who = {"linkedin": "in/asha-rao-12ab", "email": "asha.rao@example.org"}
+    who = {"linkedin": "in/asha-rao-example", "email": "asha.rao@example.org"}
     got = call("alice", "oneknock_claim", channel="email", label="Asha Rao", **who)
     pid = got["structuredContent"]["person"]["person_id"]
     assert got["structuredContent"]["outcome"] == "granted"
-    assert call("bob", "oneknock_check", linkedin="in/asha-rao-12ab")["structuredContent"]["verdict"] == "taken"
+    assert call("bob", "oneknock_check", linkedin="in/asha-rao-example")["structuredContent"]["verdict"] == "taken"
     assert call("bob", "oneknock_claim", channel="x", **who)["structuredContent"]["outcome"] == "taken"
     assert call("bob", "oneknock_release", person_id=pid)["structuredContent"]["outcome"] == "not_yours"
     assert call("alice", "oneknock_sent", person_id=pid, note="b1")["structuredContent"]["outcome"] == "recorded"

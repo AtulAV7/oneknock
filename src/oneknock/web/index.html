@@ -33,7 +33,7 @@
     <h2 id="h-signin">Sign in</h2>
     <form id="f-email">
       <p class="sub">We'll email you a code. There's no password.</p>
-      <label>Email <input name="email" type="email" autocomplete="email" required maxlength="200" placeholder="name@company.org"></label>
+      <label>Email <input name="email" type="email" autocomplete="email" required maxlength="200" placeholder="name@example.org"></label>
       <button class="primary" type="submit">Email me a code</button>
       <p class="fine" id="agree" hidden>By signing in you agree to the <a href="/terms">terms</a> and the <a href="/privacy">privacy page</a>.</p>
     </form>
@@ -67,7 +67,7 @@
         <p class="sub">Enter everything you know about the person. Claim them, and contact them only if the claim is granted.</p>
         <div id="result" class="result" role="status" tabindex="-1" hidden></div>
         <form id="knock" autocomplete="off">
-          <label>Email <input name="email" type="text" inputmode="email" placeholder="name@company.org" spellcheck="false"></label>
+          <label>Email <input name="email" type="text" inputmode="email" placeholder="name@example.org" spellcheck="false"></label>
           <label>LinkedIn <input name="linkedin" type="text" placeholder="linkedin.com/in/…" spellcheck="false"></label>
           <label>X <input name="x" type="text" placeholder="@handle" spellcheck="false"></label>
           <div class="pair">
@@ -132,7 +132,7 @@
     <ul id="members" class="plain"></ul>
     <form id="f-member" class="inline">
       <label class="sr" for="member-email">Email of the person to add</label>
-      <input id="member-email" name="email" type="email" required maxlength="200" placeholder="teammate@company.org">
+      <input id="member-email" name="email" type="email" required maxlength="200" placeholder="teammate@example.org">
       <button class="primary" type="submit">Add</button>
     </form>
     <h3>Your agents</h3>

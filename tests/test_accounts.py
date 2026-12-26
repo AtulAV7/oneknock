@@ -17,7 +17,7 @@ from test_mcp_and_cli import SRC
 from test_server import _raw
 
 ALICE, BOB, EVE = "alice@example.org", "bob@example.org", "eve@example.org"
-WHO = {"email": "asha.rao@example.org", "linkedin": "in/asha-rao-12ab"}
+WHO = {"email": "asha.rao@example.org", "linkedin": "in/asha-rao-example"}
 
 
 class Site:
@@ -211,7 +211,7 @@ def test_history_can_only_be_imported_as_yourself(site):
     alice = site.sign_in(ALICE)
     p = site.project(alice)
     rows = [{"identifiers": WHO, "owner": BOB, "channel": "email"},
-            {"identifiers": {"x": "@gita_builds"}, "channel": "x"}]
+            {"identifiers": {"x": "@example_gita"}, "channel": "x"}]
     out = site.post("/api/import", {"rows": rows, "apply": True}, alice, p)[1]
     assert [r["outcome"] for r in out["rows"]] == ["invalid", "imported"]
 

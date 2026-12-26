@@ -6,8 +6,8 @@ import pytest
 from oneknock.registry import Invalid
 
 ASHA_EMAIL = {"email": "asha.rao@example.org"}
-ASHA_LI = {"linkedin": "https://www.linkedin.com/in/asha-rao-12ab/"}
-ASHA_X = {"x": "@asha_builds"}
+ASHA_LI = {"linkedin": "https://www.linkedin.com/in/asha-rao-example/"}
+ASHA_X = {"x": "@example_asha"}
 ASHA_NAME = {"name": "Dr Asha Rao", "org": "Example Health Pvt Ltd"}
 
 
@@ -28,7 +28,7 @@ def test_claiming_again_is_harmless(reg):
 def test_one_person_across_channels_once_the_aliases_are_linked(reg):
     reg.claim("alice", {**ASHA_EMAIL, **ASHA_LI}, "email")
     # the other operator only knows the LinkedIn profile, written differently
-    b = reg.claim("bob", {"linkedin": "linkedin.com/in/Asha-Rao-12ab?trk=x", **ASHA_X}, "linkedin")
+    b = reg.claim("bob", {"linkedin": "linkedin.com/in/Asha-Rao-Example?trk=x", **ASHA_X}, "linkedin")
     assert b["outcome"] == "taken"
     # ...and that refused claim taught the registry her X handle
     assert reg.check(ASHA_X, viewer="bob")["verdict"] == "taken"
@@ -98,9 +98,9 @@ def test_plus_tags_and_dots_are_exact_except_at_google(reg):
 
 
 def test_case_and_url_decoration_do_not_make_a_new_person(reg):
-    reg.claim("alice", {"email": "asha.rao@example.org", "linkedin": "in/asha-rao-12ab", "x": "asha_builds"}, "email")
-    for ids in ({"email": "Asha.Rao@Example.org"}, {"linkedin": "https://www.linkedin.com/in/Asha-Rao-12ab/?x=1"},
-                {"x": "https://twitter.com/ASHA_builds"}):
+    reg.claim("alice", {"email": "asha.rao@example.org", "linkedin": "in/asha-rao-example", "x": "example_asha"}, "email")
+    for ids in ({"email": "Asha.Rao@Example.org"}, {"linkedin": "https://www.linkedin.com/in/Asha-Rao-Example/?x=1"},
+                {"x": "https://twitter.com/EXAMPLE_asha"}):
         assert reg.claim("bob", ids, "other")["outcome"] == "taken"
 
 
@@ -173,7 +173,7 @@ def test_check_never_writes(reg):
 def test_the_database_holds_fingerprints_not_identifiers(reg, tmp_path):
     reg.claim("alice", {**ASHA_EMAIL, **ASHA_LI, **ASHA_X}, "email")
     dump = "\n".join(sqlite3.connect(reg.path).iterdump())
-    for secret in ("asha.rao@example.org", "asha-rao-12ab", "asha_builds"):
+    for secret in ("asha.rao@example.org", "asha-rao-example", "example_asha"):
         assert secret not in dump
 
 

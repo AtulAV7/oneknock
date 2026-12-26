@@ -16,10 +16,6 @@ place everybody asks first:
 It is a small server with a dashboard, a command line and tools for Claude. Standard-library Python and SQLite,
 nothing to install.
 
-> **Status: a shared server has been running since 2026-12-26**, on the version before email sign-in. Two operators' tokens were tested against it from one
-> laptop with an invented person. It holds no real contacts yet, and use from two laptops hasn't been verified. What
-> remains is in [docs/shared-deployment.md](docs/shared-deployment.md).
-
 ## What it does and doesn't promise
 
 OneKnock prevents a duplicate only when all of these hold:
@@ -81,7 +77,7 @@ list. Agents get their own token under **People and agents**. To send real email
 | `src/oneknock/mcp_server.py` | Tools for Claude and other agents: served at `/mcp`, or run over stdio |
 | `src/oneknock/importer.py` | Reads a CSV of past outreach for a preview-first import |
 | `src/oneknock/web/` | The dashboard and the logo |
-| `deploy/` | systemd units, a Caddy route and the daily backup for the one shared server |
+| `deploy/` | systemd units, a Caddy route and the daily backup for a shared server |
 | `docs/` | [design](docs/design.md), [Claude setup](docs/claude.md), [shared deployment](docs/shared-deployment.md) |
 
 ## How identity works
@@ -105,17 +101,14 @@ python3 -m oneknock.cli import history.csv --channel email --owner alice --apply
 
 Importing the same file twice changes nothing. A person somebody else already contacted is reported as a conflict
 and left alone. Ambiguous identities are listed for review; nothing is merged. Column names are in
-`src/oneknock/importer.py`. Only synthetic files have been imported so far.
+`src/oneknock/importer.py`.
 
 ## Limits
 
-- **Not yet verified from two laptops.** Separate laptops each running their own server are separate
-  registries and coordinate nothing.
+- Everyone must use the same server. Laptops that each run their own are separate registries and coordinate nothing.
 - If two operators know one person by unrelated identifiers, both get a grant. When a later claim links them, the
   registry merges the records, keeps the earlier hold and reports a "double hold" after the fact.
 - One server process, one SQLite file. Sized for a small team.
 - Labels and hints are free text typed by operators and may identify people. `oneknock scrub --days N` erases them.
 - The server speaks plain HTTP and must sit behind TLS to be shared. It refuses to listen beyond localhost
   otherwise.
-- The Claude tools have been used by real Claude Code sessions from one laptop only ([docs/claude.md](docs/claude.md)).
-- No license file yet: all rights reserved until the owner chooses one.

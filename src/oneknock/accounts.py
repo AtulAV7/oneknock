@@ -21,7 +21,7 @@ from .registry import Invalid, Registry, Store, clean_owner
 
 CODE_MINUTES, CODE_TRIES, SESSION_DAYS = 10, 5, 30
 CODES_PER_EMAIL, CODES_PER_IP, INVITES_PER_PERSON = 5, 30, 20        # per hour, per hour, per day
-CODES_IN_ALL = 300      # ponytail: one hourly cap for the server, so sign-ups can't be used to send mail in bulk
+CODES_IN_ALL = 300      # one hourly cap for the whole server, so sign-ups can't be used to send mail in bulk
 MAX_PROJECTS, MAX_TOKENS = 20, 20                                    # per person; per person and project
 PLANS = {"free": (1, 3), "team": (MAX_PROJECTS, 25)}                 # projects owned, people in each; hosted service only
 _EMAIL = re.compile(r"[a-z0-9][a-z0-9._%+'-]*@[a-z0-9-]+(\.[a-z0-9-]+)+")

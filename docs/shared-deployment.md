@@ -1,10 +1,6 @@
 # Shared deployment
 
-Done on 2026-12-26: one server on a VM the team already runs, behind its Caddy with TLS, keyed fingerprints and a daily
-backup on the same VM. It runs the version before email sign-in, with a token per operator.
-
-Still to do: move it to email sign-in (it needs an email provider), test from both laptops, import each person's
-history, copy backups off the VM, and settle the questions under "Before real contacts go in".
+How to run one OneKnock server for a team.
 
 ## What the shared setup needs
 
@@ -72,8 +68,7 @@ NAME --db FILE`. That is one list for everybody, with no projects and no sign-in
 `--shared` tells the server that other machines reach it (here, through the proxy). A shared server requires a
 sign-in or a token on every call. Without `--accounts` it won't start with no operators, and answers 503 rather than trusting a typed name if the
 operators are ever all removed. Without `--shared`, a loopback server with no operators is a single-machine trial;
-it refuses requests that arrive through a proxy. This arrangement is covered by tests and is how the deployed
-server runs.
+it refuses requests that arrive through a proxy.
 
 ## Alternatives considered
 

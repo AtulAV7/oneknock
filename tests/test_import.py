@@ -82,19 +82,19 @@ def test_a_reviewed_row_is_settled_with_same_as_or_distinct(reg):
 
 
 def test_strong_identifier_conflict_between_operators_is_reported_not_overwritten(reg):
-    reg.import_rows("alice", [{"identifiers": {"x": "@emeka_obi"}, "owner": "alice", "channel": "x",
+    reg.import_rows("alice", [{"identifiers": {"x": "@example_emeka"}, "owner": "alice", "channel": "x",
                               "sent_at": "2026-11-30"}], apply=True)
     rows, _ = _load("history_x.csv", default_channel="x")
     out = reg.import_rows("bob", rows, apply=True)
     assert [r["outcome"] for r in out["rows"]] == ["conflict", "imported", "invalid"]
-    p = reg.people(q="@emeka_obi")[0]
+    p = reg.people(q="@example_emeka")[0]
     assert p["owner"] == "alice" and p["sent_at"].startswith("2026-11-30")
 
 
 def test_a_row_naming_identifiers_of_two_records_is_reviewed_not_merged(reg):
     reg.claim("alice", {"email": "asha.rao@example.org"}, "email")
-    reg.claim("bob", {"x": "@asha_builds"}, "x")
-    out = reg.import_rows("alice", [{"identifiers": {"email": "asha.rao@example.org", "x": "@asha_builds"},
+    reg.claim("bob", {"x": "@example_asha"}, "x")
+    out = reg.import_rows("alice", [{"identifiers": {"email": "asha.rao@example.org", "x": "@example_asha"},
                                     "owner": "alice", "channel": "email", "sent_at": "2026-12-01"}], apply=True)
     assert out["rows"][0]["outcome"] == "review" and len(out["rows"][0]["matches"]) == 2
     assert reg.stats()["people"] == 2
