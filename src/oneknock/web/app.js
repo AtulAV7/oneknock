@@ -2,7 +2,7 @@
 (() => {
   "use strict";
   const $ = (id) => document.getElementById(id);
-  const state = { auth: "open", me: null, filter: "all", q: "", busy: false };
+  const state = { auth: "open", me: null, project: null, projects: [], filter: "all", q: "", busy: false };
   const CHANNEL = { email: "Email", linkedin: "LinkedIn", x: "X", other: "Other" };
   const STATE = { claimed: "Claimed", sent: "Contacted", do_not_contact: "Do not contact", free: "Free", expired: "Claim expired" };
 
@@ -18,6 +18,7 @@
 
   // ---- talking to the server
   function creds() {
+    if (state.auth === "email") return state.project ? { "X-OneKnock-Project": state.project.id } : {};   // the session is a cookie
     if (state.auth === "token") return { Authorization: "Bearer " + (sessionStorage.getItem("oneknock.token") || "") };
     return { "X-OneKnock-Operator": localStorage.getItem("oneknock.name") || "" };
   }
@@ -44,6 +45,8 @@
       const h = await (await fetch("/api/health")).json();
       state.auth = h.auth;
     } catch { conn("Can't reach the registry", "bad"); return; }
+    if (state.auth === "email") return enter();
+    $("who").hidden = false; $("main").hidden = false;
     if (state.auth === "token") {
       $("who-label").textContent = "Your token";
       input.type = "password"; input.placeholder = "ok_…";
@@ -64,6 +67,99 @@
     $("btn-check").disabled = !state.me;
     refresh();
   }
+  // ---- email sign-in, projects, people and agents (state.auth === "email")
+  const SCREENS = ["signin", "first", "main"];
+  function screen(name) { for (const s of SCREENS) $(s).hidden = s !== name; }
+  function say(box, text) { box.textContent = text || ""; box.hidden = !text; }
+  async function enter(pick) {
+    let me;
+    try { me = await api("/api/me"); } catch (e) {
+      state.me = null; state.project = null; $("account").hidden = true;
+      conn(e.status === 401 ? "Signed out" : "Can't reach the registry", e.status === 401 ? "" : "bad");
+      if (e.status === 401) { screen("signin"); for (const d of document.querySelectorAll("dialog[open]")) d.close(); }
+      return;
+    }
+    state.me = me.operator; state.projects = me.projects;
+    const want = pick || localStorage.getItem("oneknock.project");
+    state.project = me.projects.find((p) => p.id === want) || me.projects[0] || null;
+    if (state.project) localStorage.setItem("oneknock.project", state.project.id);
+    $("me").textContent = state.me;
+    $("project").replaceChildren(...me.projects.map((p) => el("option", { value: p.id, text: p.name })), el("option", { value: "", text: "New project…" }));
+    if (state.project) $("project").value = state.project.id;
+    $("account").hidden = false; $("project").hidden = $("btn-team").hidden = !state.project;
+    conn("Signed in", "ok");
+    screen(state.project ? "main" : "first");
+    $("knock").querySelector(".primary").disabled = $("btn-check").disabled = false;
+    if (state.project) refresh();
+  }
+  function onSubmit(form, box, fn) {
+    form.addEventListener("submit", async (ev) => {
+      ev.preventDefault(); say(box, "");
+      const b = form.querySelector("[type=submit]"); b.disabled = true;
+      try { await fn(new FormData(form)); } catch (e) { say(box, e.message); if (e.status === 401 && state.me) enter(); }
+      b.disabled = false;
+    });
+  }
+  let email = "";
+  onSubmit($("f-email"), $("signin-msg"), async (f) => {
+    email = f.get("email").trim();
+    await api("/auth/code", { email });
+    $("sent-to").textContent = email; $("f-email").hidden = true; $("f-code").hidden = false; $("f-code").elements.code.focus();
+  });
+  function backToEmail() { $("f-code").reset(); $("f-code").hidden = true; $("f-email").hidden = false; say($("signin-msg"), ""); }
+  onSubmit($("f-code"), $("signin-msg"), async (f) => { await api("/auth/login", { email, code: f.get("code") }); backToEmail(); await enter(); });
+  $("btn-back").addEventListener("click", () => { backToEmail(); $("f-email").elements.email.focus(); });
+  $("btn-out").addEventListener("click", async () => { try { await api("/auth/logout", {}); } finally { clearForm(); enter(); } });
+
+  function clearForm() { $("knock").reset(); $("q").value = state.q = ""; state.sig = null; $("rows").replaceChildren(); }
+  for (const b of document.querySelectorAll("[data-close]")) b.addEventListener("click", () => b.closest("dialog").close());
+  const newProject = () => { $("f-project").reset(); say($("f-project").querySelector(".msg"), ""); $("d-project").showModal(); };
+  $("btn-first").addEventListener("click", newProject);
+  $("project").addEventListener("change", (ev) => {
+    if (!ev.target.value) { ev.target.value = state.project.id; newProject(); return; }
+    clearForm(); enter(ev.target.value);
+  });
+  onSubmit($("f-project"), $("f-project").querySelector(".msg"), async (f) => {
+    const out = await api("/api/projects", { name: f.get("name") });
+    $("d-project").close(); clearForm(); await enter(out.project.id);
+  });
+
+  async function team() {
+    const owner = state.project.role === "owner";
+    const [m, t] = await Promise.all([api("/api/members"), api("/api/tokens")]);
+    const act = (text, ask, path, body, after) => el("button", { class: "quiet", type: "button", text, onclick: async () => {
+      if (!confirm(ask)) return;
+      try { await api(path, body); await (after || team)(); } catch (e) { say($("team-msg"), e.message); }
+    } });
+    $("members").replaceChildren(...m.members.map((p) => el("li", {}, el("span", { text: p.email + (p.email === state.me ? " (you)" : "") }),
+      p.role === "owner" ? el("small", { text: "Owner" })
+        : p.email === state.me ? act("Leave", "Leave this project? Your agents' tokens for it stop working.", "/api/members/remove", { email: p.email }, () => { $("d-team").close(); clearForm(); return enter(); })
+        : owner ? act("Remove", `Remove ${p.email} from this project? Their agents' tokens for it stop working. People they've claimed or contacted stay in the list.`, "/api/members/remove", { email: p.email }) : null)));
+    $("f-member").hidden = !owner;
+    $("tokens").replaceChildren(...(t.tokens.length ? t.tokens.map((k) => el("li", {}, el("span", { text: k.label }),
+      act("Revoke", `Revoke "${k.label}"? The agent using it stops working right away.`, "/api/tokens/revoke", { id: k.id })))
+      : [el("li", { class: "none", text: "No agents connected yet." })]));
+  }
+  $("btn-team").addEventListener("click", async () => {
+    say($("team-msg"), ""); $("made").hidden = true; $("made-cmd").textContent = "";
+    $("h-team").textContent = "People and agents in " + state.project.name;
+    try { await team(); $("d-team").showModal(); } catch (e) { conn(e.message, "bad"); if (e.status === 401 || e.status === 404) enter(); }
+  });
+  $("d-team").addEventListener("close", () => { $("made").hidden = true; $("made-cmd").textContent = ""; made = ""; });
+  onSubmit($("f-member"), $("team-msg"), async (f) => { await api("/api/members", { email: f.get("email") }); $("f-member").reset(); await team(); });
+  let made = "";
+  onSubmit($("f-token"), $("team-msg"), async (f) => {
+    made = (await api("/api/tokens", { label: f.get("label") })).token;
+    $("made-cmd").textContent = `claude mcp add --scope user --transport http oneknock ${location.origin}/mcp --header "Authorization: Bearer ${made}"`;
+    $("made").hidden = false; $("f-token").reset(); await team(); $("made").scrollIntoView({ block: "nearest" });
+  });
+  const copy = (btn, text) => $(btn).addEventListener("click", async () => {
+    const was = $(btn).textContent;
+    try { await navigator.clipboard.writeText(text()); $(btn).textContent = "Copied"; } catch { $(btn).textContent = "Select it and copy by hand"; }
+    setTimeout(() => { $(btn).textContent = was; }, 1800);
+  });
+  copy("copy-cmd", () => $("made-cmd").textContent); copy("copy-token", () => made);
+
   $("who").addEventListener("submit", (ev) => {
     ev.preventDefault();
     const v = $("who-input").value.trim();
@@ -127,9 +223,10 @@
       const dbl = $("double");
       dbl.hidden = !st.double_holds;
       dbl.textContent = st.double_holds ? `${st.double_holds} person(s) had been cleared for two operators before the registry learned they were the same person. Check the event log.` : "";
-      conn(state.auth === "token" ? "Signed in as " + state.me : "This machine only · " + state.me, "ok");
+      conn(state.auth === "email" ? "Signed in" : state.auth === "token" ? "Signed in as " + state.me : "This machine only · " + state.me, "ok");
     } catch (e) {
-      if (e.status === 401) { state.me = null; identify(); } else conn("Can't reach the registry", "bad");
+      if (state.auth === "email" && (e.status === 401 || e.status === 404)) enter();      // signed out, or removed from the project
+      else if (e.status === 401) { state.me = null; identify(); } else conn("Can't reach the registry", "bad");
     }
   }
   $("tabs").addEventListener("click", (ev) => {
@@ -205,5 +302,5 @@
   });
 
   identify();
-  setInterval(() => { if (!document.hidden && state.me) refresh(); }, 4000);
+  setInterval(() => { if (!document.hidden && state.me && (state.auth !== "email" || state.project)) refresh(); }, 4000);
 })();

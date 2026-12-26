@@ -14,15 +14,44 @@
       <span class="word">OneKnock</span>
       <span class="tag">One person, one knock.</span>
     </a>
-    <form id="who" class="who" autocomplete="off">
-      <span id="conn" class="conn" role="status">Connecting…</span>
+    <span id="conn" class="conn" role="status">Connecting…</span>
+    <div id="account" class="account" hidden>
+      <label class="sr" for="project">Project</label>
+      <select id="project"></select>
+      <button id="btn-team" class="ghost" type="button">People and agents</button>
+      <span id="me" class="me"></span>
+      <button id="btn-out" class="quiet" type="button">Sign out</button>
+    </div>
+    <form id="who" class="who" autocomplete="off" hidden>
       <label id="who-label" for="who-input">You are</label>
       <input id="who-input" name="who" spellcheck="false" maxlength="200">
       <button class="quiet" type="submit">Set</button>
     </form>
   </header>
 
-  <main>
+  <section id="signin" class="card door" aria-labelledby="h-signin" hidden>
+    <h2 id="h-signin">Sign in</h2>
+    <form id="f-email">
+      <p class="sub">We'll email you a code. There's no password.</p>
+      <label>Email <input name="email" type="email" autocomplete="email" required maxlength="200" placeholder="name@company.org"></label>
+      <button class="primary" type="submit">Email me a code</button>
+    </form>
+    <form id="f-code" hidden>
+      <p class="sub">If <b id="sent-to"></b> has been added to OneKnock, a code is on its way. It works for 10 minutes. Check spam too.</p>
+      <label>Code <input name="code" type="text" inputmode="numeric" autocomplete="one-time-code" required maxlength="12" placeholder="1234 5678"></label>
+      <button class="primary" type="submit">Sign in</button>
+      <button id="btn-back" class="quiet" type="button">Use another email or get a new code</button>
+    </form>
+    <p id="signin-msg" class="msg" role="alert" hidden></p>
+  </section>
+
+  <section id="first" class="card door" aria-labelledby="h-first" hidden>
+    <h2 id="h-first">Create your first project</h2>
+    <p class="sub">A project is one shared list. Add the people you do outreach with, and nobody contacts the same person twice.</p>
+    <button id="btn-first" class="primary" type="button">Create a project</button>
+  </section>
+
+  <main id="main" hidden>
     <section class="tiles" aria-label="Totals">
       <div class="tile"><b id="n-claimed">–</b><span>claimed, not yet contacted</span></div>
       <div class="tile"><b id="n-sent">–</b><span>contacted</span></div>
@@ -83,6 +112,43 @@
       </section>
     </div>
   </main>
+
+  <dialog id="d-project" aria-labelledby="h-project">
+    <form id="f-project">
+      <h2 id="h-project">New project</h2>
+      <p class="sub">It starts with an empty list that only you can see.</p>
+      <label>Name <input name="name" type="text" required maxlength="60" placeholder="Launch outreach"></label>
+      <p class="msg" role="alert" hidden></p>
+      <div class="actions"><button class="primary" type="submit">Create</button><button class="quiet" type="button" data-close>Cancel</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="d-team" aria-labelledby="h-team">
+    <div class="dhead"><h2 id="h-team">People and agents</h2><button class="quiet" type="button" data-close>Close</button></div>
+    <p id="team-msg" class="msg" role="alert" hidden></p>
+    <h3>People</h3>
+    <ul id="members" class="plain"></ul>
+    <form id="f-member" class="inline">
+      <label class="sr" for="member-email">Email of the person to add</label>
+      <input id="member-email" name="email" type="email" required maxlength="200" placeholder="teammate@company.org">
+      <button class="primary" type="submit">Add</button>
+    </form>
+    <h3>Your agents</h3>
+    <p class="sub">Claude and other agents use a token. What they claim in this project shows under your name.</p>
+    <ul id="tokens" class="plain"></ul>
+    <form id="f-token" class="inline">
+      <label class="sr" for="token-label">Name for the new token</label>
+      <input id="token-label" name="label" type="text" maxlength="60" placeholder="Claude on my laptop">
+      <button class="primary" type="submit">Create token</button>
+    </form>
+    <div id="made" class="result note" hidden>
+      <h3>Copy this now. It won't be shown again.</h3>
+      <p>To connect Claude Code, run this in your own terminal:</p>
+      <pre id="made-cmd" tabindex="0"></pre>
+      <div class="row"><button id="copy-cmd" class="ghost" type="button">Copy command</button><button id="copy-token" class="ghost" type="button">Copy token only</button></div>
+      <p>Anyone with this token can act as you in this project.</p>
+    </div>
+  </dialog>
   <script src="/app.js"></script>
 </body>
 </html>
