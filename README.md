@@ -16,10 +16,9 @@ place everybody asks first:
 It is a small server with a dashboard, a command line and tools for Claude. Standard-library Python and SQLite,
 nothing to install.
 
-> **Status: a working local MVP, not yet shared.** Everything below runs and is tested on one machine with
-> synthetic data. No shared server has been deployed, and use from two laptops has not been set up or verified,
-> so nobody is coordinating through it today. What remains is in
-> [docs/shared-deployment.md](docs/shared-deployment.md).
+> **Status: a shared server has been running since 2026-12-26.** Two operators' tokens were tested against it from one
+> laptop with an invented person. It holds no real contacts yet, and use from two laptops hasn't been verified. What
+> remains is in [docs/shared-deployment.md](docs/shared-deployment.md).
 
 ## What it does and doesn't promise
 
@@ -98,7 +97,7 @@ and left alone. Ambiguous identities are listed for review; nothing is merged. C
 
 ## Limits
 
-- **Not deployed or verified across machines.** Separate laptops each running their own server are separate
+- **Not yet verified from two laptops.** Separate laptops each running their own server are separate
   registries and coordinate nothing.
 - If two operators know one person by unrelated identifiers, both get a grant. When a later claim links them, the
   registry merges the records, keeps the earlier hold and reports a "double hold" after the fact.
@@ -106,5 +105,5 @@ and left alone. Ambiguous identities are listed for review; nothing is merged. C
 - Labels and hints are free text typed by operators and may identify people. `oneknock scrub --days N` erases them.
 - The server speaks plain HTTP and must sit behind TLS to be shared. It refuses to listen beyond localhost
   otherwise.
-- The Claude tools have been used by real Claude Code sessions on one machine only ([docs/claude.md](docs/claude.md)).
+- The Claude tools have been used by real Claude Code sessions from one laptop only ([docs/claude.md](docs/claude.md)).
 - No license file yet: all rights reserved until the owner chooses one.

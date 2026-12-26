@@ -1,6 +1,10 @@
-# Shared deployment: what remains before two laptops use one registry
+# Shared deployment
 
-Nothing here has been done. No server is exposed, no token exists, no DNS record or VM has been touched.
+Done on 2026-12-26: one server on a VM the team already runs, behind its Caddy with TLS, a token for each of the two
+operators, keyed fingerprints, and a daily backup on the same VM.
+
+Still to do: give the second operator their token and test from both laptops, import each operator's history, copy
+backups off the VM, and settle the questions under "Before real contacts go in".
 
 ## What the shared setup needs
 
@@ -53,8 +57,8 @@ systemctl enable --now oneknock.service oneknock-backup.timer
 `--shared` tells the server that other machines reach it (here, through the proxy). A shared server requires a
 token on every call, won't start with no operators, and answers 503 rather than trusting a typed name if the
 operators are ever all removed. Without `--shared`, a loopback server with no operators is a single-machine trial;
-it refuses requests that arrive through a proxy. This arrangement is covered by tests but has not been run on a
-real host.
+it refuses requests that arrive through a proxy. This arrangement is covered by tests and is how the deployed
+server runs.
 
 ## Alternatives considered
 

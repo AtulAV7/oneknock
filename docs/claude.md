@@ -57,6 +57,7 @@ possible_match, stop and show me the matches; never decide same_as or different_
 - Verified on one machine on 2026-12-26 with Claude Code 2.1.358 and an invented person, over HTTP with tokens: one
   operator's session claimed and recorded a message; a second operator's session was told `taken`, and a second
   session of the first operator was told `already_contacted`. Both declined to send.
-- Not verified: two laptops against a deployed server.
+- Verified the same day against the deployed server, from one laptop with both operators' tokens.
+- Not verified: two laptops.
 - A tool description is an instruction, not an enforcement. OneKnock cannot stop a session that sends without
   asking. For scripted sending, call `oneknock claim` in the script and send only on exit status 0.
