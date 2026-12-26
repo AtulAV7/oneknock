@@ -34,11 +34,21 @@ One person, one knock. A person is *held* by an operator from the moment a claim
 - `sent`: contacted. Never expires. The holder's own next claim answers `already_contacted`, a refusal, because
   several sessions can share one operator. A follow-up needs no new claim: it is recorded with `sent`.
 
-Two corrections exist, both for the holder alone. A `sent` recorded by mistake can be taken back for fifteen minutes
-(`unsend`): the person is a claim again, so nobody else is let in. After that, and for anything an import recorded,
-a message stays for good. A claim that ran out can be taken up again by its record number (`renew`), because the list
-shows no address to type a second time; anybody else's record is claimed by its identifiers, so the look-alike check
-runs.
+Three corrections exist, each for the person who made the mistake and nobody else.
+
+- A `sent` recorded by mistake can be taken back for fifteen minutes (`unsend`): the person is a claim again, so
+  nobody else is let in. It takes back one thing: a follow-up if one was recorded since, else the message. After
+  that a message stays for good.
+- A claim that ran out can be taken up again by its record number (`renew`), because the list shows no address to
+  type a second time. Anybody else's record is claimed by its identifiers, so the look-alike check runs; `renew`
+  runs it too when the claim had lapsed.
+- An import can be taken back as a whole for an hour (`undo_import`). While it can be, the registry keeps what each
+  row wrote: the hold it replaced, the message it recorded, the identifiers it added. Taking it back puts each
+  person back exactly as they were, and somebody the import added who is known by nothing else leaves the list (the
+  record number is retired, never given out again). A person is left untouched, and counted, when something has
+  happened to them since: a follow-up, a stop, a join with another record, or a later import that names them too.
+  "Stop" is never taken back or narrowed: opt-outs the file carried stay, and so does every identifier the import
+  added to somebody on do-not-contact, because a stop given since may rest on one of them.
 
 While a person is held, every other operator's claim is refused on every channel. `sent` is only accepted from the
 holder, so there is no way to record a message without having claimed first. `do not contact` blocks everyone
@@ -110,10 +120,13 @@ plans: free is one project of three people, Team is twenty of twenty-five. A ser
 new addresses, for the whole server; an identifier longer than 500 characters is ignored; a name shared by more than 50
 records is refused rather than compared; a hosted project stops growing at 100 MB; a request has a time to have
 arrived by, and so has the reading of its answer; headers are capped at 32 KiB; at most 512 connections are open, 64
-requests in hand for one visitor, and two imports worked on at once. "Do not contact" is always recorded.
+requests in hand for one visitor, and two imports worked on at once. With less than 200 MB free on the disk, whatever
+grows without end is refused (claims, imports, follow-ups, new projects) and says why. "Do not contact" is always
+recorded, and so is `sent` on a claim already made: those two are what the rule rests on, and there are only as many
+of them as there are claims.
 
 Not built: taking payments automatically (`oneknock user plan EMAIL team` is run by hand after a payment), renaming a
-project, undoing an import, a list of signed-in devices.
+project, a list of signed-in devices.
 
 ## Without email sign-in: operators and tokens
 
@@ -140,6 +153,7 @@ A list (one file without sign-in, one file per project with it):
 | `holds` | owner, channel, state, times |
 | `touches` | each recorded send, with its optional note |
 | `events` | who did what to which record, and when: claims, sends, releases, merges, imports |
+| `imports`, `import_log` | each import (who, when, how many rows); for an hour, what each row wrote, so it can be taken back |
 | `operators` | name, token hash (without sign-in only) |
 
 With sign-in, `accounts.db` beside the projects:
@@ -164,5 +178,5 @@ data in most privacy laws; how long to keep them is a decision for the team, not
 - OAuth for the `/mcp` endpoint. It takes an operator token in a header, which Claude Code and most agent clients
   can send; clients that only sign in with OAuth can't use it.
 - Multiple server replicas, or a Postgres backend.
-- Undo for a merge or an import, an admin role, per-operator permissions on import.
+- Undo for a merge, an admin role, per-operator permissions on import.
 - Automatic retention schedule.

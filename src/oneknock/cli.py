@@ -8,6 +8,7 @@
   oneknock list [--mine] [--state sent] [--q text]
   oneknock stats
   oneknock import history.csv --channel email --owner alice         (a preview; add --apply to write)
+  oneknock undo-import                        your imports of the last hour; add a number to take that one back
   oneknock export --out list.csv              the whole list as a spreadsheet file
   oneknock serve --accounts DIR               the same, with email sign-in and projects
   oneknock user add EMAIL --accounts DIR      let somebody sign in (on the server's machine)
@@ -438,9 +439,14 @@ def _import(a, client: Client) -> int:
     tally: dict = {}
     report: dict = {}
     rows, skipped = read_csv(a.file, a.channel, a.owner, a.name_labels, (a.sent_status or "").split(","), tally, report)
+    sends = [r for r in rows if not r.get("stop")]
+    if sends and not a.channel and not any(r.get("channel") for r in sends):
+        # said once, here, and not as "invalid" under every row of the file
+        raise ValueError(f"{a.file} doesn't say how these people were contacted: it has no channel column. Add "
+                         "--channel email, --channel linkedin, --channel x or --channel other")
     lines = [r.pop("line") for r in rows]
     notes = {i: list(r.pop("warnings")) for i, r in enumerate(rows) if "warnings" in r}
-    out: dict = {"applied": bool(a.apply), "summary": {}, "rows": []}
+    out: dict = {"applied": bool(a.apply), "summary": {}, "rows": [], "import_ids": []}
     parts = list(_parts(rows))
     for start, some in parts:                      # a long file goes up in parts; each part is all or nothing
         try:
@@ -454,6 +460,8 @@ def _import(a, client: Client) -> int:
         for k, n in part["summary"].items():
             out["summary"][k] = out["summary"].get(k, 0) + n
         out["rows"] += [dict(r, row=r["row"] + start) for r in part["rows"]]
+        if part.get("import_id"):
+            out["import_ids"].append(part["import_id"])
     for r in out["rows"]:
         if r.get("notes"):
             notes.setdefault(r["row"] - 1, []).extend(r["notes"])
@@ -504,6 +512,9 @@ def _import(a, client: Client) -> int:
     if look:
         _out(f"\n{look} row(s) were left out and need a look: fix the file, or settle each one as shown above"
              + ("" if out["applied"] else ", before --apply") + ".")
+    if out["import_ids"]:
+        _out("\nThe wrong file, or read the wrong way? For an hour it can be taken back: oneknock undo-import "
+             + " ".join(str(i) for i in out["import_ids"]))
     return 1 if look else 0
 
 
@@ -583,6 +594,9 @@ def main(argv: list[str] | None = None) -> int:
     ls.add_argument("--q")
     ls.add_argument("--limit", type=int, default=200, help="how many to show, newest first (200; at most 1000)")
     sub.add_parser("stats", help="totals")
+    un = sub.add_parser("undo-import", help="take an import back, within the hour; with no number, list the ones "
+                                            "that still can be")
+    un.add_argument("ids", nargs="*", type=int)
     ex = sub.add_parser("export", help="the whole list as a CSV file (labels and masked hints; no addresses are kept)")
     ex.add_argument("--out", metavar="FILE", help="write it here instead of printing it")
     im = sub.add_parser("import", help="bring past outreach in from a CSV (preview first)")
@@ -647,6 +661,37 @@ def main(argv: list[str] | None = None) -> int:
                     print(f"  {st['double_holds']} double hold(s): two operators were each told yes before the "
                           "registry learned they meant one person")
             return 0
+        if a.cmd == "undo-import":
+            if not a.ids:
+                mine = client.imports()
+                if a.json:
+                    print(json.dumps(mine, indent=2))
+                elif not mine:
+                    _out("No import of yours from the last hour is left to take back.")
+                else:
+                    for i in mine:
+                        _out(f"import {i['import_id']}: {i['rows']} row(s); can be taken back for another "
+                             f"{i['minutes_left']} minute(s)")
+                    _out("Take one back with: oneknock undo-import " + str(mine[0]["import_id"]))
+                return 0
+            worst, answers = 0, []
+            # The newest first: a long file went up in parts, and a person in two parts is settled by the later one.
+            for n in sorted(set(a.ids), reverse=True):
+                out = client.undo_import(n)
+                answers.append(dict(out, import_id=n))
+                if out["outcome"] == "undone":
+                    said = (f"taken back. {out['undone']} people are as they were before it"
+                            + (f"; {out['left']} had something recorded for them since and stay as they are" if out["left"] else ""))
+                else:
+                    worst = 1
+                    said = {"too_late": "an import can be taken back for an hour, and only once; this one stays",
+                            "not_yours": "this import was made by somebody else",
+                            "not_found": "there is no import with that number"}.get(out["outcome"], out["outcome"])
+                if not a.json:
+                    _out(f"import {n}: {said}.")
+            if a.json:
+                print(json.dumps(answers, indent=2))
+            return worst
         if a.cmd == "export":
             text = client.export()
             if a.out:

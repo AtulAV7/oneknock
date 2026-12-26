@@ -152,6 +152,13 @@
       <p id="import-msg" class="msg" role="alert" hidden></p>
       <div class="actions"><button id="btn-apply" class="primary" type="button">Import</button><button id="btn-again" class="quiet" type="button">Pick another file</button></div>
     </div>
+    <div id="import-recent" hidden>
+      <h3>Imports you can still take back</h3>
+      <p class="sub">The wrong file, or a file read the wrong way? For an hour after an import, all of it can be taken back.</p>
+      <ul id="import-recent-list" class="plain"></ul>
+      <p id="import-recent-done" class="done" role="status" tabindex="-1" hidden></p>
+      <p id="import-recent-msg" class="msg" role="alert" hidden></p>
+    </div>
   </dialog>
 
   <dialog id="d-activity" aria-labelledby="h-activity">

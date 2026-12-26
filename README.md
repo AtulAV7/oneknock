@@ -77,7 +77,8 @@ list. Agents get their own token under **People and agents**. To send real email
 - In the list: **Mark sent**, **Release**, and **Said stop** for somebody who asked not to be contacted.
   **Undo sent** shows for fifteen minutes after a Mark sent, for the wrong row; after that a recorded message stays.
   A claim of yours that ran out can be taken up again with **Claim again**.
-- **Import a CSV** of past outreach, with a preview before anything is saved.
+- **Import a CSV** of past outreach, with a preview before anything is saved. For an hour afterwards the same
+  dialog lists the import with **Take back**, for the wrong file or a file that was read the wrong way.
 - **Download this list as a CSV** and **Recent activity** are under the list.
 - A project's owner adds and removes people, can release a teammate's unused claim, and can make somebody else the
   owner.
@@ -123,11 +124,20 @@ Or use **Import a CSV** on the dashboard. Either way you see what would happen f
   Common names from other tools are recognised (`Email Address`, `LinkedIn Profile`, `Date Sent`, `Stage`), and so is
   LinkedIn's own export of your connections, notes at the top included. The full list is at the top of
   `src/oneknock/importer.py`.
-- With a status column, only rows that say a message went out are imported; "queued" and "draft" are left out, and
-  "unsubscribed" becomes do not contact. The preview counts the rows under each status and says how it was read. If
-  your file has its own word for sent, name it: `--sent-status "Stage 3"`.
+- Only rows that say a message went out are imported. Each row is judged by its own cells: a status ("sent",
+  "replied"), a yes or a tick, or a date under a column such as `Date Sent`. "Queued", "draft", "no" and an empty
+  cell are left out, and "unsubscribed" becomes do not contact. A file with no such column at all is taken to be a
+  list of people you contacted. If your file has its own word for sent, name it: `--sent-status "Stage 3"`.
+- The preview says which column was read as what and which were not read, counts the rows under each status with
+  how it was read, and lists every row it left out with the reason. Read it before you apply: a column of addresses
+  under a name the importer doesn't know shows up there as not read.
 - Importing the same file twice changes nothing. A person somebody else already contacted is reported as a conflict
   and left alone. Ambiguous identities are listed for review; nothing is merged.
+- An import can be taken back for an hour by whoever made it: `oneknock undo-import` lists yours, and
+  `oneknock undo-import 12` takes that one back. Everybody it recorded goes back to how they were before it. Whoever
+  has had something recorded since (a follow-up, a stop, a link with another record, a later import that names them
+  too) stays as they are, and the answer says how many. "Stop" is never taken back: opt-outs the file carried stay,
+  and so does anything it added to somebody who is on do not contact.
 - `oneknock export --out list.csv` writes the list back out: labels, masked hints and who did what, never addresses,
   because the registry doesn't keep them. On a server with sign-in the command line works with an agent's token,
   which can't take the whole list: use **Download the whole list as a CSV** on the dashboard there.
@@ -142,5 +152,7 @@ Or use **Import a CSV** on the dashboard. Either way you see what would happen f
 - Sessions that share one person's token are one operator to the registry. A second session is told "already yours"
   or "already contacted"; it is not refused the way a teammate is.
 - Labels and hints are free text typed by operators and may identify people. `oneknock scrub --days N` erases them.
+- With less than 200 MB free on the server's disk, new claims, imports, follow-ups and projects are refused with that
+  reason. "Stop", and "sent" on a claim already made, are still recorded.
 - The server speaks plain HTTP and must sit behind TLS to be shared. It refuses to listen beyond localhost
   otherwise.

@@ -105,6 +105,15 @@ The server's log (`journalctl -u oneknock`) says when an email could not be sent
 sign-ups was reached. `GET /api/health` shows `"mail": "failing"` for fifteen minutes after a failed email, and the
 sign-in page tells people so.
 
+**Keep an eye on the disk.** With less than 200 MB free, the server refuses new claims, imports, follow-ups and
+projects, and tells whoever asked that the disk is nearly full (HTTP 507). "Stop", and "sent" on a claim already
+made, are still recorded, and people can still sign in. Old backups are the usual cause: `deploy/backup.sh` keeps
+fourteen days of them in the same folder.
+
+**Somebody imported the wrong file.** For an hour they can take it back themselves: **Take back** in the import
+dialog, or `oneknock undo-import` on their own machine. After the hour it stays; there is no command that does it
+for them.
+
 ## Restoring a backup
 
 An archive holds `accounts.db` and `projects/*.db`, each a complete, checked copy.

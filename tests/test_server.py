@@ -746,3 +746,28 @@ def test_a_place_is_given_back_when_no_thread_can_be_started_and_ipv6_loopback_c
     finally:
         six.shutdown()
         six.server_close()
+
+
+def test_an_import_can_be_taken_back_over_http_by_whoever_made_it(served):
+    base, reg = served
+    h = lambda who: {"Content-Type": "application/json", "X-OneKnock-Operator": who}       # noqa: E731
+    code, out = _csv(base, "Email,Status\nasha.rao@example.org,sent\nben.okoro@example.org,sent\n", apply=True)
+    assert code == 200 and out["summary"] == {"imported": 2} and out["import_id"] == 1
+    assert "import_id" not in _csv(base, "Email,Status\ncara@example.org,sent\n")[1]             # a preview has none
+    code, data, _ = _raw(base, "GET", "/api/imports", headers=h("alice"))
+    mine = json.loads(data)["imports"]
+    assert code == 200 and [(i["import_id"], i["rows"]) for i in mine] == [(1, 2)] and mine[0]["until"] > mine[0]["at"]
+    assert json.loads(_raw(base, "GET", "/api/imports", headers=h("bob"))[1]) == {"imports": []}
+    undo = lambda who, n: _raw(base, "POST", "/api/import/undo", {"import_id": n}, h(who))    # noqa: E731
+    code, data, _ = undo("bob", 1)
+    assert code == 409 and json.loads(data) == {"outcome": "not_yours"}
+    assert undo("alice", 7)[0] == 404 and undo("alice", "1")[0] == 400 and undo("alice", None)[0] == 400
+    assert _raw(base, "GET", "/api/import/undo", headers=h("alice"))[0] == 405
+    code, data, _ = undo("alice", 1)
+    assert code == 200 and json.loads(data) == {"outcome": "undone", "undone": 2, "left": 0}
+    assert reg.stats()["people"] == 0 and Client(base, operator="bob").claim(
+        {"email": "asha.rao@example.org"}, "email")["outcome"] == "granted"
+    code, data, _ = undo("alice", 1)
+    assert code == 409 and json.loads(data) == {"outcome": "too_late"}
+    assert json.loads(_raw(base, "GET", "/api/imports", headers=h("alice"))[1]) == {"imports": []}
+    assert Client(base, operator="alice").imports() == []

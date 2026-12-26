@@ -487,3 +487,25 @@ def test_the_stdio_tools_answer_a_list_of_messages_on_one_line(served):
     assert p.returncode == 0
     [answers] = [json.loads(ln) for ln in p.stdout.splitlines()]
     assert [a.get("id") for a in answers] == [1, 2, None] and answers[2]["error"]["code"] == -32600
+
+
+def test_the_command_line_takes_an_import_back(served, tmp_path):
+    base, reg = served
+    f = tmp_path / "sent.csv"
+    f.write_text("Email,Status\nasha.rao@example.org,sent\nben.okoro@example.org,sent\n")
+    assert "No import of yours" in _cli(base, "alice", "undo-import").stdout
+    bare = _cli(base, "alice", "import", str(f), "--apply")         # said once, not as "invalid" on every row
+    assert bare.returncode == 1 and bare.stderr.count("--channel email") == 1 and reg.stats()["people"] == 0
+    done = _cli(base, "alice", "import", str(f), "--channel", "email", "--apply")
+    assert done.returncode == 0 and "oneknock undo-import 1" in done.stdout
+    assert "undo-import" not in _cli(base, "alice", "import", str(f), "--channel", "email").stdout      # a preview
+    listed = _cli(base, "alice", "undo-import")
+    assert listed.returncode == 0 and "import 1: 2 row(s); can be taken back for another 59 minute(s)" in listed.stdout
+    other = _cli(base, "bob", "undo-import", "1")
+    assert other.returncode == 1 and "made by somebody else" in other.stdout and reg.stats()["people"] == 2
+    back = _cli(base, "alice", "undo-import", "1")
+    assert back.returncode == 0 and "taken back. 2 people are as they were before it" in back.stdout
+    assert reg.stats()["people"] == 0
+    again = _cli(base, "alice", "undo-import", "1", "9")
+    assert again.returncode == 1 and "only once" in again.stdout and "no import with that number" in again.stdout
+    assert _cli(base, "alice", "undo-import", "one").returncode == 1

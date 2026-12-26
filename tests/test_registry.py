@@ -1,4 +1,5 @@
 """The registry's rules, one process, no network. Synthetic people only."""
+import json
 import sqlite3
 
 import pytest
@@ -860,3 +861,215 @@ def test_saying_stop_twice_by_name_adds_nobody(reg):
     assert reg.suppress("bob", raw=who)["person"]["person_id"] == first and reg.stats()["people"] == 1
     assert reg.claim("carol", who, "email")["outcome"] == "possible_match"        # and a claim by that name is still asked
     assert reg.suppress("bob", raw={**who, "email": "dana@example.org"})["person"]["person_id"] != first    # an address is its own record
+
+
+# ---- an import can be taken back
+
+def _history(*people, owner="alice"):
+    return [{"identifiers": ids, "owner": owner, "channel": "email", "label": label} for ids, label in people]
+
+
+def test_a_whole_import_can_be_taken_back_and_each_person_is_as_they_were_before(reg, clock):
+    """An import was final. The wrong file, or a file read the wrong way, left every person in it recorded as
+    contacted for good, and the whole team was told Taken."""
+    reg.claim("alice", {"email": "mine@example.org"}, "email")                         # alice's own unused claim
+    reg.claim("bob", {"email": "bobs@example.org"}, "email")                           # bob's unused claim
+    reg.claim("carol", {"email": "carols@example.org"}, "email")
+    reg.sent("carol", 3)                                                               # carol really wrote to this one
+    reg.claim("alice", {"x": "@example_free"}, "x")
+    reg.release("alice", 4)                                                            # known, and free
+    before = (reg.stats(), list(reg.export()))
+    out = reg.import_rows("alice", _history(({"email": "new@example.org", "linkedin": "in/new-example"}, "New Person"),
+                                            ({"email": "mine@example.org"}, None), ({"email": "bobs@example.org"}, None),
+                                            ({"email": "carols@example.org", "x": "@carols_other"}, None),
+                                            ({"x": "@example_free"}, "Now labelled")), apply=True)
+    assert out["summary"] == {"imported": 3, "updated": 1, "conflict": 1} and out["import_id"] == 1
+    assert reg.stats()["double_holds"] == 1                     # bob's unused claim met alice's earlier message
+    assert reg.claim("dave", {"linkedin": "in/new-example"}, "email")["outcome"] == "taken"
+    assert [i["import_id"] for i in reg.imports("alice")] == [1] and reg.imports("bob") == []
+    assert reg.undo_import("bob", 1)["outcome"] == "not_yours"
+    back = reg.undo_import("alice", 1)
+    assert back == {"outcome": "undone", "undone": 5, "left": 0}
+    after = (reg.stats(), list(reg.export()))
+    assert after == before                                  # the list is exactly what it was, the warning gone with it
+    assert reg.imports("alice") == []
+    assert reg.claim("dave", {"linkedin": "in/new-example"}, "email")["outcome"] == "granted"      # nobody is left blocked
+    assert reg.claim("dave", {"x": "@carols_other"}, "x")["outcome"] == "granted"                  # nor wrongly joined
+    assert reg.undo_import("alice", 1)["outcome"] == "too_late"                                    # once
+    assert reg.undo_import("alice", 99)["outcome"] == "not_found"
+    assert [e["action"] for e in reg.events(30) if e["action"].startswith("import")] == ["import_undone", "import"]
+
+
+def test_taking_an_import_back_leaves_what_has_happened_since_and_every_stop(reg, clock):
+    out = reg.import_rows("alice", _history(({"email": "a@example.org"}, None), ({"email": "b@example.org"}, None),
+                                            ({"email": "c@example.org"}, None), ({"email": "d@example.org"}, None))
+                          + [{"identifiers": {"email": "stop@example.org"}, "owner": "alice", "channel": "email", "stop": True}],
+                          apply=True)
+    ids = {p["known_by"][0]["hint"][0]: p["person_id"] for p in reg.people() if p["state"] == "sent"}
+    reg.sent("alice", ids["a"], note="a follow-up")                                    # something recorded since
+    reg.suppress("bob", ids["b"])                                                      # said stop since
+    reg.claim("alice", {"email": "c@example.org", "linkedin": "in/c-example"}, "email")
+    reg.claim("alice", {"x": "@c_other"}, "x")
+    reg.claim("alice", {"linkedin": "in/c-example", "x": "@c_other"}, "x")             # joined with another record since
+    clock.forward(0.5)
+    back = reg.undo_import("alice", out["import_id"])
+    assert back["outcome"] == "undone" and back["undone"] == 1 and back["left"] == 3
+    states = {p["person_id"]: p["state"] for p in reg.people()}
+    assert states[ids["a"]] == "sent" and states[ids["b"]] == "do_not_contact"
+    assert reg.check({"email": "d@example.org"}, viewer="bob")["verdict"] == "free"
+    assert reg.check({"email": "stop@example.org"}, viewer="bob")["verdict"] == "do_not_contact"   # a stop is never taken back
+    assert sum(reg.stats()["states"].values()) == reg.stats()["people"]
+    # after the hour it stays
+    late = reg.import_rows("alice", _history(({"email": "e@example.org"}, None)), apply=True)
+    clock.forward(1.1)
+    assert reg.undo_import("alice", late["import_id"])["outcome"] == "too_late"
+    assert reg.check({"email": "e@example.org"}, viewer="bob")["verdict"] == "taken"
+    # a preview keeps no record and has nothing to take back
+    assert "import_id" not in reg.import_rows("alice", _history(({"email": "f@example.org"}, None)))
+    for wrong in (True, "1", None, 1.5):
+        with pytest.raises(Invalid):
+            reg.undo_import("alice", wrong)
+
+
+def test_a_person_in_two_rows_of_a_file_is_taken_back_whole_or_left_whole(reg, clock):
+    """Row by row, the second row's identifiers went and the first row's message stayed: somebody recorded as
+    contacted and known by nothing, whom a teammate would then be granted."""
+    rows = _history(({"email": "twice@example.org"}, None), ({"email": "twice@example.org", "linkedin": "in/twice-example"}, None),
+                    ({"email": "once@example.org"}, None))
+    first = reg.import_rows("alice", rows, apply=True)
+    assert first["summary"] == {"imported": 2, "updated": 1}
+    pid = reg.people(q="twice@example.org")[0]["person_id"]
+    reg.sent("alice", pid, note="a follow-up")
+    assert reg.undo_import("alice", first["import_id"]) == {"outcome": "undone", "undone": 1, "left": 1}
+    assert reg.claim("bob", {"linkedin": "in/twice-example"}, "linkedin")["outcome"] == "taken"       # both rows stand
+    assert reg.claim("bob", {"email": "twice@example.org"}, "email")["outcome"] == "taken"
+    assert reg.claim("bob", {"email": "once@example.org"}, "email")["outcome"] == "granted"
+    # and with nothing recorded since, both rows go
+    second = reg.import_rows("alice", _history(({"x": "@example_two"}, "Two Rows"),
+                                               ({"x": "@example_two", "email": "two@example.org"}, None)), apply=True)
+    assert reg.undo_import("alice", second["import_id"]) == {"outcome": "undone", "undone": 1, "left": 0}
+    assert reg.check({"email": "two@example.org"}, viewer="bob")["verdict"] == "free"
+    assert reg.check({"x": "@example_two"}, viewer="bob")["verdict"] == "free"
+    assert not [p for p in reg.people() if p["label"] == "Two Rows"]
+
+
+def test_somebody_a_later_import_names_too_stays_when_the_earlier_one_is_taken_back(reg, clock):
+    """The file read wrongly, then the corrected file, then "take the first one back": whoever the corrected file
+    also names has been contacted, and the rest have not."""
+    wrong = reg.import_rows("alice", _history(({"email": "a@example.org"}, None), ({"email": "b@example.org"}, None),
+                                              ({"email": "c@example.org"}, None)), apply=True)
+    right = reg.import_rows("alice", _history(({"email": "a@example.org"}, None)), apply=True)
+    assert right["summary"] == {"unchanged": 1}
+    assert [i["import_id"] for i in reg.imports("alice")] == [right["import_id"], wrong["import_id"]]
+    assert reg.undo_import("alice", wrong["import_id"]) == {"outcome": "undone", "undone": 2, "left": 1}
+    seen = lambda who: reg.check({"email": f"{who}@example.org"}, viewer="bob")["verdict"]       # noqa: E731
+    assert [seen(w) for w in "abc"] == ["taken", "free", "free"]
+    # taking the later one back first, and then the earlier, clears everybody
+    one = reg.import_rows("alice", _history(({"email": "d@example.org"}, None)), apply=True)
+    two = reg.import_rows("alice", _history(({"email": "d@example.org", "x": "@example_d"}, None)), apply=True)
+    assert reg.undo_import("alice", two["import_id"]) == {"outcome": "undone", "undone": 1, "left": 0}
+    assert reg.check({"x": "@example_d"}, viewer="bob")["verdict"] == "free" and seen("d") == "taken"
+    assert reg.undo_import("alice", one["import_id"]) == {"outcome": "undone", "undone": 1, "left": 0}
+    assert seen("d") == "free"
+
+
+def test_taking_an_import_back_never_reuses_a_number_and_survives_somebody_leaving(reg, clock):
+    out = reg.import_rows("alice", _history(({"email": "gone@example.org"}, "Gone Soon")), apply=True)
+    gone = out["rows"][0]["person_id"]
+    reg.undo_import("alice", out["import_id"])
+    fresh = reg.claim("bob", {"email": "fresh@example.org"}, "email")["person"]["person_id"]
+    assert fresh != gone                                        # a teammate's open page may still speak of that number
+    assert reg.sent("alice", gone)["outcome"] == "not_found" and reg.suppress("bob", gone)["outcome"] == "not_found"
+    with pytest.raises(Invalid):
+        reg.claim("bob", {"name": "Gone Soon", "org": "Example"}, "email", same_as=gone)
+    # Bob's unused claim was taken over by Alice's import; Bob leaves the service; Alice takes the import back
+    reg.claim("bob", {"email": "held@example.org"}, "email")
+    theirs = reg.import_rows("alice", _history(({"email": "held@example.org"}, None)), apply=True)
+    mine = reg.import_rows("bob", _history(({"email": "bobs-own@example.org"}, None), owner="bob"), apply=True)
+    reg.forget("bob", "former member")
+    assert reg.undo_import("former member", mine["import_id"])["outcome"] == "too_late"      # nobody can, as him
+    assert reg.undo_import("alice", theirs["import_id"])["outcome"] == "undone"
+    held = reg.people(q="held@example.org")[0]
+    assert (held["state"], held["owner"]) == ("claimed", "former member")
+    assert "bob" not in json.dumps([reg.stats(), list(reg.export()), reg.events(100)])
+
+
+def test_a_nearly_full_disk_refuses_what_grows_and_still_records_stop_and_the_first_sent(reg, monkeypatch):
+    """A disk that fills up fails every write. Before that point claims and imports are refused with a reason,
+    while "stop" and the message on a claim already made are still recorded: they are what the rule rests on."""
+    import oneknock.registry as registry
+    pid = reg.claim("alice", ASHA, "email")["person"]["person_id"]
+    monkeypatch.setattr(registry, "MIN_FREE_BYTES", 1 << 62)
+    for grows in (lambda: reg.claim("bob", {"email": "new@example.org"}, "email"),
+                  lambda: reg.import_rows("alice", _history(({"email": "old@example.org"}, None)), apply=True)):
+        with pytest.raises(registry.Full, match="disk is nearly full"):
+            grows()
+    assert reg.sent("alice", pid)["outcome"] == "recorded"                      # the claim was made: its message counts
+    with pytest.raises(registry.Full):
+        reg.sent("alice", pid, note="a follow-up")
+    assert reg.suppress("bob", raw={"email": "stop@example.org"})["outcome"] == "suppressed"
+    assert reg.check({"email": "stop@example.org"}, viewer="alice")["verdict"] == "do_not_contact"
+    assert reg.stats()["people"] == 2
+    monkeypatch.undo()
+    assert reg.claim("bob", {"email": "new@example.org"}, "email")["outcome"] == "granted"
+
+
+def test_what_an_import_wrote_is_kept_only_while_it_can_be_taken_back(reg, clock):
+    out = reg.import_rows("alice", _history(({"email": "a@example.org"}, None), ({"email": "b@example.org"}, None)), apply=True)
+    count = lambda: sqlite3.connect(reg.path).execute("SELECT COUNT(*) FROM import_log").fetchone()[0]     # noqa: E731
+    assert count() == 2 and reg.imports("alice")[0]["minutes_left"] == 60
+    clock.forward(0.5)
+    reg.claim("bob", {"email": "c@example.org"}, "email")
+    assert count() == 2 and reg.imports("alice")[0]["minutes_left"] == 30
+    clock.forward(0.6)
+    assert reg.imports("alice") == []
+    reg.claim("bob", {"email": "d@example.org"}, "email")                       # any claim after the hour clears them
+    assert count() == 0 and reg.undo_import("alice", out["import_id"])["outcome"] == "too_late"
+    # an import with nothing to take back (opt-outs only) is not offered
+    stops = reg.import_rows("alice", [{"identifiers": {"email": "s@example.org"}, "owner": "alice", "channel": "email",
+                                       "stop": True}], apply=True)
+    assert "import_id" not in stops and reg.imports("alice") == []
+
+
+def test_taking_an_import_back_never_narrows_a_stop(reg, clock):
+    """Whoever is on do-not-contact keeps every identifier the import gave them. Taking it away again lost a stop:
+    an opt-out row further down the file, or a teammate's "Said stop" an hour later, that named the person by one
+    of those identifiers and so added nothing of its own."""
+    reg.suppress("bob", raw={"email": "before@example.org"})
+    stop = {"identifiers": {"email": "optout@example.org", "linkedin": "in/optout-example"}, "owner": "alice",
+            "channel": "email", "stop": True}
+    out = reg.import_rows("alice", [stop] + _history(
+        ({"email": "optout@example.org", "x": "@example_optout"}, None),          # the same person, further down
+        ({"email": "before@example.org", "x": "@example_before"}, None),          # said stop before the import
+        ({"email": "plain@example.org"}, None)), apply=True)
+    assert out["summary"] == {"do_not_contact": 3, "imported": 1}
+    verdict = lambda **ids: reg.check(ids, viewer="carol")["verdict"]             # noqa: E731
+    assert verdict(x="@example_before") == verdict(x="@example_optout") == "do_not_contact"
+    assert reg.suppress("carol", raw={"x": "@example_before"})["outcome"] == "suppressed"       # a stop given by it since
+    assert reg.undo_import("alice", out["import_id"]) == {"outcome": "undone", "undone": 1, "left": 0}
+    assert verdict(email="optout@example.org") == verdict(linkedin="in/optout-example") == "do_not_contact"
+    assert verdict(email="before@example.org") == verdict(x="@example_before") == "do_not_contact"
+    assert verdict(x="@example_optout") == "do_not_contact" and verdict(email="plain@example.org") == "free"
+    assert reg.stats()["states"] == {"claimed": 0, "sent": 0, "do_not_contact": 2, "free": 0, "expired": 0}
+    # the same, when the opt-out row comes after the row that taught the registry the other identifiers
+    later = reg.import_rows("alice", _history(({"email": "late@example.org", "linkedin": "in/late-example"}, None))
+                            + [dict(stop, identifiers={"email": "late@example.org"}),
+                               dict(stop, identifiers={"linkedin": "in/late-example"})], apply=True)
+    assert reg.undo_import("alice", later["import_id"]) == {"outcome": "undone", "undone": 0, "left": 1}
+    assert verdict(email="late@example.org") == verdict(linkedin="in/late-example") == "do_not_contact"
+
+
+def test_undo_sent_never_takes_back_what_an_import_recorded(reg, clock):
+    """A message pressed by hand and one from the holder's own history, on records that turned out to be one
+    person: two undos took both back, and the person was a claim that would lapse."""
+    hand = reg.claim("alice", {"x": "@example_asha"}, "x")["person"]["person_id"]
+    reg.sent("alice", hand)
+    clock.forward(0.02)
+    reg.import_rows("alice", _history(({"email": "asha.rao@example.org"}, None)), apply=True)
+    joined = reg.claim("alice", {"x": "@example_asha", "email": "asha.rao@example.org"}, "x")
+    assert joined["outcome"] == "already_contacted" and "undo_until" in joined["person"]
+    back = reg.unsend("alice", hand)
+    assert back["outcome"] == "undone" and back["person"]["state"] == "sent"      # history says they were contacted
+    assert reg.unsend("alice", hand)["outcome"] == "too_late"
+    clock.forward(100)
+    assert reg.claim("bob", {"x": "@example_asha"}, "x")["outcome"] == "taken"

@@ -23,7 +23,7 @@ import threading
 from pathlib import Path
 from urllib.parse import quote
 
-from .registry import Gone, Invalid, Registry, Store, clean_owner, seal
+from .registry import Gone, Invalid, Registry, Store, clean_owner, room, seal
 
 CODE_MINUTES, CODE_TRIES, SESSION_DAYS = 10, 5, 30
 CODES_PER_EMAIL, CODES_PER_IP, INVITES_PER_PERSON = 5, 30, 20        # per hour, per hour, per day
@@ -314,6 +314,7 @@ class Accounts(Store):
             raise Invalid("give the project a name")
         plan = self.plan(email) if self.plans else None
         most = PLANS[plan][0] if plan else MAX_PROJECTS
+        room(self.folder / "projects" / "x")        # each project is a new file: none on a disk that is nearly full
         with self._tx() as c:
             if c.execute("SELECT COUNT(*) n FROM members WHERE email = ? AND role = 'owner'",
                          (email,)).fetchone()["n"] >= most:

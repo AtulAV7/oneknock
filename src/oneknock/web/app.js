@@ -378,6 +378,41 @@
     picked = null; $("f-import").reset(); say($("f-import").querySelector(".msg"), ""); say($("import-msg"), "");
     $("f-import").hidden = false; $("import-out").hidden = true;
   }
+  // The wrong file, or a file read the wrong way: for an hour the whole import can be taken back. They are listed
+  // in the import dialog each time it opens, so the way back is still there after the dialog was closed.
+  async function recentImports(keep) {
+    const project = here();
+    if (!keep) { say($("import-recent-done"), ""); say($("import-recent-msg"), ""); }
+    let list = [];
+    try { list = (await api("/api/imports", null, { project })).imports || []; } catch { /* the list itself says what is wrong */ }
+    if (project !== here()) return;
+    const clock = (s) => new Date(s).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+    $("import-recent-list").replaceChildren(...list.map((it) => {
+      const b = el("button", { class: "quiet", type: "button", text: "Take back" });
+      b.addEventListener("click", () => takeBack(it, project, b));
+      return el("li", {}, el("span", { text: `${clock(it.at)}: an import of ${it.rows} ${it.rows === 1 ? "row" : "rows"}` }),
+        el("small", { text: "until " + clock(it.until) }), b);
+    }));
+    $("import-recent").hidden = !list.length && $("import-recent-done").hidden && $("import-recent-msg").hidden;
+  }
+  async function takeBack(it, project, button) {
+    if (!confirm(`Take back the import of ${it.rows} ${it.rows === 1 ? "row" : "rows"}?\n\nEverybody it recorded goes back to how they were before it. Anybody something has happened to since stays as they are, and so does everybody on do not contact.`)) return;
+    button.disabled = true; say($("import-recent-done"), ""); say($("import-recent-msg"), "");
+    try {
+      const out = await api("/api/import/undo", { import_id: it.import_id }, { project, wait: 120000 });
+      if (out.outcome === "undone") {
+        const n = (k, one, many) => `${k} ${k === 1 ? one : many}`;
+        say($("import-recent-done"), `Taken back. ${n(out.undone, "person is", "people are")} as they were before it.`
+          + (out.left ? ` ${n(out.left, "person has", "people have")} had something recorded since, and stay as they are.` : ""));
+        if (!$("import-out").hidden) importForm();          // what the dialog still showed as "Done" is no longer so
+        $("import-recent-done").focus();
+      } else say($("import-recent-msg"), out.outcome === "too_late" ? "An import can be taken back for an hour, and once. This one stays."
+        : out.outcome === "not_yours" ? "This import was made by somebody else." : "That import isn't in this list.");
+    } catch (e) {
+      say($("import-recent-msg"), e.status ? e.message : "No answer came back, so it isn't known whether the import was taken back. Look at the list before you try again.");
+    }
+    state.sig = null; refresh(); recentImports(true);
+  }
   async function base64(file) {
     const bytes = new Uint8Array(await file.arrayBuffer());
     let text = "";
@@ -414,10 +449,11 @@
     const people = n("imported") + n("updated");
     $("btn-apply").hidden = done || !changes;
     $("btn-apply").textContent = people ? `Import ${people} ${people === 1 ? "person" : "people"}` : "Record the opt-outs";
+    if (done) recentImports();
     $("btn-again").textContent = done ? "Import another file" : "Pick another file";
     $("f-import").hidden = true; $("import-out").hidden = false; $("import-title").focus();
   }
-  $("btn-import").addEventListener("click", () => { importForm(); if (!$("d-import").open) $("d-import").showModal(); });
+  $("btn-import").addEventListener("click", () => { importForm(); recentImports(); if (!$("d-import").open) $("d-import").showModal(); });
   $("btn-again").addEventListener("click", importForm);
   onSubmit($("f-import"), $("f-import").querySelector(".msg"), async (f) => {
     const file = f.get("file");
@@ -575,8 +611,9 @@
       $("n-claimed").textContent = st.states.claimed; $("n-sent").textContent = st.states.sent; $("n-dnc").textContent = st.states.do_not_contact;
       const names = Object.keys(st.owners).sort();
       $("owners").replaceChildren(...(names.length ? names.map((n) => el("span", {}, el("strong", { text: n }), el("i", { text: `  ${st.owners[n].claimed} claimed · ${st.owners[n].sent} contacted` }))) : [el("i", { text: "No claims yet" })]));
-      state.doubles = st.double_holds;
-      $("double").hidden = !(st.double_holds > Number(localStorage.getItem(DOUBLES + (here() || "list")) || 0));
+      // Seen up to which one, not how many: one that was taken back with its import must not hide the next.
+      state.doubles = st.double_last || 0;
+      $("double").hidden = !(state.doubles > Number(localStorage.getItem(DOUBLES + (here() || "list")) || 0));
       $("double-text").textContent = st.double_holds ? `${st.double_holds === 1 ? "Once" : st.double_holds + " times"}, two people had each been told yes before the registry learned they meant one person. ` : "";
       conn(state.auth === "email" ? "Signed in" : state.auth === "token" ? "Signed in as " + state.me : "This machine only · " + state.me, "ok");
     } catch (e) {
@@ -624,6 +661,7 @@
       release: "released " + n + (d.held_by ? ", which " + d.held_by + " had claimed" : ""),
       suppress: "marked " + n + " do not contact",
       import: "imported " + (d.rows || 0) + " row(s) of past outreach",
+      import_undone: "took an import back: " + (d.undone || 0) + (d.undone === 1 ? " person is" : " people are") + " as they were before it" + (d.left ? ", " + d.left + " stayed as they are" : ""),
       link: "said " + n + " and a look-alike are one person",
       merge: "showed that " + n + " and #" + d.absorbed + " are one person",
       double_hold: `${n}: ${d.kept} and ${d.lost} had both been told yes. ${d.lost} had ${d.lost_state === "sent" ? "contacted" : "claimed"} them${d.lost_channel ? " on " + (CHANNEL[d.lost_channel] || d.lost_channel) : ""}. ${d.kept} holds them now`,

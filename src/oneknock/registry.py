@@ -16,6 +16,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import sqlite3
 import threading
 import time
@@ -26,6 +27,8 @@ from .identity import CHANNELS, FIELDS, Alias, fingerprint, identify
 
 DEFAULT_TTL_HOURS = 72
 UNDO_MINUTES = 15           # how long "sent" can be taken back by whoever recorded it; after that it is permanent
+IMPORT_UNDO_MINUTES = 60    # how long an import can be taken back as a whole by whoever made it
+MIN_FREE_BYTES = 200 * 1024 * 1024      # of the disk: with less, nothing that grows is taken, so "stop" still can be
 _FIELD = {"email": "email address", "linkedin": "LinkedIn profile", "x": "X handle"}
 # A look-alike in one of these states is a question for a person. An expired claim counts: its holder can still record
 # a message, so a second operator must not be waved through without the question.
@@ -72,6 +75,16 @@ CREATE TABLE IF NOT EXISTS distinct_pairs(         -- a person decided these two
 CREATE TABLE IF NOT EXISTS operators(
   name TEXT PRIMARY KEY, token_sha256 TEXT NOT NULL UNIQUE, created_at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS imports(                -- each import that was applied. Kept: its number is never reused
+  id INTEGER PRIMARY KEY, actor TEXT NOT NULL, at REAL NOT NULL, rows INTEGER NOT NULL,
+  event_from INTEGER NOT NULL, event_to INTEGER NOT NULL,      -- the events it logged have ids in (from, to]
+  undone_at REAL, closed INTEGER NOT NULL DEFAULT 0);          -- closed: can't be taken back any more
+CREATE TABLE IF NOT EXISTS import_log(             -- what it wrote, row by row, kept only while it can be taken back
+  import_id INTEGER NOT NULL, person_id INTEGER NOT NULL, made INTEGER NOT NULL, label_set INTEGER NOT NULL,
+  dnc INTEGER NOT NULL,                            -- they were on do-not-contact already: only identifiers were added
+  alias_from INTEGER NOT NULL, alias_to INTEGER NOT NULL,      -- the aliases this row added have ids in (from, to]
+  before TEXT, hold TEXT, touch INTEGER);
+CREATE INDEX IF NOT EXISTS import_log_id ON import_log(import_id);
 CREATE INDEX IF NOT EXISTS holds_owner ON holds(owner);
 CREATE INDEX IF NOT EXISTS holds_state ON holds(state, expires_at);
 CREATE INDEX IF NOT EXISTS persons_dnc ON persons(id) WHERE dnc = 1;
@@ -119,6 +132,17 @@ def seal(c, pepper: str | None):
                           + ("" if pepper else " and none is set now")
                           + ". With the wrong one nobody in it would match: everybody would read as free and "
                             "\"do not contact\" would be forgotten. Start again with the pepper it was made with.")
+
+
+def room(path) -> None:
+    """Before something that makes a file grow: is there disk left for it? A disk that fills up fails every write,
+    "stop" and signing in among them, so growth is refused while there is still room for those."""
+    try:
+        free = shutil.disk_usage(os.path.dirname(os.path.abspath(str(path)))).free
+    except OSError:
+        return
+    if free < MIN_FREE_BYTES:
+        raise Full("the server's disk is nearly full, so nothing new can be recorded; tell whoever runs it")
 
 
 def _iso(t: float | None) -> str | None:
@@ -290,11 +314,30 @@ class Registry(Store):
     # ---- plumbing
 
     def _room(self):
-        """Before anything that makes the file grow. Not before `suppress`: "stop" must always be recorded."""
+        """Before anything that makes the file grow without end: a claim, an import, a follow-up. Not before "stop",
+        and not before the first "sent" on a claim: those two are what keeps a person from a second knock, they are
+        small, and there are only as many of them as there are claims."""
         if self.max_bytes and not os.path.exists(self.path):
             raise Gone(self.path)
         if self.max_bytes and os.path.getsize(self.path) > self.max_bytes:
             raise Full("this project's list is full; delete the project or write to us")
+        room(self.path)
+
+    @staticmethod
+    def _top(c, table: str) -> int:
+        """The highest id handed out in `table` so far: rows added after this have a higher one."""
+        return c.execute(f"SELECT COALESCE(MAX(id), 0) m FROM {table}").fetchone()["m"]
+
+    @staticmethod
+    def _tidy(c, now: float) -> None:
+        """What an import wrote is kept only while it can be taken back. Imports are numbered in the order they
+        were made, so the oldest one's notes are looked at, and no more when those are still wanted."""
+        for _ in range(100):
+            r = c.execute("SELECT i.id, i.at FROM import_log l JOIN imports i ON i.id = l.import_id "
+                          "ORDER BY l.import_id LIMIT 1").fetchone()
+            if not r or 0 <= now - r["at"] <= IMPORT_UNDO_MINUTES * 60:
+                return
+            c.execute("DELETE FROM import_log WHERE import_id = ?", (r["id"],))
 
     def _aliases(self, raw: dict, strict: bool = False) -> tuple[list[tuple[Alias, str]], list[str]]:
         """`strict` is for asking and claiming: an address or profile that was given but can't be used is an error
@@ -479,6 +522,8 @@ class Registry(Store):
                 return None
             if r["merged_into"] is None:
                 return pid
+            if r["merged_into"] == pid:         # taken back with the import that added them: nobody's number now
+                return None
             pid = r["merged_into"]
         return None
 
@@ -556,6 +601,7 @@ class Registry(Store):
         lapsed: dict | None = None
         with self._tx() as c:
             now = self.clock()
+            self._tidy(c, now)
             strong, weak = self._matches(c, fps)
             if len(strong) > 1:
                 self._merge(c, sorted(strong), owner, now, doubles)
@@ -630,7 +676,6 @@ class Registry(Store):
         """Record that the message went out. Only the holder can; there is no sending without a claim."""
         owner = clean_owner(owner)
         channel, note, person_id = _channel(channel, optional=True), _line(note, "note", 200), _record(person_id)
-        self._room()
         with self._tx() as c:
             now = self.clock()
             pid = self._locate(c, person_id, raw, owner)
@@ -641,6 +686,8 @@ class Registry(Store):
                 return {"outcome": "do_not_contact", "person": v}
             if v["owner"] != owner or v["state"] == "free":
                 return {"outcome": "not_yours", "person": v}
+            if v["state"] == "sent":
+                self._room()        # a follow-up needs room; the first message on a claim is always recorded
             ch = channel or v["channel"]
             if raw:                 # the holder may name another identifier of theirs while recording
                 with contextlib.suppress(Invalid):
@@ -680,18 +727,19 @@ class Registry(Store):
                 return {"outcome": "do_not_contact" if v["state"] == "do_not_contact" else "not_yours", "person": v}
             if not v.get("undo_until"):
                 return {"outcome": "too_late", "person": v}
-            mine = c.execute("SELECT id FROM touches WHERE person_id = ? AND owner = ? AND at >= ? ORDER BY at, id",
-                             (pid, owner, h["pressed_at"])).fetchall()
+            # What was recorded by hand since "sent" was pressed. Never what an import recorded: that is history.
+            hand = "person_id = ? AND owner = ? AND at >= ? AND (note IS NULL OR note NOT LIKE 'imported by %')"
+            mine = c.execute(f"SELECT id FROM touches WHERE {hand} ORDER BY at, id", (pid, owner, h["pressed_at"])).fetchall()
             if len(mine) > 1:           # a follow-up since: only that is taken back
                 c.execute("DELETE FROM touches WHERE id = ?", (mine[-1]["id"],))
                 self._event(c, now, owner, "unsent", pid, follow_up=True)
                 return {"outcome": "undone", "person": self._view(c, pid, now)}
-            c.execute("DELETE FROM touches WHERE person_id = ? AND owner = ? AND at >= ?", (pid, owner, h["pressed_at"]))
-            other = c.execute("SELECT owner, channel, at FROM touches WHERE person_id = ? AND owner != ? "
-                              "ORDER BY at DESC, id DESC LIMIT 1", (pid, owner)).fetchone()
-            if other:                   # somebody else's message is on this record: they have heard from us
+            c.execute(f"DELETE FROM touches WHERE {hand}", (pid, owner, h["pressed_at"]))
+            other = c.execute("SELECT owner, channel, at FROM touches WHERE person_id = ? ORDER BY at DESC, id DESC "
+                              "LIMIT 1", (pid,)).fetchone()
+            if other:                   # another message is on this record (a teammate's, or history): they have
                 c.execute("UPDATE holds SET owner = ?, channel = ?, sent_at = ?, pressed_at = NULL WHERE person_id = ?",
-                          (other["owner"], other["channel"], other["at"], pid))
+                          (other["owner"], other["channel"], other["at"], pid))        # heard from us, and stay so
                 self._event(c, now, owner, "unsent", pid, now_held_by=other["owner"])
             else:
                 c.execute("UPDATE holds SET state = 'claimed', sent_at = NULL, pressed_at = NULL, expires_at = ? "
@@ -831,11 +879,21 @@ class Registry(Store):
             try:
                 c.execute("BEGIN IMMEDIATE")
                 now = self.clock()
+                first_event, journal, made = self._top(c, "events"), [], None
                 for n, row in enumerate(rows, 1):
-                    results.append(dict(self._import_one(c, actor, row, now) if isinstance(row, dict) else
+                    results.append(dict(self._import_one(c, actor, row, now, journal) if isinstance(row, dict) else
                                         {"outcome": "invalid", "reason": "this row is not a set of fields"}, row=n))
+                if apply and journal:
+                    # What this import wrote, kept for as long as it can be taken back, and no longer.
+                    self._tidy(c, now)
+                    made = c.execute("INSERT INTO imports(actor, at, rows, event_from, event_to) VALUES (?,?,?,?,?)",
+                                     (actor, now, len(rows), first_event, self._top(c, "events"))).lastrowid
+                    c.executemany("INSERT INTO import_log VALUES (?,?,?,?,?,?,?,?,?,?)", [
+                        (made, j["person_id"], int(j["made"]), int(j["label_set"]), int(j["dnc"]), j["alias_from"],
+                         j["alias_to"], json.dumps(j["before"]) if j["before"] else None,
+                         json.dumps(j["hold"]) if j["hold"] else None, j["touch"]) for j in journal])
                 if apply:
-                    self._event(c, now, actor, "import", None, rows=len(rows))
+                    self._event(c, now, actor, "import", None, rows=len(rows), **({"import_id": made} if made else {}))
                 c.execute("COMMIT" if apply else "ROLLBACK")
             except BaseException:
                 with contextlib.suppress(sqlite3.Error):
@@ -846,12 +904,115 @@ class Registry(Store):
         summary: dict[str, int] = {}
         for r in results:
             summary[r["outcome"]] = summary.get(r["outcome"], 0) + 1
-        return {"applied": bool(apply), "summary": summary, "rows": results}
+        return {"applied": bool(apply), "summary": summary, "rows": results, **({"import_id": made} if made else {})}
 
-    def _import_one(self, c, actor: str, row: dict, now: float) -> dict:
+    def imports(self, actor: str) -> list[dict]:
+        """The caller's own imports that can still be taken back, newest first."""
+        actor = clean_owner(actor)
+        with self._tx(write=False) as c:
+            now = self.clock()
+            return [{"import_id": r["id"], "at": _iso(r["at"]), "rows": r["rows"],
+                     "until": _iso(r["at"] + IMPORT_UNDO_MINUTES * 60),
+                     "minutes_left": max(0, int((r["at"] + IMPORT_UNDO_MINUTES * 60 - now) // 60))}
+                    for r in c.execute("SELECT id, at, rows FROM imports WHERE actor = ? AND undone_at IS NULL AND "
+                                       "closed = 0 AND at >= ? AND at <= ? ORDER BY id DESC LIMIT 50",
+                                       (actor, now - IMPORT_UNDO_MINUTES * 60, now))]
+
+    def undo_import(self, actor: str, import_id) -> dict:
+        """Take a whole import back: the wrong file, or a file read the wrong way. Only whoever made it, and only for
+        IMPORT_UNDO_MINUTES.
+
+        Each person the import wrote something for is put back as they were before it: the record of a message
+        goes, a claim it replaced is held again, the identifiers it added are forgotten, and somebody it added who
+        is known by nothing else leaves the list. Whoever something has happened to since is left exactly as they
+        are, and counted: a follow-up was recorded, they said stop, the record was joined with another, or a later
+        import names them too. "Stop" is never taken back or narrowed: opt-outs the file carried stay, and so
+        does every identifier the import added to somebody who is on do-not-contact.
+          undone      with `undone` and `left`, the number of people each way
+          too_late    longer ago than that, or taken back already
+          not_yours   somebody else's import
+        """
+        actor, import_id = clean_owner(actor), _record(import_id, "import_id")
+        if import_id is None:
+            raise Invalid("import_id must be the number of an import")
+        with self._tx() as c:
+            now = self.clock()
+            imp = c.execute("SELECT * FROM imports WHERE id = ?", (import_id,)).fetchone()
+            if not imp:
+                return {"outcome": "not_found"}
+            if imp["actor"] != actor:
+                return {"outcome": "not_yours"}
+            self._tidy(c, now)
+            if imp["undone_at"] is not None or imp["closed"] or not 0 <= now - imp["at"] <= IMPORT_UNDO_MINUTES * 60:
+                return {"outcome": "too_late"}
+            since = {r["person_id"] for r in c.execute(
+                "SELECT person_id FROM events WHERE id > ? AND action = 'merge'", (imp["event_to"],))}
+            since |= {r["person_id"] for r in c.execute(
+                "SELECT DISTINCT person_id FROM import_log WHERE import_id > ?", (import_id,))}
+            people: dict[int, list] = {}        # decided person by person: two rows of a file can be one person
+            for j in c.execute("SELECT * FROM import_log WHERE import_id = ? ORDER BY rowid", (import_id,)):
+                people.setdefault(j["person_id"], []).append(j)
+            # the aliases one row added: its own range of ids, made at the import's own moment
+            ours = "person_id = ? AND id > ? AND id <= ? AND created_at = ?"
+            undone = left = 0
+            for pid, entries in people.items():
+                spans = [(pid, j["alias_from"], j["alias_to"], imp["at"]) for j in entries if j["alias_to"] > j["alias_from"]]
+                wrote = next((j for j in entries if j["hold"]), None)       # at most one row of a file writes a hold
+                if not wrote and not any(j["made"] or j["label_set"] for j in entries) and not any(
+                        c.execute(f"SELECT 1 FROM aliases WHERE {ours}", span).fetchone() for span in spans):
+                    continue                    # the import changed nothing for them
+                p = c.execute("SELECT dnc, merged_into FROM persons WHERE id = ?", (pid,)).fetchone()
+                if p is not None and p["dnc"] and all(j["dnc"] for j in entries):
+                    # On do-not-contact before the import reached them: it only added identifiers, and those stay.
+                    # A stop given since, by one of them, rests on it; a stop is never narrowed.
+                    continue
+                ok = p is not None and not p["dnc"] and p["merged_into"] is None and pid not in since
+                if ok and wrote:                # the hold and the message are still exactly what the import wrote
+                    hold = json.loads(wrote["hold"])
+                    h = c.execute("SELECT * FROM holds WHERE person_id = ?", (pid,)).fetchone()
+                    ok = (h is not None and h["pressed_at"] is None and all(h[k] == v for k, v in hold.items())
+                          and c.execute("SELECT 1 FROM touches WHERE id = ? AND person_id = ?",
+                                        (wrote["touch"], pid)).fetchone() is not None
+                          and c.execute("SELECT 1 FROM touches WHERE person_id = ? AND id > ?",
+                                        (pid, wrote["touch"])).fetchone() is None)
+                if not ok:
+                    left += 1
+                    continue
+                if wrote:
+                    c.execute("DELETE FROM touches WHERE id = ?", (wrote["touch"],))
+                    c.execute("DELETE FROM holds WHERE person_id = ?", (pid,))
+                    if wrote["before"]:         # the claim the import took over is held again, as it was
+                        was = json.loads(wrote["before"])
+                        c.execute("INSERT INTO holds(person_id, owner, channel, state, claimed_at, expires_at, sent_at, "
+                                  "pressed_at) VALUES (?,?,?,?,?,?,?,?)",
+                                  (pid, was["owner"], was["channel"], was["state"], was["claimed_at"],
+                                   was["expires_at"], was["sent_at"], was["pressed_at"]))
+                    # and the warning that their claim met an earlier message is no longer true
+                    c.execute("DELETE FROM events WHERE id > ? AND id <= ? AND action = 'double_hold' AND person_id = ?",
+                              (imp["event_from"], imp["event_to"], pid))
+                for span in spans:
+                    c.execute(f"DELETE FROM aliases WHERE {ours}", span)
+                if any(j["label_set"] for j in entries):
+                    c.execute("UPDATE persons SET label = NULL WHERE id = ?", (pid,))
+                if any(j["made"] for j in entries) and not c.execute(
+                        "SELECT 1 FROM aliases WHERE person_id = ? UNION ALL SELECT 1 FROM holds WHERE person_id = ? "
+                        "UNION ALL SELECT 1 FROM touches WHERE person_id = ?", (pid, pid, pid)).fetchone():
+                    # Nothing is left of them. The row stays, pointing at itself: it is in no list, and its number
+                    # is never given to somebody else, because the activity log and a teammate's open page speak of
+                    # people by their numbers.
+                    c.execute("DELETE FROM distinct_pairs WHERE a = ? OR b = ?", (pid, pid))
+                    c.execute("UPDATE persons SET merged_into = id, label = NULL WHERE id = ?", (pid,))
+                undone += 1
+            c.execute("UPDATE imports SET undone_at = ? WHERE id = ?", (now, import_id))
+            c.execute("DELETE FROM import_log WHERE import_id = ?", (import_id,))
+            self._event(c, now, actor, "import_undone", None, import_id=import_id, undone=undone, left=left)
+        self._settle()
+        return {"outcome": "undone", "undone": undone, "left": left}
+
+    def _import_one(self, c, actor: str, row: dict, now: float, journal: list | None = None) -> dict:
         """One row's outcome, with "notes" for what a person should know that didn't stop the row."""
         notes: list[str] = []
-        out = self._import_row(c, actor, row, now, notes)
+        out = self._import_row(c, actor, row, now, notes, [] if journal is None else journal)
         return dict(out, notes=notes) if notes and out["outcome"] != "invalid" else out
 
     def _with_others(self, fps: list, row: dict) -> list:
@@ -866,7 +1027,8 @@ class Registry(Store):
                     fps.append((a, fp))
         return fps
 
-    def _import_row(self, c, actor: str, row: dict, now: float, notes: list[str]) -> dict:
+    def _import_row(self, c, actor: str, row: dict, now: float, notes: list[str], journal: list) -> dict:
+        """`journal` is told what was written for whom, so that the import can be taken back (see undo_import)."""
         if row.get("stop") is True:                 # the file says they asked not to be contacted
             try:
                 fps, ignored = self._aliases(row.get("identifiers") or {})
@@ -953,6 +1115,7 @@ class Registry(Store):
                                       "address apart from a +tag) but nothing proves it. Add a same_as column "
                                       "with that record's number, or distinct=yes, and import again"}
         label = _line(row.get("label"), "label", 120) if isinstance(row.get("label"), str) else None
+        new = pid is None
         if pid is None:
             pid = c.execute("INSERT INTO persons(label, created_at) VALUES (?, ?)", (label, at)).lastrowid
         if distinct:
@@ -960,12 +1123,19 @@ class Registry(Store):
                 if v["person_id"] != pid:
                     self._distinct(c, pid, v["person_id"], weak[v["person_id"]])
         v = self._view(c, pid, now)
-        if v["state"] == "do_not_contact":
-            self._attach(c, pid, fps, now)       # the block now covers this row's other identifiers too
+        # Whatever becomes of the row, the record learns its identifiers, as it does from a refused claim: a later
+        # claim by any of them finds it. Which ones this row added is noted, so the import can be taken back.
+        first = self._top(c, "aliases")
+        self._attach(c, pid, fps, now)
+        wrote = {"person_id": pid, "made": new, "label_set": bool(new and label), "dnc": False, "before": None,
+                 "hold": None, "touch": None, "alias_from": first, "alias_to": self._top(c, "aliases")}
+        grew = wrote["alias_to"] > first
+        if v["state"] == "do_not_contact":       # the block now covers this row's other identifiers too
             c.execute("UPDATE aliases SET hint = NULL WHERE person_id = ?", (pid,))
+            journal.append(dict(wrote, dnc=True))
             return {"outcome": "do_not_contact", "person_id": pid}
         if v["state"] == "sent" and v["owner"] != owner:
-            self._attach(c, pid, fps, now)       # as a refused claim does: a later claim by any of them is refused too
+            journal.append(wrote)
             return {"outcome": "conflict", "person_id": pid, "matches": [v],
                     "reason": f"{v['owner']} already contacted this person on {v['channel']}"}
         if v["state"] == "claimed" and v["owner"] != owner:
@@ -975,19 +1145,22 @@ class Registry(Store):
                         lost_channel=v["channel"])
             notes.append(f"{v['owner']} held an unused claim on this person; your earlier message takes it")
             v = dict(v, state="free")
-        before = c.execute("SELECT COUNT(*) n FROM aliases WHERE person_id = ?", (pid,)).fetchone()["n"]
-        self._attach(c, pid, fps, now)
-        grew = c.execute("SELECT COUNT(*) n FROM aliases WHERE person_id = ?", (pid,)).fetchone()["n"] > before
         if v["state"] == "sent":
+            journal.append(wrote)       # even unchanged: this file says so too, should an earlier import be taken back
             return {"outcome": "updated" if grew else "unchanged", "person_id": pid}
         outcome = "updated" if v["state"] == "claimed" else "imported"
+        was = c.execute("SELECT * FROM holds WHERE person_id = ?", (pid,)).fetchone()
         c.execute("DELETE FROM holds WHERE person_id = ?", (pid,))
         c.execute("INSERT INTO holds(person_id, owner, channel, state, claimed_at, sent_at) VALUES (?,?,?,?,?,?)",
                   (pid, owner, channel, "sent", at, at))
-        c.execute("INSERT INTO touches(person_id, owner, channel, note, at) VALUES (?,?,?,?,?)",
-                  (pid, owner, channel, f"imported by {actor}", at))
+        touch = c.execute("INSERT INTO touches(person_id, owner, channel, note, at) VALUES (?,?,?,?,?)",
+                          (pid, owner, channel, f"imported by {actor}", at)).lastrowid
+        if label and not new and v["label"] is None:
+            wrote["label_set"] = True
         if label:
             c.execute("UPDATE persons SET label = COALESCE(label, ?) WHERE id = ?", (label, pid))
+        journal.append(dict(wrote, before=dict(was) if was else None, touch=touch,
+                            hold={"owner": owner, "channel": channel, "state": "sent", "claimed_at": at, "sent_at": at}))
         return {"outcome": outcome, "person_id": pid}
 
     # ---- reading
@@ -1054,9 +1227,9 @@ class Registry(Store):
                 if st == "sent":
                     channels[r["channel"]] = channels.get(r["channel"], 0) + r["n"]
             states["free"] = total - sum(states.values())       # the five add up to `people`, as the list's tabs do
-            double = c.execute("SELECT COUNT(*) n FROM events WHERE action = 'double_hold'").fetchone()["n"]
+            double = c.execute("SELECT COUNT(*) n, COALESCE(MAX(id), 0) last FROM events WHERE action = 'double_hold'").fetchone()
             return {"people": total, "states": states, "owners": owners, "sent_by_channel": channels,
-                    "double_holds": double}
+                    "double_holds": double["n"], "double_last": double["last"]}
 
     def export(self):
         """Every record, oldest first, as rows for a spreadsheet: what a project's people can take away with them.
@@ -1096,6 +1269,7 @@ class Registry(Store):
         cutoff = self.clock() - older_than_days * 86400
         old = "(SELECT id FROM persons WHERE created_at < ?)"
         with self._tx() as c:       # one statement each: person by person it held the write lock for minutes
+            self._tidy(c, self.clock())
             n = c.execute("SELECT COUNT(*) n FROM persons WHERE created_at < ?", (cutoff,)).fetchone()["n"]
             c.execute("UPDATE persons SET label = NULL WHERE created_at < ? AND label IS NOT NULL", (cutoff,))
             c.execute(f"UPDATE aliases SET hint = NULL WHERE hint IS NOT NULL AND person_id IN {old}", (cutoff,))
@@ -1111,6 +1285,14 @@ class Registry(Store):
             c.execute("UPDATE touches SET owner = ? WHERE owner = ?", (name, owner))
             c.execute("UPDATE touches SET note = ? WHERE note = ?", (f"imported by {name}", f"imported by {owner}"))
             c.execute("UPDATE events SET actor = ? WHERE actor = ?", (name, owner))
+            # Their own imports can't be taken back by whoever is called that next; in other people's, a claim of
+            # theirs that would be put back is put back under the new name.
+            c.execute("DELETE FROM import_log WHERE import_id IN (SELECT id FROM imports WHERE actor = ?)", (owner,))
+            c.execute("UPDATE imports SET actor = ?, closed = 1 WHERE actor = ?", (name, owner))
+            for r in c.execute("SELECT rowid, before, hold FROM import_log WHERE before IS NOT NULL").fetchall():
+                was = json.loads(r["before"])
+                if was.get("owner") == owner:
+                    c.execute("UPDATE import_log SET before = ? WHERE rowid = ?", (json.dumps(dict(was, owner=name)), r["rowid"]))
             c.execute("UPDATE events SET detail = REPLACE(detail, ?, ?) WHERE action = 'double_hold'",
                       (json.dumps(owner), json.dumps(name)))
         self._settle()

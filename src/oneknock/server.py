@@ -76,7 +76,7 @@ _HUNG_UP = {errno.EPIPE, errno.ECONNRESET, errno.EBADF, errno.ENOTCONN, errno.ES
 ASK = "-ask"                # added to the session cookie's name: the cookie that marks a browser while it signs in
 KNOWN = "-known"            # and the one that marks a browser that has signed in before, for the address it was
 POST_ONLY = {"/api/check", "/api/claim", "/api/sent", "/api/unsend", "/api/renew", "/api/release", "/api/suppress",
-             "/api/import", "/api/import/csv", "/api/projects", "/api/projects/delete", "/api/members/remove",
+             "/api/import", "/api/import/csv", "/api/import/undo", "/api/projects", "/api/projects/delete", "/api/members/remove",
              "/api/members/owner", "/api/tokens/revoke", "/auth/code", "/auth/login", "/auth/logout"}
 PROXY_HEADERS = ("X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "Forwarded", "Via", "X-Real-IP")
 ACCOUNT_ROUTES = {"/api/projects", "/api/projects/delete", "/api/members", "/api/members/remove", "/api/members/owner",
@@ -546,6 +546,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, reg.stats())
         if u.path == "/api/export":
             return self._export(reg, project, agent)
+        if u.path == "/api/imports":      # the caller's own, while they can still be taken back
+            return self._json(200, {"imports": reg.imports(me)})
         if u.path == "/api/events":
             return self._json(200, {"events": reg.events(q.get("limit") or 50, q.get("action") or None)})
         raise Http(404, "not found")
@@ -629,6 +631,8 @@ class Handler(BaseHTTPRequestHandler):
             out = reg.unsend(me, b.get("person_id"))
         elif path == "/api/renew":        # a claim of your own that ran out, taken up again from the list
             out = reg.renew(me, b.get("person_id"), DEFAULT_TTL_HOURS if b.get("ttl_hours") is None else b["ttl_hours"])
+        elif path == "/api/import/undo":  # the wrong file, or a file read the wrong way, within the hour
+            out = reg.undo_import(me, b.get("import_id"))
         elif path == "/api/release":      # a project's owner can free a claim whose holder has left or gone quiet
             out = reg.release(me, b.get("person_id"), b.get("identifiers"),
                               force=bool(project) and project.get("role") == "owner" and not agent)
@@ -638,7 +642,6 @@ class Handler(BaseHTTPRequestHandler):
             raise Http(404, "not found")
         code = 404 if out["outcome"] == "not_found" else 409 if out["outcome"] in REFUSALS else 200
         self._json(code, out)
-
 
     def _export(self, reg: Registry, project: dict | None, agent: bool):
         """The whole list as a CSV file: a project's people can take what they put in away with them."""

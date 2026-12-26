@@ -164,5 +164,12 @@ class Client:
         """The whole list as CSV text: record numbers, labels, masked hints, who holds whom and since when."""
         return self._call("GET", "/api/export", want="csv")["csv"]
 
+    def undo_import(self, import_id: int) -> dict:
+        return self._call("POST", "/api/import/undo", {"import_id": import_id}, "outcome")
+
+    def imports(self) -> list[dict]:
+        """Your own imports that can still be taken back."""
+        return self._call("GET", "/api/imports", want="imports")["imports"]
+
     def import_rows(self, rows: list[dict], apply: bool = False) -> dict:
         return self._call("POST", "/api/import", {"rows": rows, "apply": apply}, "rows")

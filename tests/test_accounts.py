@@ -386,6 +386,13 @@ def test_a_hosted_project_cannot_fill_the_disk(hosted, site, monkeypatch):
     assert status == 507 and "full" in body["error"]            # no room, which is not a mistake in what was typed
     assert hosted.post("/api/suppress", {"identifiers": WHO}, alice, p)[0] == 200          # stop always works
     assert hosted.get("/api/people", alice, p)[0] == 200
+    # and so does a disk that is nearly full, whoever filled it: no new project, no new claim, with the reason
+    monkeypatch.setattr("oneknock.accounts.MAX_PROJECT_BYTES", 100 * 1024 * 1024)
+    monkeypatch.setattr("oneknock.registry.MIN_FREE_BYTES", 1 << 62)
+    carol = hosted.sign_in("carol@example.org")
+    status, body, _ = hosted.post("/api/projects", {"name": "No room"}, carol)
+    assert status == 507 and "disk is nearly full" in body["error"]
+    monkeypatch.setattr("oneknock.registry.MIN_FREE_BYTES", 1)
     alice = site.sign_in(ALICE)
     assert site.post("/api/claim", {"identifiers": WHO, "channel": "email"}, alice, site.project(alice))[0] == 200
 
