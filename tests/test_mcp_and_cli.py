@@ -146,3 +146,17 @@ def test_tools_say_which_ones_only_read_and_which_cannot_be_undone(served):
     hints = {t["name"]: t["annotations"] for t in tools}
     assert {n for n, h in hints.items() if h["readOnlyHint"]} == {"oneknock_check", "oneknock_list"}
     assert {n for n, h in hints.items() if h["destructiveHint"]} == {"oneknock_stop"}
+
+
+def test_a_script_that_runs_twice_is_not_told_to_go_ahead_twice(served):
+    """Scripts send on exit status 0. A run that stopped between its claim and its sent must not get 0 again."""
+    base, _ = served
+    who = ("--email", "ben.okoro@example.org")
+    first = _cli(base, "alice", "claim", *who, "--channel", "email")
+    again = _cli(base, "alice", "claim", *who, "--channel", "email")
+    assert first.returncode == 0 and again.returncode == 3
+    assert again.stdout.startswith("ALREADY YOURS") and "check before sending again" in again.stdout
+    assert _cli(base, "alice", "check", *who).returncode == 3
+    assert _cli(base, "alice", "sent", *who).returncode == 0
+    assert _cli(base, "alice", "claim", *who, "--channel", "email").returncode == 2        # already contacted
+    assert _cli(base, "alice", "check", "--email", "nobody.yet@example.org").returncode == 0

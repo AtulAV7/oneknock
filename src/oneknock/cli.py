@@ -13,7 +13,9 @@
   oneknock operator add NAME | remove NAME | list                  (on the server's machine, without email sign-in)
 
 Everything except `serve`, `user`, `operator` and `scrub` talks to the server at ONEKNOCK_URL; see client.py.
-Exit status: 0 go ahead, 2 don't contact (taken, already contacted, possible match, do not contact), 1 something is wrong.
+Exit status: 0 go ahead; 2 don't contact (taken, already contacted, possible match, do not contact); 3 you already
+hold this person and no message is recorded (a run that stopped between its claim and its sent ends up here: find out
+whether the message went before sending again); 1 something is wrong.
 """
 from __future__ import annotations
 
@@ -30,7 +32,8 @@ from . import __version__
 from .client import Client, ClientError
 from .identity import CHANNELS
 
-GO = {"granted", "already_yours", "recorded", "released", "suppressed", "free", "yours"}
+GO = {"granted", "recorded", "released", "suppressed", "free"}
+HELD = {"already_yours", "yours"}         # yours, unsent: not a refusal, and not a fresh go-ahead either
 
 
 def _ids(a) -> dict:
@@ -71,7 +74,10 @@ def _show(out: dict, as_json: bool) -> int:
             print("  ignored (not usable): " + ", ".join(out["ignored"]))
         if word == "possible_match":
             print("  Nothing was reserved. If it is the same person: --same-as <number>. If not: --different-person.")
-    return 0 if word in GO else 2
+        if word in HELD:
+            print("  You already hold this person and no message is recorded. If one may have gone out, check before "
+                  "sending again; once it is out, run: oneknock sent")
+    return 0 if word in GO else 3 if word in HELD else 2
 
 
 def _serve(a) -> int:

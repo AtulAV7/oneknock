@@ -57,4 +57,6 @@ possible_match, stop and show me the matches; never decide same_as or different_
 ## What it can't do
 
 - A tool description is an instruction, not an enforcement. OneKnock cannot stop a session that sends without
-  asking. For scripted sending, call `oneknock claim` in the script and send only on exit status 0.
+  asking. For scripted sending, call `oneknock claim` in the script and send only on exit status 0. Status 3 means
+  you already held the person with no message recorded, which is where a script that stopped between its claim and
+  its `sent` finds itself when it runs again: it must not send without checking.
