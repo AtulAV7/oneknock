@@ -1,7 +1,10 @@
 """The one authoritative server. The dashboard, the command line and the Claude tools are all clients of this API,
 so every claim from every laptop is decided in one place.
 
-Two modes:
+Three modes:
+
+- email (started with --accounts): people sign in with a code sent to their email and work in projects, each with
+  a registry of its own. Agents use a token made for one person in one project. See accounts.py.
 
 - open (no operators registered): loopback only, for trying it on one machine. You say who you are in an
   `X-OneKnock-Operator` header. The server refuses to listen on anything but loopback in this mode.
@@ -20,11 +23,15 @@ from __future__ import annotations
 import ipaddress
 import json
 import sys
+import threading
+from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from . import __version__
+from .accounts import CODE_MINUTES, SESSION_DAYS, Accounts, Refused
+from .mail import console_mailer
 from .mcp_server import handle as mcp_handle
 from .registry import DEFAULT_TTL_HOURS, Invalid, Registry, clean_owner
 
@@ -34,6 +41,7 @@ STATIC = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js",
           "/favicon.svg": ("logo.svg", "image/svg+xml")}
 MAX_BODY = 2 * 1024 * 1024
 PROXY_HEADERS = ("X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "Forwarded", "Via", "X-Real-IP")
+ACCOUNT_ROUTES = {"/api/projects", "/api/members", "/api/members/remove", "/api/tokens", "/api/tokens/revoke"}
 REFUSALS = {"taken", "already_contacted", "possible_match", "do_not_contact", "not_yours", "already_sent"}
 CSP = "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; frame-ancestors 'none'"
 
@@ -75,9 +83,7 @@ class Direct:
         return self.reg.people(**filters)
 
 
-class Http(Exception):
-    def __init__(self, code: int, message: str):
-        self.code, self.message = code, message
+Http = Refused
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -99,12 +105,19 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         for k, v in (extra or {}).items():
             self.send_header(k, v)
+        if self._unread():                # a leftover body must never be taken for the next request on the connection
+            self.close_connection = True
+            self.send_header("Connection", "close")
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(body)
 
-    def _json(self, code: int, obj):
-        self._send(code, json.dumps(obj).encode(), "application/json")
+    def _json(self, code: int, obj, extra: dict | None = None):
+        self._send(code, json.dumps(obj).encode(), "application/json", extra)
+
+    def _unread(self) -> bool:
+        return not self._body_read and ("Transfer-Encoding" in self.headers
+                                        or (self.headers.get("Content-Length") or "0").strip() != "0")
 
     def _guard(self):
         """Loopback mode only: refuse requests a hostile web page could make the browser send (DNS rebinding,
@@ -136,14 +149,61 @@ class Handler(BaseHTTPRequestHandler):
         except Invalid:
             raise Http(401, "say who you are: set the X-OneKnock-Operator header") from None
 
-    def _body(self) -> dict:
+    def _cookie(self) -> str:
+        try:
+            jar = SimpleCookie(self.headers.get("Cookie") or "")
+        except CookieError:
+            return ""
+        return jar[self.server.cookie].value if self.server.cookie in jar else ""
+
+    def _set_cookie(self, value: str, seconds: int) -> dict:
+        secure = "; Secure" if self.server.shared else ""
+        return {"Set-Cookie": f"{self.server.cookie}={value}; Path=/; Max-Age={seconds}; HttpOnly; SameSite=Strict{secure}"}
+
+    def _same_site(self):
+        origin = self.headers.get("Origin")
+        if origin and urlparse(origin).netloc != self.headers.get("Host"):
+            raise Http(403, "cross-site requests are refused")
+
+    def _ip(self) -> str:
+        """Who is asking, for rate limits. The proxy in front adds the last address; earlier ones can be made up."""
+        fwd = (self.headers.get("X-Forwarded-For") or "").split(",")[-1].strip() if self.server.shared else ""
+        return fwd or self.client_address[0]
+
+    def _who(self, need_project: bool = True) -> tuple[str, Registry | None, dict | None, bool]:
+        """(who is asking, the registry they may use, its project, whether an agent token was used)."""
+        acc: Accounts | None = self.server.accounts
+        if not acc:
+            return self._operator(), self.server.registry, None, False
+        auth = self.headers.get("Authorization") or ""
+        if auth:
+            found = acc.token(auth[7:].strip()) if auth.lower().startswith("bearer ") else None
+            if not found:
+                raise Http(401, "a valid agent token is required")
+            return found[0], acc.registry(found[1]), found[1], True
+        me = acc.session(self._cookie()) if self._cookie() else None
+        if not me:
+            raise Http(401, "sign in first")
+        self._same_site()
+        if not need_project:
+            return me, None, None, False
+        if not self.headers.get("X-OneKnock-Project"):
+            raise Http(400, "say which project: set the X-OneKnock-Project header")
+        project = acc.project(me, self.headers["X-OneKnock-Project"])
+        return me, acc.registry(project), project, False
+
+    def _body(self, limit: int = MAX_BODY) -> dict:
         if "json" not in (self.headers.get("Content-Type") or ""):
             raise Http(415, "send JSON")
-        n = int(self.headers.get("Content-Length") or 0)
-        if n > MAX_BODY:
+        length = (self.headers.get("Content-Length") or "0").strip()
+        if "Transfer-Encoding" in self.headers or not length.isdecimal():
+            raise Http(411, "send a Content-Length")
+        if int(length) > limit:
             raise Http(413, "too large")
+        raw = self.rfile.read(int(length))
+        self._body_read = True
         try:
-            data = json.loads(self.rfile.read(n) or b"{}")
+            data = json.loads(raw or b"{}")
         except ValueError:
             raise Http(400, "not JSON") from None
         if not isinstance(data, dict):
@@ -151,6 +211,7 @@ class Handler(BaseHTTPRequestHandler):
         return data
 
     def _run(self, fn):
+        self._body_read = False
         try:
             self._guard()
             fn()
@@ -176,18 +237,26 @@ class Handler(BaseHTTPRequestHandler):
 
     def _get(self):
         u = urlparse(self.path)
-        reg: Registry = self.server.registry
+        acc: Accounts | None = self.server.accounts
         if u.path in STATIC:
             name, ctype = STATIC[u.path]
             return self._send(200, (WEB / name).read_bytes(), ctype, {"Content-Security-Policy": CSP})
         if u.path == "/api/health":       # no auth: tells a client which mode it is talking to, nothing else
             return self._json(200, {"ok": True, "name": "oneknock", "version": __version__,
-                                    "auth": "token" if self.server.token_mode() else "open"})
+                                    "auth": "email" if self.server.accounts else
+                                    "token" if self.server.token_mode() else "open"})
         if u.path == "/mcp":              # the spec's answer from a server that never pushes a stream
             return self._send(405, b"", "application/json", {"Allow": "POST"})
         if not u.path.startswith("/api/"):
             raise Http(404, "not found")
-        me = self._operator()
+        if acc and u.path == "/api/me":
+            me, _, project, agent = self._who(need_project=False)
+            return self._json(200, {"operator": me, "project": project, "projects": [project] if agent else acc.projects(me)})
+        me, reg, project, agent = self._who()
+        if acc and u.path == "/api/members":
+            return self._json(200, {"members": acc.members(project)})
+        if acc and u.path == "/api/tokens" and not agent:
+            return self._json(200, {"tokens": acc.tokens(me, project)})
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
         if u.path == "/api/me":
             return self._json(200, {"operator": me})
@@ -202,8 +271,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def _post(self):
         path = urlparse(self.path).path
-        reg: Registry = self.server.registry
-        me = self._operator()
+        if self.server.accounts and (path.startswith("/auth/") or path in ACCOUNT_ROUTES):
+            return self._account(path)
+        me, reg, _project, _agent = self._who()
         b = self._body()
         if path == "/mcp":                # MCP Streamable HTTP, without sessions: one JSON answer per message
             reply = mcp_handle(lambda: Direct(reg, me), b)
@@ -224,7 +294,7 @@ class Handler(BaseHTTPRequestHandler):
             rows = b.get("rows")
             if not isinstance(rows, list) or len(rows) > 5000:
                 raise Http(400, "rows must be a list of at most 5000")
-            if self.server.token_mode():      # history is imported by the operator it belongs to, as proven
+            if self.server.accounts or self.server.token_mode():      # history is imported by the operator it belongs to, as proven
                 for r in rows:                # by their token: a row can't name somebody else as its owner
                     if isinstance(r, dict) and (r.get("owner") or me) != me:
                         r["owner"] = ""
@@ -238,24 +308,89 @@ class Handler(BaseHTTPRequestHandler):
         self._json(code, out)
 
 
+    def _account(self, path: str):
+        """Signing in, projects, people and tokens. A person does these in the browser; an agent token can't."""
+        acc: Accounts = self.server.accounts
+        if path.startswith("/auth/"):
+            self._same_site()
+            b = self._body(4096)
+            if path == "/auth/code":      # the same answer whether or not the address may sign in
+                code = acc.new_code(b.get("email"), self._ip())
+                if code:
+                    self.server.mail(b["email"].strip().lower(), f"{code} is your OneKnock sign-in code",
+                                     f"Your OneKnock sign-in code is {code}\n\nIt works once, for {CODE_MINUTES} minutes, at "
+                                     f"{self.server.public_url}\n\nIf you didn't ask for it, ignore this email. Nobody can "
+                                     "sign in without the code, so don't share it.")
+                return self._json(200, {"ok": True})
+            if path == "/auth/login":
+                secret = acc.sign_in(b.get("email"), b.get("code"))
+                if not secret:
+                    raise Http(401, "that code is wrong or has expired; after five wrong tries, ask for a new one")
+                return self._json(200, {"ok": True}, self._set_cookie(secret, SESSION_DAYS * 86400))
+            if path == "/auth/logout":
+                acc.sign_out(self._cookie())
+                return self._json(200, {"ok": True}, self._set_cookie("", 0))
+            raise Http(404, "not found")
+        if self.headers.get("Authorization"):
+            self._who()
+            raise Http(403, "an agent token can't do this; sign in on the dashboard")
+        me, _reg, project, _agent = self._who(need_project=path != "/api/projects")
+        b = self._body(4096)
+        if path == "/api/projects":
+            return self._json(200, {"project": acc.new_project(me, b.get("name"))})
+        if path == "/api/members":
+            email, added = acc.add_member(me, project, b.get("email"))
+            if added:
+                self.server.mail(email, f"You've been added to {project['name']} on OneKnock",
+                                 f"{me} added you to the project \"{project['name']}\" on OneKnock, a shared list that "
+                                 "stops a team from contacting the same person twice.\n\nSign in with this email address: "
+                                 f"{self.server.public_url}\n\nIf you weren't expecting this, ignore it.")
+            return self._json(200, {"email": email, "added": added})
+        if path == "/api/members/remove":
+            acc.remove_member(me, project, b.get("email"))
+        elif path == "/api/tokens":
+            return self._json(200, acc.new_token(me, project, b.get("label")))
+        else:
+            acc.revoke_token(me, project, b.get("id"))
+        self._json(200, {"ok": True})
+
+
 class Server(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
     request_queue_size = 128
+    mail_in_background = True
+
+    def mail(self, to: str, subject: str, text: str):
+        """Sent off to the side, so how long an answer takes doesn't tell anyone which addresses are known."""
+        def go():
+            try:
+                self.mailer(to, subject, text)
+            except Exception as e:   # noqa: BLE001  the address stays out of the log
+                sys.stderr.write(f"oneknock: an email could not be sent: {type(e).__name__}\n")
+        if self.mail_in_background:
+            threading.Thread(target=go, daemon=True).start()
+        else:
+            go()
 
     def token_mode(self) -> bool:
         return bool(self.registry.operators())
 
 
-def make_server(registry: Registry, host: str = "127.0.0.1", port: int = 8787, behind_tls: bool = False,
-                verbose: bool = False, shared: bool = False) -> Server:
+def make_server(registry: Registry | None, host: str = "127.0.0.1", port: int = 8787, behind_tls: bool = False,
+                verbose: bool = False, shared: bool = False, accounts: Accounts | None = None, mailer=None,
+                public_url: str | None = None) -> Server:
     loopback = is_loopback(host)
     shared = shared or not loopback
-    if shared and not registry.operators():
+    if accounts and shared and not mailer:
+        raise SystemExit("People sign in with a code sent by email. Set ONEKNOCK_SMTP_URL and ONEKNOCK_MAIL_FROM.")
+    if accounts and shared and not (public_url or "").startswith("https://"):
+        raise SystemExit("Set ONEKNOCK_PUBLIC_URL to the https:// address people use; it goes into the emails.")
+    if not accounts and shared and not registry.operators():
         raise SystemExit("Refusing to start a shared server with no operators registered: anyone who could reach "
                          "it could claim as anyone. Add operators first (oneknock operator add NAME).")
     if not loopback:
-        if not registry.operators():
+        if not accounts and not registry.operators():
             raise SystemExit("Refusing to listen beyond this machine with no operators registered: anyone who could "
                              "reach it could claim as anyone. Add operators first (oneknock operator add NAME).")
         if not behind_tls:
@@ -263,4 +398,7 @@ def make_server(registry: Registry, host: str = "127.0.0.1", port: int = 8787, b
                              "in the clear. Put a TLS proxy or a private network in front and pass --behind-tls.")
     httpd = Server((host, port), Handler)
     httpd.registry, httpd.loopback, httpd.verbose, httpd.shared = registry, loopback, verbose, shared
+    httpd.accounts, httpd.mailer = accounts, mailer or console_mailer
+    httpd.public_url = public_url or f"http://{host}:{httpd.server_address[1]}"
+    httpd.cookie = "__Host-oneknock" if shared else "oneknock"      # the prefix needs https, which a local trial lacks
     return httpd

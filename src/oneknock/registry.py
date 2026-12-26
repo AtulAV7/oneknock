@@ -21,7 +21,7 @@ from datetime import datetime, timezone
 from .identity import CHANNELS, Alias, fingerprint, identify
 
 DEFAULT_TTL_HOURS = 72
-_OWNER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}$")
+_OWNER = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9 ._-]{0,39}|[A-Za-z0-9._%+'-]*@[A-Za-z0-9.-]{1,190})$")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS persons(
@@ -72,26 +72,28 @@ def _iso(t: float | None) -> str | None:
 def clean_owner(name: str) -> str:
     name = (name or "").strip()
     if not _OWNER.match(name):
-        raise Invalid("operator name must be 1 to 40 letters, digits, spaces, dots, dashes or underscores")
+        raise Invalid("operator name must be 1 to 40 letters, digits, spaces, dots, dashes or underscores, or an email address")
     return name
 
 
-class Registry:
-    def __init__(self, path: str, pepper: str | None = None, clock=time.time):
-        self.path, self.pepper, self.clock = str(path), pepper or None, clock
+class Store:
+    """One SQLite file. Every write takes the write lock before it reads anything."""
+
+    SCHEMA = SCHEMA
+
+    def __init__(self, path, clock=time.time):
+        self.path, self.clock = str(path), clock
         c = self._connect()
         try:
             with contextlib.suppress(sqlite3.OperationalError):   # another process is switching it right now
                 c.execute("PRAGMA journal_mode=WAL")
             c.execute("BEGIN IMMEDIATE")
-            for stmt in SCHEMA.split(";"):
+            for stmt in self.SCHEMA.split(";"):
                 if stmt.strip():
                     c.execute(stmt)
             c.execute("COMMIT")
         finally:
             c.close()
-
-    # ---- plumbing
 
     def _connect(self) -> sqlite3.Connection:
         c = sqlite3.connect(self.path, timeout=30, isolation_level=None)
@@ -113,6 +115,14 @@ class Registry:
             raise
         finally:
             c.close()
+
+
+class Registry(Store):
+    def __init__(self, path, pepper: str | None = None, clock=time.time):
+        self.pepper = pepper or None
+        super().__init__(path, clock)
+
+    # ---- plumbing
 
     def _aliases(self, raw: dict) -> tuple[list[tuple[Alias, str]], list[str]]:
         aliases, ignored = identify(raw or {})

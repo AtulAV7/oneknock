@@ -8,9 +8,11 @@
   oneknock list [--mine] [--state sent] [--q text]
   oneknock stats
   oneknock import history.csv --channel email --owner alice         (a preview; add --apply to write)
-  oneknock operator add NAME | remove NAME | list                  (on the server's machine)
+  oneknock serve --accounts DIR               the same, with email sign-in and projects
+  oneknock user add EMAIL --accounts DIR      let somebody sign in (on the server's machine)
+  oneknock operator add NAME | remove NAME | list                  (on the server's machine, without email sign-in)
 
-Everything except `serve`, `operator` and `scrub` talks to the server at ONEKNOCK_URL; see client.py.
+Everything except `serve`, `user`, `operator` and `scrub` talks to the server at ONEKNOCK_URL; see client.py.
 Exit status: 0 go ahead, 2 don't contact (taken, already contacted, possible match, do not contact), 1 something is wrong.
 """
 from __future__ import annotations
@@ -71,17 +73,39 @@ def _show(out: dict, as_json: bool) -> int:
 def _serve(a) -> int:
     from .registry import Registry
     from .server import make_server
-    reg = Registry(a.db, pepper=os.environ.get("ONEKNOCK_PEPPER"))
-    httpd = make_server(reg, a.host, a.port, behind_tls=a.behind_tls, verbose=a.verbose, shared=a.shared)
-    mode = ("shared: tokens required, always" if httpd.shared else
+    env = os.environ.get
+    reg = acc = mailer = None
+    if a.accounts:
+        acc = _accounts(a)
+        if env("ONEKNOCK_SMTP_URL"):
+            from .mail import smtp_mailer
+            mailer = smtp_mailer(env("ONEKNOCK_SMTP_URL"), env("ONEKNOCK_MAIL_FROM") or "")
+    else:
+        reg = Registry(a.db, pepper=env("ONEKNOCK_PEPPER"))
+    httpd = make_server(reg, a.host, a.port, behind_tls=a.behind_tls, verbose=a.verbose, shared=a.shared,
+                        accounts=acc, mailer=mailer, public_url=env("ONEKNOCK_PUBLIC_URL"))
+    mode = ("email sign-in" + ("" if mailer else ", codes are printed here") if acc else
+            "shared: tokens required, always" if httpd.shared else
             "tokens required" if reg.operators() else "open mode: this machine only, no tokens")
-    print(f"OneKnock {__version__} at http://{a.host}:{httpd.server_address[1]}  ({mode})  db: {a.db}", flush=True)
+    print(f"OneKnock {__version__} at http://{a.host}:{httpd.server_address[1]}  ({mode})  db: {a.accounts or a.db}", flush=True)
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
         httpd.server_close()
+    return 0
+
+
+def _accounts(a):
+    from .accounts import Accounts
+    return Accounts(a.accounts, pepper=os.environ.get("ONEKNOCK_PEPPER"),
+                    signup=os.environ.get("ONEKNOCK_SIGNUP") or "invite")
+
+
+def _user(a) -> int:
+    acc = _accounts(a)
+    print(f"{acc.add_user(a.email or '')} can sign in" if a.action == "add" else "\n".join(acc.users()) or "(nobody yet)")
     return 0
 
 
@@ -129,6 +153,7 @@ def main(argv: list[str] | None = None) -> int:
 
     s = sub.add_parser("serve", help="run the registry server")
     s.add_argument("--db", default="oneknock.db")
+    s.add_argument("--accounts", metavar="DIR", help="email sign-in and projects, kept in this folder (replaces --db)")
     s.add_argument("--host", default="127.0.0.1")
     s.add_argument("--port", type=int, default=8787)
     s.add_argument("--behind-tls", action="store_true",
@@ -142,6 +167,11 @@ def main(argv: list[str] | None = None) -> int:
     o.add_argument("action", choices=["add", "remove", "list"])
     o.add_argument("name", nargs="?")
     o.add_argument("--db", default="oneknock.db")
+
+    us = sub.add_parser("user", help="who may sign in to a server with email sign-in")
+    us.add_argument("action", choices=["add", "list"])
+    us.add_argument("email", nargs="?")
+    us.add_argument("--accounts", metavar="DIR", required=True)
 
     sc = sub.add_parser("scrub", help="erase labels and hints older than N days (fingerprints stay)")
     sc.add_argument("--days", type=float, required=True)
@@ -180,6 +210,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if a.cmd == "serve":
             return _serve(a)
+        if a.cmd == "user":
+            return _user(a)
         if a.cmd == "operator":
             if a.action != "list" and not a.name:
                 ap.error("give the operator's name")
