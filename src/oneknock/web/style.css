@@ -18,10 +18,12 @@ button:disabled { opacity: .5; cursor: default; }
 .ghost { color: var(--ink); background: var(--white); box-shadow: inset 0 0 0 2px var(--ink); } .ghost:hover:not(:disabled) { background: #edf1f7; }
 .quiet { padding: 10px; font-weight: 600; color: var(--ink-2); } .quiet:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
 .link { padding: 6px 0; font-weight: 600; color: var(--ink-2); text-decoration: underline; text-underline-offset: 3px; } .link:hover { color: var(--ink); }
-label { display: grid; gap: 3px; font-weight: 600; }
+label { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; font-weight: 600; }
 input[type=text], input[type=email], input[type=search], input[type=password], select, .who input {
   font: inherit; font-weight: 400; color: var(--ink); background: var(--white); border: 0; border-radius: 7px; padding: 0 11px; height: 38px; min-width: 0; width: 100%; box-shadow: inset 0 0 0 1px var(--field); }
 input::placeholder { color: #69768f; opacity: 1; }
+
+dialog select { appearance: none; -webkit-appearance: none; padding-right: 34px; background: var(--white) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%2315233b' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1.5 1.5 6 6l4.5-4.5'/%3E%3C/svg%3E") no-repeat right 13px center; }      /* Safari draws its own menu with no edge */
 
 /* ---- the page: the door and what is beside it */
 .page { position: relative; overflow-x: clip; min-height: 100vh; display: grid; grid-template: "top" auto "door" auto "beside" 1fr / minmax(0, 1fr); }
@@ -137,14 +139,14 @@ dialog { border: 0; border-radius: 18px; background: var(--white); color: var(--
 dialog::backdrop { background: rgba(9, 16, 48, .66); }
 dialog h2 { font-size: 40px; overflow-wrap: anywhere; } dialog h2:focus-visible { outline: none; } dialog h3 { margin: 24px 0 6px; font-size: 18px; } dialog .sub { margin: 8px 0 14px; color: var(--ink-2); } dialog .msg { margin-top: 12px; }
 .dhead { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; } .dhead button { margin: -8px -10px 0 0; }
-dialog form:not(.inline) { display: grid; gap: 14px; } dialog input:not([type=checkbox]):not([type=file]), dialog select { height: 42px; }
+dialog form:not(.inline) { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; } dialog input:not([type=checkbox]):not([type=file]), dialog select { height: 42px; }
 .plain-list { list-style: none; margin: 0; padding: 0; }
 .plain-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 12px; min-height: 46px; border-bottom: 1px solid var(--line-2); } .plain-list li span { overflow-wrap: anywhere; min-width: 0; } .plain-list li > span:first-child { flex: 1 1 11em; } .plain-list small, .plain-list .none { color: var(--ink-2); font-size: 14.5px; } .plain-list li > button.quiet:last-child { margin: 0 -10px 0 auto; }
 #tokens li:not(.none)::before {      /* an agent's token is a key, so it looks like one */
   content: ""; width: 34px; height: 18px; flex: none; background: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2068%2036'%3E%3Cdefs%3E%3ClinearGradient%20id='k'%20x2='0'%20y2='1'%3E%3Cstop%20stop-color='%23f7d98a'/%3E%3Cstop%20offset='1'%20stop-color='%23b3741d'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath%20fill='none'%20stroke='url(%23k)'%20stroke-width='7'%20d='M18%205a13%2013%200%201%200%20.01%200zM31%2018h34M52%2018v12M62%2018v9'/%3E%3C/svg%3E") center / contain no-repeat; }
 .inline { display: flex; gap: 8px; margin-top: 14px; } .inline input { flex: 1; } .inline button { white-space: nowrap; }
 .tick { display: flex; gap: 10px; align-items: flex-start; font-weight: 400; } .tick input { margin-top: 4px; flex: none; width: 17px; height: 17px; accent-color: #1547a0; }
-input[type=file] { font: inherit; font-weight: 400; max-width: 100%; } input[type=file]::file-selector-button { font: inherit; font-weight: 700; margin-right: 12px; padding: 10px 16px; border: 0; border-radius: 8px; color: var(--ink); background: var(--white); box-shadow: inset 0 0 0 2px var(--ink); cursor: pointer; }
+input[type=file] { font: inherit; font-weight: 400; width: 100%; min-width: 0; } input[type=file]::file-selector-button { font: inherit; font-weight: 700; margin-right: 12px; padding: 10px 16px; border: 0; border-radius: 8px; color: var(--ink); background: var(--white); box-shadow: inset 0 0 0 2px var(--ink); cursor: pointer; }
 #import-out { margin-top: 20px; } #import-out h3 { font-size: 20px; margin-top: 0; } #import-out .plain-list li { min-height: 38px; justify-content: flex-start; flex-wrap: nowrap; align-items: baseline; padding: 6px 0; } #import-out .plain-list b { font: 400 26px/1 var(--door); min-width: 2.4em; text-align: right; }
 #import-out .actions, #f-project .actions { margin-top: 14px; } #btn-apply[hidden] + .quiet { margin-left: -10px; } #import-recent { margin-top: 22px; border-top: 1px solid var(--line-2); } #import-recent small { white-space: nowrap; }
 .lines { list-style: none; margin: 14px 0 0; padding: 0; max-height: 34vh; overflow-y: auto; color: var(--ink-2);      /* a shadow at the edge says there is more that way */
@@ -175,7 +177,7 @@ input[type=file] { font: inherit; font-weight: 400; max-width: 100%; } input[typ
 @media (max-width: 760px) {
   .top:has(#account:not([hidden])) .brand span:last-child { position: absolute; clip-path: inset(50%); } .account { display: contents; } .sign { flex: 1 1 60%; max-width: none; margin: 0; } .account .me { display: none; } #btn-team { margin-left: -10px; } #btn-out { margin-left: auto; margin-right: -10px; } #first:not([hidden]) { padding-top: 0; }
   :root:has(#account:not([hidden])) { --lift: calc(var(--u) * .36 + 112px); }
-  .who input { width: 130px; } .who label { display: none; }  .listhead { flex-wrap: wrap; } .listhead input { flex: 1 1 100%; font-size: 16px; } dialog { padding: 22px 18px; } dialog h2 { font-size: 31px; } .who-has { flex-direction: column; } dialog input { font-size: 16px !important; }
+  .who input { width: 130px; } .who label { display: none; }  .listhead { flex-wrap: wrap; } .listhead input { flex: 1 1 100%; font-size: 16px; } dialog { padding: 22px 18px; } dialog h2 { font-size: 31px; } .who-has { flex-direction: column; } dialog input, dialog select, .who input { font-size: 16px !important; }
 }
 /* A long name shortens itself; it must never push the buttons off the edge, so the columns are not up to what is in them. */
 @container list (min-width: 960px) { table { table-layout: fixed; } th:nth-child(2) { width: max(130px, 13cqw); } th:nth-child(3) { width: max(116px, 16cqw); } th:nth-child(4) { width: max(104px, 13cqw); } th:nth-child(5) { width: clamp(264px, 26cqw, 300px); } td.acts { white-space: normal; } }
