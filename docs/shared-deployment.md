@@ -30,17 +30,25 @@ Otherwise a single small VM is enough.
 | Verify from both laptops: claim the same test person at once; exactly one is granted | Both | Five minutes together |
 | Import history: preview on each laptop, resolve the review rows, then apply | Each operator | Their own CSV of past outreach |
 
-Sketch of the run command and proxy route (untested; Docker is not installed on the build machine):
+## Installing it
+
+The files are in `deploy/`: `oneknock.service` (the server, as its own locked-down user), `oneknock-backup.service` and
+`.timer` (a daily checked copy, kept 14 days), and `oneknock.caddy` (the TLS route). On an Ubuntu VM, as root, with
+this repository's `src/` and `deploy/` copied to `/opt/oneknock`:
 
 ```
-# on the VM
-PYTHONPATH=/opt/oneknock/src python3 -m oneknock.cli serve --shared --db /var/lib/oneknock/registry.db --host 127.0.0.1 --port 8787
-
-# Caddyfile
-knock.example.com {
-    reverse_proxy 127.0.0.1:8787
-}
+useradd --system --shell /usr/sbin/nologin oneknock
+install -d -o oneknock -g oneknock -m 700 /var/lib/oneknock
+(umask 077; printf 'ONEKNOCK_BIND=127.0.0.1\nONEKNOCK_PEPPER=%s\n' "$(openssl rand -hex 32)" > /etc/oneknock.env)
+sudo -u oneknock PYTHONPATH=/opt/oneknock/src python3 -m oneknock.cli operator add NAME --db /var/lib/oneknock/registry.db
+cp /opt/oneknock/deploy/oneknock*.{service,timer} /etc/systemd/system/ && systemctl daemon-reload
+systemctl enable --now oneknock.service oneknock-backup.timer
 ```
+
+- Always run `operator` as the `oneknock` user: files created by root would lock the server out of its database.
+- `ONEKNOCK_BIND` is `127.0.0.1` when the proxy is on the same machine, or the VM's private address when it isn't.
+- Keep a copy of the pepper off the VM. A backup restored without it matches nobody.
+- For off-machine backups put `BACKUP_SAS_URL=` (a write-only Azure container URL) in `/etc/oneknock-backup.env`.
 
 `--shared` tells the server that other machines reach it (here, through the proxy). A shared server requires a
 token on every call, won't start with no operators, and answers 503 rather than trusting a typed name if the

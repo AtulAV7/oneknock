@@ -67,9 +67,10 @@ Open <http://127.0.0.1:8787> for the dashboard. Run the tests with `python3 -m p
 | `src/oneknock/registry.py` | The rules and the SQLite store: claim, sent, release, do-not-contact, import |
 | `src/oneknock/server.py` | The HTTP API and the dashboard. The only thing that touches the database |
 | `src/oneknock/client.py`, `cli.py` | The command line, a client of the server |
-| `src/oneknock/mcp_server.py` | Tools for Claude (stdio MCP), a client of the server |
+| `src/oneknock/mcp_server.py` | Tools for Claude and other agents: served at `/mcp`, or run over stdio |
 | `src/oneknock/importer.py` | Reads a CSV of past outreach for a preview-first import |
 | `src/oneknock/web/` | The dashboard and the logo |
+| `deploy/` | systemd units, a Caddy route and the daily backup for the one shared server |
 | `docs/` | [design](docs/design.md), [Claude setup](docs/claude.md), [shared deployment](docs/shared-deployment.md) |
 
 ## How identity works
@@ -105,5 +106,5 @@ and left alone. Ambiguous identities are listed for review; nothing is merged. C
 - Labels and hints are free text typed by operators and may identify people. `oneknock scrub --days N` erases them.
 - The server speaks plain HTTP and must sit behind TLS to be shared. It refuses to listen beyond localhost
   otherwise.
-- The Claude tools are tested with a scripted MCP client, not yet inside a real Claude session.
+- The Claude tools have been used by real Claude Code sessions on one machine only ([docs/claude.md](docs/claude.md)).
 - No license file yet: all rights reserved until the owner chooses one.
