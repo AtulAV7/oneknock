@@ -28,6 +28,7 @@
       <button class="quiet" type="submit">Set</button>
     </form>
   </header>
+  <div id="notice" class="notice" role="status" hidden><span id="notice-text"></span><button id="notice-ok" class="quiet" type="button">OK</button></div>
 
   <section id="signin" class="card door" aria-labelledby="h-signin" hidden>
     <h2 id="h-signin">Sign in</h2>
@@ -60,7 +61,7 @@
       <div class="tile"><b id="n-dnc">–</b><span>do not contact</span></div>
       <div class="tile wide"><div id="owners" class="owners">–</div><span>by operator</span></div>
     </section>
-    <p id="double" class="warn" hidden></p>
+    <p id="double" class="warn" hidden><span id="double-text"></span><button id="btn-double" class="link" type="button">See what happened</button></p>
 
     <div class="cols">
       <section class="card" aria-labelledby="h-knock">
@@ -70,7 +71,7 @@
         <form id="knock" autocomplete="off">
           <label>Email <input name="email" type="text" inputmode="email" placeholder="name@example.org" spellcheck="false"></label>
           <label>LinkedIn <input name="linkedin" type="text" placeholder="linkedin.com/in/…" spellcheck="false"></label>
-          <label>X <input name="x" type="text" placeholder="@handle" spellcheck="false"></label>
+          <label>X (Twitter) <input name="x" type="text" placeholder="@handle" spellcheck="false"></label>
           <div class="pair">
             <label>Full name <input name="name" type="text" placeholder="Only flags look-alikes"></label>
             <label>Organisation <input name="org" type="text"></label>
@@ -88,6 +89,7 @@
             <button type="button" id="btn-check" class="ghost">Just check</button>
             <button type="reset" class="quiet">Clear</button>
           </div>
+          <p id="knock-msg" class="msg" role="alert" hidden></p>
         </form>
       </section>
 
@@ -97,12 +99,12 @@
           <input id="q" type="search" placeholder="Search a label, or an exact address, profile or @handle" aria-label="Search">
           <button id="btn-import" class="ghost" type="button" disabled>Import a CSV</button>
         </div>
-        <div id="tabs" class="tabs" role="tablist">
-          <button role="tab" data-f="all" aria-selected="true">Everyone</button>
-          <button role="tab" data-f="mine" aria-selected="false">Mine</button>
-          <button role="tab" data-f="claimed" aria-selected="false">Claimed</button>
-          <button role="tab" data-f="sent" aria-selected="false">Contacted</button>
-          <button role="tab" data-f="do_not_contact" aria-selected="false">Do not contact</button>
+        <div id="tabs" class="tabs" role="group" aria-label="Show">
+          <button type="button" data-f="all" aria-pressed="true">Everyone</button>
+          <button type="button" data-f="mine" aria-pressed="false">Mine</button>
+          <button type="button" data-f="claimed" aria-pressed="false">Claimed</button>
+          <button type="button" data-f="sent" aria-pressed="false">Contacted</button>
+          <button type="button" data-f="do_not_contact" aria-pressed="false">Do not contact</button>
         </div>
         <div class="tablewrap">
           <table role="table">
@@ -113,6 +115,7 @@
         </div>
         <p id="more" class="foot" hidden>Showing the latest 200. Search to find anybody older.</p>
         <p class="foot">The registry keeps fingerprints of addresses and handles, not the addresses themselves. What you see here are labels and masked hints.</p>
+        <p class="foot links"><button id="btn-export" class="link" type="button">Download this list as a CSV</button><button id="btn-activity" class="link" type="button">Recent activity</button></p>
       </section>
     </div>
   </main>
@@ -135,16 +138,24 @@
       <label>Channel, for a file with no channel column
         <select name="channel"><option value="email">Email</option><option value="linkedin">LinkedIn</option><option value="x">X</option><option value="other">Other</option></select></label>
       <label class="tick"><input name="labels" type="checkbox"> <span>Label each person with the name and company from the file, so the list is easy to read. Without this the list shows only hints such as j•••@example.org.</span></label>
+      <label><span class="cap">Statuses that also mean sent <span class="opt">(optional)</span></span> <input name="sent" type="text" maxlength="300" placeholder="Stage 3, Nurture"></label>
       <p class="msg" role="alert" hidden></p>
       <div class="actions"><button class="primary" type="submit">Preview</button></div>
     </form>
     <div id="import-out" hidden>
       <h3 id="import-title" tabindex="-1"></h3>
       <ul id="import-counts" class="plain"></ul>
+      <p id="import-status" class="sub" hidden></p>
       <ul id="import-lines" class="lines"></ul>
       <p id="import-msg" class="msg" role="alert" hidden></p>
       <div class="actions"><button id="btn-apply" class="primary" type="button">Import</button><button id="btn-again" class="quiet" type="button">Pick another file</button></div>
     </div>
+  </dialog>
+
+  <dialog id="d-activity" aria-labelledby="h-activity">
+    <div class="dhead"><h2 id="h-activity">Recent activity</h2><button class="quiet" type="button" data-close>Close</button></div>
+    <p class="sub">The latest 200 things done in this list, newest first. People are named by their record number.</p>
+    <ul id="events" class="lines"></ul>
   </dialog>
 
   <dialog id="d-team" aria-labelledby="h-team">

@@ -331,12 +331,25 @@ class Registry(Store):
             state = "sent"
         else:
             state = "claimed" if h["expires_at"] > now else "expired"
+        undo = Registry._undo_until(c, pid, h, now) if state == "sent" else None
         return {"person_id": pid, "label": p["label"], "state": state,
                 "owner": h["owner"] if h else None, "channel": h["channel"] if h else None,
                 "claimed_at": _iso(h["claimed_at"]) if h else None,
                 "expires_at": _iso(h["expires_at"]) if h and h["state"] == "claimed" else None,
                 "sent_at": _iso(h["sent_at"]) if h else None,
+                **({"undo_until": _iso(undo)} if undo else {}),     # only while "sent" can still be taken back
                 "known_by": [{"kind": a["kind"], "hint": a["hint"]} for a in al]}
+
+    @staticmethod
+    def _undo_until(c, pid: int, h, now: float) -> float | None:
+        """Until when the holder may take this "sent" back, or None. Only what `sent` itself recorded, at that
+        moment, can be: imported history is dated by its file and stays, and so does a follow-up."""
+        if now - h["sent_at"] > UNDO_MINUTES * 60 or now < h["sent_at"]:
+            return None
+        pressed = any(json.loads(e["detail"] or "{}").get("first") for e in c.execute(
+            "SELECT detail FROM events WHERE person_id = ? AND actor = ? AND action = 'sent' AND at = ?",
+            (pid, h["owner"], h["sent_at"])))
+        return h["sent_at"] + UNDO_MINUTES * 60 if pressed else None
 
     @staticmethod
     def _blocked(view: dict, owner: str | None) -> bool:
@@ -624,11 +637,7 @@ class Registry(Store):
             h = c.execute("SELECT * FROM holds WHERE person_id = ?", (pid,)).fetchone()
             if v["state"] != "sent" or v["owner"] != owner:
                 return {"outcome": "do_not_contact" if v["state"] == "do_not_contact" else "not_yours", "person": v}
-            # Only what "sent" itself recorded, at that moment. Imported history is dated by its file and stays.
-            pressed = any(json.loads(e["detail"] or "{}").get("first") for e in c.execute(
-                "SELECT detail FROM events WHERE person_id = ? AND actor = ? AND action = 'sent' AND at = ?",
-                (pid, owner, h["sent_at"])))
-            if not pressed or now - h["sent_at"] > UNDO_MINUTES * 60:
+            if not v.get("undo_until"):
                 return {"outcome": "too_late", "person": v}
             c.execute("UPDATE holds SET state = 'claimed', sent_at = NULL, expires_at = ? WHERE person_id = ?",
                       (now + DEFAULT_TTL_HOURS * 3600, pid))
@@ -956,12 +965,13 @@ class Registry(Store):
             now, rows = self.clock(), [head]
             for r in c.execute(
                     "SELECT p.id, p.label, p.dnc, h.owner, h.channel, h.state, h.claimed_at, h.expires_at, h.sent_at, "
-                    "(SELECT GROUP_CONCAT(COALESCE(a.hint, a.kind), ' | ') FROM aliases a WHERE a.person_id = p.id "
+                    "(SELECT GROUP_CONCAT(COALESCE(a.hint, a.kind), char(31)) FROM aliases a WHERE a.person_id = p.id "
                     "AND a.kind != 'email_loose') AS known FROM persons p LEFT JOIN holds h ON h.person_id = p.id "
                     "WHERE p.merged_into IS NULL ORDER BY p.id"):
+                known = " | ".join(dict.fromkeys((r["known"] or "").split("\x1f"))).replace("name_org", "name")
                 state = ("do_not_contact" if r["dnc"] else "free" if r["owner"] is None else "sent"
                          if r["state"] == "sent" else "claimed" if r["expires_at"] > now else "expired")
-                rows.append([r["id"], r["label"] or "", r["known"] or "", state, r["owner"] or "", r["channel"] or "",
+                rows.append([r["id"], r["label"] or "", known, state, r["owner"] or "", r["channel"] or "",
                              _iso(r["claimed_at"]) or "", (_iso(r["expires_at"]) if r["state"] == "claimed" else "") or "",
                              _iso(r["sent_at"]) or ""])
             return rows

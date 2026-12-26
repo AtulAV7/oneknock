@@ -605,6 +605,7 @@ def test_a_sent_recorded_by_mistake_can_be_taken_back_for_a_while_by_whoever_rec
     pid = reg.claim("alice", ASHA, "email")["person"]["person_id"]
     reg.sent("alice", pid, note="intro")
     clock.forward(0.1)
+    assert reg.people()[0]["undo_until"] == reg.check(ASHA, viewer="bob")["matches"][0]["undo_until"]
     assert reg.unsend("bob", pid)["outcome"] == "not_yours"                    # only whoever recorded it
     out = reg.unsend("alice", pid)
     assert out["outcome"] == "undone" and out["person"]["state"] == "claimed" and out["person"]["sent_at"] is None
@@ -617,7 +618,7 @@ def test_a_sent_recorded_by_mistake_can_be_taken_back_for_a_while_by_whoever_rec
     reg.sent("alice", pid)
     clock.forward(0.3)
     late = reg.unsend("alice", pid)
-    assert late["outcome"] == "too_late" and late["person"]["state"] == "sent"
+    assert late["outcome"] == "too_late" and late["person"]["state"] == "sent" and "undo_until" not in late["person"]
     assert reg.unsend("alice", 999)["outcome"] == "not_found"
     for wrong in (True, "1", 1.5, None):
         with pytest.raises(Invalid):
@@ -627,6 +628,7 @@ def test_a_sent_recorded_by_mistake_can_be_taken_back_for_a_while_by_whoever_rec
 def test_history_and_a_stopped_person_are_never_undone(reg, clock):
     reg.import_rows("alice", [{"identifiers": ASHA, "owner": "alice", "channel": "email"}], apply=True)   # dated today
     pid = reg.people()[0]["person_id"]
+    assert "undo_until" not in reg.people()[0]                                 # so the list offers no Undo for it
     assert reg.unsend("alice", pid)["outcome"] == "too_late"                   # an import is not a pressed button
     reg.sent("alice", pid, note="a follow-up")                                 # a second message changes nothing here
     assert reg.unsend("alice", pid)["outcome"] == "too_late" and reg.people()[0]["state"] == "sent"
@@ -681,4 +683,6 @@ def test_the_export_holds_what_the_list_holds_and_no_address(reg, clock):
     assert by[1][1] == "Asha Rao" and by[1][4:6] == ["alice", "email"] and by[1][8].startswith("2027-")
     assert "a•••@example.org" in by[1][2] and "asha.rao" not in str(rows) and "stop@example.org" not in str(rows)
     assert by[3][1] == "" and by[2][7] != "" and by[1][7] == ""
+    reg.sent("alice", 1, {"email": "a.second@example.org"})                # a second address, masked like the first
+    assert reg.export()[1][2].split(" | ").count("a•••@example.org") == 1 and "in/" in reg.export()[1][2]
     assert len(rows) == 5 == reg.stats()["people"] + 1

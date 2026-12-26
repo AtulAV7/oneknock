@@ -95,9 +95,10 @@ def _show(out: dict, as_json: bool) -> int:
             _out(f"  {m.get('match', 'match')}: " + _line(m))
         if out.get("ignored"):
             _out("  ignored (not usable): " + ", ".join(out["ignored"]))
-        if out.get("double_hold"):
-            _out("  DOUBLE HOLD: before the registry learned these were one person, somebody else was told yes too: "
-                 + ", ".join(str(n) for n in out["double_hold"]) + ". Talk to them before either of you writes.")
+        for d in out.get("double_hold") or []:
+            _out(f"  DOUBLE HOLD: before the registry learned these were one person, {d.get('kept')} and "
+                 f"{d.get('lost')} had both been told yes ({d.get('lost')} had "
+                 f"{'contacted' if d.get('lost_state') == 'sent' else 'claimed'} them). Talk before either of you writes.")
         if word == "possible_match":
             print("  Nothing was reserved. If it is the same person: --same-as <number>. If not: --different-person.")
         if word in HELD:
