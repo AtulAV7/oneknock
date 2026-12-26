@@ -48,7 +48,6 @@
     } catch { conn("Can't reach the registry", "bad"); state.down = true; return; }
     state.down = false;
     if (state.auth === "email") {
-      if (state.health.signup === "open") { $("sent-a").textContent = "We sent a code to "; $("sent-b").textContent = "."; }
       $("agree").hidden = !state.health.hosted;
       return enter();
     }
@@ -85,7 +84,10 @@
       state.me = null; state.project = null; $("account").hidden = true;
       conn(e.status === 401 ? "Signed out" : "Can't reach the registry", e.status === 401 ? "" : "bad");
       state.down = e.status !== 401;
-      if (e.status === 401) { screen("signin"); for (const d of document.querySelectorAll("dialog[open]")) d.close(); }
+      if (e.status === 401) {
+        screen("signin"); for (const d of document.querySelectorAll("dialog[open]")) d.close();
+        if ($("f-code").hidden && waiting()) codeStep(waiting(), true);       // a reload, or the link in the email
+      }
       return;
     }
     state.down = false;
@@ -111,10 +113,30 @@
     });
   }
   let email = "";
+  // The address a code was asked for, kept for the code's ten minutes. The email's link opens a new tab, and a
+  // reload starts the page again: either way the person lands where the code goes, not back at the start.
+  const WAITING = "oneknock.code";
+  function waiting() {
+    try {
+      const w = JSON.parse(localStorage.getItem(WAITING) || "null");
+      if (w && typeof w.email === "string" && Date.now() - w.at < 10 * 60 * 1000) return w.email;
+    } catch { /* not ours to read */ }
+    localStorage.removeItem(WAITING);
+    return "";
+  }
+  function codeStep(to, asked) {
+    email = to;
+    const who = el("b", { text: email });
+    $("sent").replaceChildren(...(!asked ? ["Enter the code that was emailed to ", who, ". It works for 10 minutes, in the browser that asked for it."]
+      : state.health.signup === "open" ? ["We sent a code to ", who, ". It works for 10 minutes, in this browser. Check spam too."]
+        : ["If ", who, " has been added to OneKnock, a code is on its way. It works for 10 minutes, in this browser. Check spam too."]));
+    $("f-email").hidden = true; $("f-code").hidden = false; $("f-code").elements.code.focus();
+  }
   onSubmit($("f-email"), $("signin-msg"), async (f) => {
-    email = f.get("email").trim();
-    await api("/auth/code", { email });
-    $("sent-to").textContent = email; $("f-email").hidden = true; $("f-code").hidden = false; $("f-code").elements.code.focus();
+    const to = f.get("email").trim();
+    await api("/auth/code", { email: to });
+    localStorage.setItem(WAITING, JSON.stringify({ email: to, at: Date.now() }));
+    codeStep(to, true);
     // The answer is the same whether or not a code went out. But when the server's emails are failing altogether,
     // say so: otherwise the page promises a code that will never come.
     setTimeout(async () => {
@@ -124,11 +146,23 @@
       } catch { /* the next action will say the server can't be reached */ }
     }, 2500);
   });
-  function backToEmail() { $("f-code").reset(); $("f-code").hidden = true; $("f-email").hidden = false; say($("signin-msg"), ""); }
-  onSubmit($("f-code"), $("signin-msg"), async (f) => { await api("/auth/login", { email, code: f.get("code") }); backToEmail(); await enter(); });
-  $("btn-back").addEventListener("click", () => { backToEmail(); $("f-email").elements.email.focus(); });
+  function backToEmail() {
+    localStorage.removeItem(WAITING);
+    $("f-code").reset(); $("f-code").hidden = true; $("f-email").hidden = false; say($("signin-msg"), "");
+  }
+  onSubmit($("f-code"), $("signin-msg"), async (f) => { await api("/auth/login", { email, code: f.get("code") }); backToEmail(); $("f-email").reset(); await enter(); });
+  $("btn-back").addEventListener("click", () => {
+    const box = $("f-email").elements.email;
+    backToEmail(); if (!box.value) box.value = email;      // after a reload the box is empty: the address is known
+    box.focus();
+  });
+  $("btn-have").addEventListener("click", () => {       // the code is in the inbox already: after a reload, or "too many requests"
+    const box = $("f-email").elements.email;
+    if (!box.value.trim() || !box.checkValidity()) { box.focus(); box.reportValidity(); return; }
+    say($("signin-msg"), ""); codeStep(box.value.trim(), false);
+  });
   $("btn-out").addEventListener("click", async () => {
-    try { await api("/auth/logout", {}); } finally { clearForm(); $("f-email").reset(); email = ""; enter(); }
+    try { await api("/auth/logout", {}); } finally { clearForm(); backToEmail(); $("f-email").reset(); email = ""; enter(); }
   });
 
   function clearForm() { $("knock").reset(); $("q").value = state.q = ""; state.sig = null; $("rows").replaceChildren(); }

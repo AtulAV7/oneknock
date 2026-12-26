@@ -44,6 +44,7 @@ in `/etc/oneknock.env`, readable by root only:
 | `ONEKNOCK_SMTP_URL` | `smtps://user:password@host:465` or `smtp://user:password@host:587`, percent-encoded. Any provider |
 | `ONEKNOCK_MAIL_FROM` | `OneKnock <login@example.com>`, an address that provider lets you send from |
 | `ONEKNOCK_SIGNUP` | `invite` (the default: only people somebody added) or `open` (any address) |
+| `ONEKNOCK_SIGNUPS_PER_HOUR` | with `open`: how many addresses that are new here get a code in an hour (300). The log says when it is reached |
 | `ONEKNOCK_HOSTED` | `1` only for the public service: shows its site, terms and plans |
 | `ONEKNOCK_CHECKOUT_URL`, `ONEKNOCK_REPO_URL` | Hosted only: the payment link and the public code. Until they are set, the page asks people to write in and doesn't mention the code |
 

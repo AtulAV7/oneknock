@@ -31,8 +31,11 @@ class Site:
         self.httpd.mail_in_background = False
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
         self.base = f"http://127.0.0.1:{self.httpd.server_address[1]}"
+        self.asked = None           # the cookie that marks this "browser" while it signs in
 
     def post(self, path, body=None, cookie=None, project=None, **headers):
+        if path == "/auth/login" and cookie is None:
+            cookie = self.asked     # as a browser would: the code is typed where it was asked for
         h = {"Content-Type": "application/json", **({"Cookie": cookie} if cookie else {}),
              **({"X-OneKnock-Project": project} if project else {}), **headers}
         code, data, got = _raw(self.base, "POST", path, body or {}, h)
@@ -44,7 +47,9 @@ class Site:
         return code, json.loads(data or b"null")
 
     def code_for(self, email):
-        assert self.post("/auth/code", {"email": email})[0] == 200
+        code, _, h = self.post("/auth/code", {"email": email}, cookie=self.asked)
+        assert code == 200
+        self.asked = h["Set-Cookie"].split(";")[0]
         to, _, text = self.mail[-1]
         assert to == email
         return re.search(r"\b(\d{4} \d{4})\b", text).group(1)
@@ -655,9 +660,11 @@ def test_an_agent_reaches_outreach_and_nothing_about_the_team(site):
     # a password gate in front of the site adds its own Authorization header: that is not an agent token
     gate = {"Cookie": alice, "X-OneKnock-Project": p, "Authorization": "Basic dXNlcjpwYXNz"}
     assert _raw(site.base, "GET", "/api/members", headers=gate)[0] == 200
+    assert site.post("/api/tokens", {"label": "made behind the gate"}, alice, p, Authorization="Basic dXNlcjpwYXNz")[0] == 200
+    assert site.post("/api/tokens", {"label": "an agent can't"}, None, p, **agent)[0] == 403
     for wrong in (True, 1.0, "1", 10 ** 30, None):
         assert site.post("/api/tokens/revoke", {"id": wrong}, alice, p)[0] == 404, wrong
-    assert len(site.get("/api/tokens", alice, p)[1]["tokens"]) == 1
+    assert len(site.get("/api/tokens", alice, p)[1]["tokens"]) == 2
 
 
 def test_a_projects_owner_can_free_a_claim_its_holder_left_behind(site):
@@ -692,3 +699,122 @@ def test_a_shared_server_with_sign_in_will_not_start_without_a_pepper(tmp_path):
     got = subprocess.run([sys.executable, "-m", "oneknock.cli", "serve", "--accounts", str(tmp_path / "d"), "--shared",
                           "--port", "0"], capture_output=True, text=True, timeout=30, env={"PYTHONPATH": SRC, "PATH": ""})
     assert got.returncode != 0 and "ONEKNOCK_PEPPER" in got.stderr
+
+
+# ---- a sign-in code belongs to the browser that asked for it
+
+def test_nobody_else_can_use_up_or_replace_the_code_somebody_is_waiting_for(site):
+    """Anyone who knew an address could spend its code's five tries on wrong guesses, or replace the code by asking
+    for another. The person could then never sign in, and nothing told them why."""
+    good = site.code_for(ALICE)
+    mine = site.asked
+    assert "__Host-oneknock-ask=" in mine
+    for _ in range(7):                                            # somebody else guessing, with no mark of their own
+        out = site.post("/auth/login", {"email": ALICE, "code": "0000 0000"}, cookie="")
+        assert out[0] == 401 and "hasn't asked" in out[1]["error"]
+    assert site.post("/auth/login", {"email": EVE, "code": "0000 0000"}, cookie="")[1] == out[1]      # whoever it is for
+    other = site.post("/auth/code", {"email": ALICE}, cookie="")                         # ...then asking for a code
+    theirs = other[2]["Set-Cookie"].split(";")[0]
+    assert other[0] == 200 and theirs != mine
+    for part in ("Max-Age=600", "HttpOnly", "Secure", "SameSite=Strict", "Path=/"):
+        assert part in other[2]["Set-Cookie"]
+    for _ in range(5):
+        assert site.post("/auth/login", {"email": ALICE, "code": "0000 0000"}, cookie=theirs)[0] == 401
+    refused = site.post("/auth/login", {"email": ALICE, "code": good}, cookie=theirs)    # right code, wrong browser
+    assert refused[0] == 401 and "another browser" in refused[1]["error"]
+    assert site.post("/auth/login", {"email": ALICE, "code": good}, cookie=mine)[0] == 200
+    assert site.post("/auth/login", {"email": ALICE, "code": good}, cookie=mine)[0] == 401          # still only once
+    # asking again from the same browser replaces that browser's code, and keeps its mark
+    first = site.code_for(ALICE)
+    second = site.code_for(ALICE)
+    assert site.asked == mine
+    assert site.post("/auth/login", {"email": ALICE, "code": first})[0] == (200 if first == second else 401)
+
+
+def test_what_cannot_be_a_code_is_not_a_try_and_a_visitor_gets_only_so_many_wrong_ones(site, clock):
+    good = site.code_for(ALICE)
+    for junk in (12345678, None, "", "abc", "1234 567", "1234 56789", "\u0661\u0662\u0663\u0664\u0665\u0666\u0667\u0668",
+                 "1234\ud800678", ["12345678"], {"a": 1}, True):
+        assert site.post("/auth/login", {"email": ALICE, "code": junk})[0] == 401, junk
+    assert site.post("/auth/login", {"email": ALICE, "code": good})[0] == 200          # none of those was a try
+    noisy, quiet = {"X-Forwarded-For": "203.0.113.9"}, {"X-Forwarded-For": "203.0.113.10"}
+    for _ in range(30):
+        assert site.post("/auth/login", {"email": ALICE, "code": "0000 0000"}, **noisy)[0] == 401
+    code, out, _ = site.post("/auth/login", {"email": ALICE, "code": "0000 0000"}, **noisy)
+    assert code == 429 and "wrong codes" in out["error"]
+    good = site.code_for(ALICE)
+    assert site.post("/auth/login", {"email": ALICE, "code": good}, **noisy)[0] == 429     # even the right one, for now
+    assert site.post("/auth/login", {"email": ALICE, "code": good}, **quiet)[0] == 200     # nobody else is held up
+    clock.forward(1.1)
+    assert site.post("/auth/login", {"email": ALICE, "code": "0000 0000"}, **noisy)[0] == 401
+
+
+def test_a_code_made_on_the_server_works_in_any_browser(site):
+    site.code_for(ALICE)                                # this browser has asked before, and has its own code waiting
+    printed = site.acc.new_code(ALICE, "console")       # what `oneknock user code` does
+    assert site.post("/auth/login", {"email": ALICE, "code": printed}, cookie="")[0] == 200
+    printed = site.acc.new_code(ALICE, "console")
+    assert site.post("/auth/login", {"email": ALICE, "code": printed})[0] == 200
+    printed = site.acc.new_code(ALICE, "console")
+    for _ in range(5):                                  # it has no browser to belong to, so its tries are everyone's
+        site.post("/auth/login", {"email": ALICE, "code": "0000 0000"}, cookie="")
+    assert site.post("/auth/login", {"email": ALICE, "code": printed}, cookie="")[0] == 401
+
+
+def test_the_cap_on_new_sign_ups_is_a_setting_and_the_server_says_when_it_is_reached(tmp_path, clock, capsys, monkeypatch):
+    s = Site(tmp_path, clock, signup="open", signups_per_hour=2)
+    for who in ("one@example.org", "two@example.org"):
+        assert s.post("/auth/code", {"email": who})[0] == 200
+    code, out, _ = s.post("/auth/code", {"email": "three@example.org"})
+    assert code == 429 and "signing up right now" in out["error"]
+    assert s.post("/auth/code", {"email": ALICE})[0] == 200           # somebody already here still gets a code
+    assert capsys.readouterr().err.count("ONEKNOCK_SIGNUPS_PER_HOUR") == 1
+    assert s.post("/auth/code", {"email": "four@example.org"})[0] == 429
+    assert capsys.readouterr().err == ""                              # said once, not on every refusal
+    s.httpd.shutdown(), s.httpd.server_close()
+    from oneknock import cli
+
+    class Args:
+        accounts = str(tmp_path / "other")
+    for bad in ("0", "many", "-5", "1.5"):
+        monkeypatch.setenv("ONEKNOCK_SIGNUPS_PER_HOUR", bad)
+        with pytest.raises(SystemExit, match="whole number"):
+            cli._accounts(Args)
+    monkeypatch.setenv("ONEKNOCK_SIGNUPS_PER_HOUR", "40")
+    assert cli._accounts(Args).signups_per_hour == 40
+
+
+def test_a_database_from_before_codes_belonged_to_a_browser_still_opens(tmp_path, clock):
+    import sqlite3
+    folder = tmp_path / "data"
+    Accounts(folder, clock=clock).add_user(ALICE)
+    c = sqlite3.connect(folder / "accounts.db")
+    c.executescript("DROP TABLE pending; CREATE TABLE codes(email TEXT PRIMARY KEY, hash TEXT NOT NULL, "
+                    "expires_at REAL NOT NULL, tries INTEGER NOT NULL DEFAULT 0); "
+                    "INSERT INTO codes VALUES ('alice@example.org', 'x', 9e12, 0);")
+    c.commit(), c.close()
+    acc = Accounts(folder, clock=clock)
+    code = acc.new_code(ALICE, "console")
+    assert acc.sign_in(ALICE, code) and acc.users() == [ALICE]
+
+
+def test_on_one_machine_a_code_is_not_tied_to_a_browser(tmp_path, clock):
+    """The page may be open at localhost while the printed link says 127.0.0.1: two sites to a browser, one server."""
+    acc = Accounts(tmp_path / "data", clock=clock)
+    acc.add_user(ALICE)
+    sent = []
+    httpd = make_server(None, "127.0.0.1", 0, accounts=acc, mailer=lambda *m: sent.append(m))
+    httpd.mail_in_background = False
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{httpd.server_address[1]}"
+    try:
+        h = {"Content-Type": "application/json"}
+        code, _, got = _raw(base, "POST", "/auth/code", {"email": ALICE}, h)
+        assert code == 200 and "Set-Cookie" not in got
+        typed = re.search(r"\b(\d{4} \d{4})\b", sent[-1][2]).group(1)
+        code, _, got = _raw(base, "POST", "/auth/login", {"email": ALICE, "code": typed},
+                            {**h, "Host": f"localhost:{httpd.server_address[1]}"})
+        assert code == 200 and got["Set-Cookie"].startswith("oneknock=")
+    finally:
+        httpd.shutdown()
+        httpd.server_close()

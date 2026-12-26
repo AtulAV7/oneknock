@@ -1,6 +1,7 @@
 """Who may use a shared server: people who sign in by email, the projects they work in, and their agents' tokens.
 
 - Signing in: an eight-digit code sent to the address, good for ten minutes, once, and five tries. No passwords.
+  The code belongs to the browser that asked for it: nobody else's guesses count against it or can use it.
 - A project is one registry in a database file of its own, so a mistake in a query can't show one team another's.
 - A project's owner adds people by email. Being added is the invitation: that address can then sign in.
 - An agent token belongs to one person in one project. It does outreach and nothing else.
@@ -15,6 +16,7 @@ import hmac
 import ipaddress
 import re
 import secrets
+import sys
 import threading
 from pathlib import Path
 
@@ -23,6 +25,7 @@ from .registry import Gone, Invalid, Registry, Store, clean_owner, seal
 CODE_MINUTES, CODE_TRIES, SESSION_DAYS = 10, 5, 30
 CODES_PER_EMAIL, CODES_PER_IP, INVITES_PER_PERSON = 5, 30, 20        # per hour, per hour, per day
 CODES_IN_ALL = 300      # an hour, to addresses that are new here, so sign-ups can't be used to send mail in bulk
+LOGIN_FAILS = 30        # wrong codes an hour from one visitor, whatever addresses they were for
 MAX_PROJECT_BYTES = 100 * 1024 * 1024       # about 100,000 people; hosted service only, so nobody can fill the disk
 MAX_PROJECTS, MAX_TOKENS = 20, 20                                    # per person; per person and project
 PLANS = {"free": (1, 3), "team": (MAX_PROJECTS, 25)}                 # projects owned, people in each; hosted service only
@@ -31,8 +34,9 @@ _EMAIL = re.compile(r"[a-z0-9][a-z0-9._%+'-]*@[a-z0-9-]+(\.[a-z0-9-]+)+")
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users(email TEXT PRIMARY KEY, created_at REAL NOT NULL,
   plan TEXT NOT NULL DEFAULT 'free');
-CREATE TABLE IF NOT EXISTS codes(email TEXT PRIMARY KEY, hash TEXT NOT NULL, expires_at REAL NOT NULL,
-  tries INTEGER NOT NULL DEFAULT 0);
+DROP TABLE IF EXISTS codes;
+CREATE TABLE IF NOT EXISTS pending(email TEXT NOT NULL, asker TEXT NOT NULL, hash TEXT NOT NULL,
+  expires_at REAL NOT NULL, tries INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (email, asker));
 CREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY, email TEXT NOT NULL, expires_at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS members(project_id TEXT NOT NULL REFERENCES projects(id), email TEXT NOT NULL,
@@ -84,10 +88,11 @@ class Accounts(Store):
     COLUMNS = (("users", "plan", "ALTER TABLE users ADD COLUMN plan TEXT NOT NULL DEFAULT 'free'"),)
 
     def __init__(self, folder, pepper: str | None = None, signup: str = "invite", clock=None,
-                 plans: bool = False):
+                 plans: bool = False, signups_per_hour: int | None = None):
         if signup not in ("invite", "open"):
             raise Invalid("signup must be invite or open")
         self.folder, self.pepper, self.signup, self.plans = Path(folder), pepper or None, signup, plans
+        self.signups_per_hour, self._said_full = signups_per_hour, 0.0
         self.folder.mkdir(mode=0o700, parents=True, exist_ok=True)       # a new folder is ours alone
         (self.folder / "projects").mkdir(mode=0o700, exist_ok=True)
         super().__init__(self.folder / "accounts.db", **({"clock": clock} if clock else {}))
@@ -100,7 +105,7 @@ class Accounts(Store):
     def _limit(self, c, kind: str, who: str, most: int, seconds: float, say: str | None = None):
         now = self.clock()
         c.execute("DELETE FROM attempts WHERE at < ?", (now - 86400,))
-        c.execute("DELETE FROM codes WHERE expires_at < ?", (now,))        # a code nobody used goes with its ten minutes
+        c.execute("DELETE FROM pending WHERE expires_at < ?", (now,))      # a code nobody used goes with its ten minutes
         n = c.execute("SELECT COUNT(*) n FROM attempts WHERE kind = ? AND who = ? AND at > ?",
                       (kind, who, now - seconds)).fetchone()["n"]
         if n >= most:
@@ -132,7 +137,7 @@ class Accounts(Store):
             except Gone:                    # a list whose file is missing has nothing of theirs to take out
                 pass
         with self._tx() as c:
-            for table in ("members", "tokens", "sessions", "codes", "users"):
+            for table in ("members", "tokens", "sessions", "pending", "users"):
                 c.execute(f"DELETE FROM {table} WHERE email = ?", (email,))
             c.execute("DELETE FROM attempts WHERE who = ?", (email,))
         self._settle()
@@ -157,8 +162,13 @@ class Accounts(Store):
     def _code_hash(self, email: str, code: str) -> str:
         return hmac.new((self.pepper or "").encode(), f"code:{email}:{code}".encode(), hashlib.sha256).hexdigest()
 
-    def new_code(self, email: str, ip: str) -> str | None:
-        """A code to send to `email`, or None if that address may not sign in (which the caller must not reveal)."""
+    def new_code(self, email: str, ip: str, asker: str = "") -> str | None:
+        """A code to send to `email`, or None if that address may not sign in (which the caller must not reveal).
+
+        `asker` names the browser that asked (a hash of a cookie only it holds). The code works from that browser
+        alone, and each browser has a code of its own: somebody else asking for a code for the same address neither
+        replaces this one nor can use up its five tries. A code made on the server itself has no asker and works
+        anywhere."""
         email = clean_email(email)
         with self._tx() as c:
             self._limit(c, "code-ip", _visitor(ip), CODES_PER_IP, 3600)
@@ -166,28 +176,49 @@ class Accounts(Store):
             if not c.execute("SELECT 1 FROM users WHERE email = ?", (email,)).fetchone():
                 if self.signup != "open":
                     return None
-                self._limit(c, "code-all", "", CODES_IN_ALL, 3600)      # members can sign in during a flood of sign-ups
+                most = self.signups_per_hour or CODES_IN_ALL
+                try:        # members can sign in during a flood of sign-ups
+                    self._limit(c, "code-all", "", most, 3600,
+                                "a lot of people are signing up right now; try again in an hour")
+                except Refused:
+                    if self.clock() - self._said_full > 600:        # whoever runs the server hears of it, not of each
+                        self._said_full = self.clock()
+                        sys.stderr.write(f"oneknock: codes went to {most} new addresses in the last hour, so new "
+                                         "sign-ups are refused for now; the limit is ONEKNOCK_SIGNUPS_PER_HOUR\n")
+                    raise
             code = f"{secrets.randbelow(10 ** 8):08d}"
-            c.execute("INSERT OR REPLACE INTO codes VALUES (?,?,?,0)",
-                      (email, self._code_hash(email, code), self.clock() + CODE_MINUTES * 60))
+            c.execute("INSERT OR REPLACE INTO pending VALUES (?,?,?,?,0)",
+                      (email, asker, self._code_hash(email, code), self.clock() + CODE_MINUTES * 60))
         return code[:4] + " " + code[4:]
 
-    def sign_in(self, email: str, code) -> str | None:
-        """A new session secret if the code is right, else None. Every wrong try is counted."""
+    def sign_in(self, email: str, code, asker: str = "", ip: str = "") -> str | None:
+        """A new session secret if the code is right, else None.
+
+        A code is tried only by the browser that asked for it (`asker`), or by anyone when it was made on the server
+        itself. A wrong try counts against those codes alone, and against the visitor who made it."""
         email = clean_email(email)
         code = re.sub(r"\s", "", code) if isinstance(code, str) else ""
+        if not (len(code) == 8 and code.isascii() and code.isdigit()):
+            return None             # not something a code can be: never compared, whoever it was for
+        visitor = _visitor(ip) if ip else ""
         with self._tx() as c:
             now = self.clock()
-            r = c.execute("SELECT * FROM codes WHERE email = ?", (email,)).fetchone()
-            if not r:
+            if visitor and c.execute("SELECT COUNT(*) n FROM attempts WHERE kind = 'login-fail' AND who = ? AND at > ?",
+                                     (visitor, now - 3600)).fetchone()["n"] >= LOGIN_FAILS:
+                raise Refused(429, "too many wrong codes from this network; wait an hour, then ask for a new code")
+            rows = c.execute("SELECT * FROM pending WHERE email = ? AND asker IN (?, '')", (email, asker)).fetchall()
+            want = self._code_hash(email, code)
+            right = [r for r in rows if r["expires_at"] >= now and hmac.compare_digest(r["hash"], want)]
+            if not right:
+                for r in rows:
+                    if r["expires_at"] < now or r["tries"] + 1 >= CODE_TRIES:
+                        c.execute("DELETE FROM pending WHERE email = ? AND asker = ?", (email, r["asker"]))
+                    else:
+                        c.execute("UPDATE pending SET tries = tries + 1 WHERE email = ? AND asker = ?", (email, r["asker"]))
+                if visitor:
+                    c.execute("INSERT INTO attempts VALUES ('login-fail', ?, ?)", (visitor, now))
                 return None
-            if r["expires_at"] < now or not hmac.compare_digest(r["hash"], self._code_hash(email, code)):
-                if r["expires_at"] < now or r["tries"] + 1 >= CODE_TRIES:
-                    c.execute("DELETE FROM codes WHERE email = ?", (email,))
-                else:
-                    c.execute("UPDATE codes SET tries = tries + 1 WHERE email = ?", (email,))
-                return None
-            c.execute("DELETE FROM codes WHERE email = ?", (email,))
+            c.execute("DELETE FROM pending WHERE email = ? AND asker = ?", (email, right[0]["asker"]))
             c.execute("DELETE FROM sessions WHERE expires_at < ?", (now,))
             self._add(c, email)
             secret = secrets.token_urlsafe(32)

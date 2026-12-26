@@ -23,8 +23,10 @@ from __future__ import annotations
 import base64
 import binascii
 import csv
+import hashlib
 import ipaddress
 import json
+import secrets
 import sys
 import threading
 import time
@@ -56,6 +58,7 @@ MAX_IMPORTS = 2             # at once, in the whole server: each holds a file's 
 MAX_CONNECTIONS = 512       # open at once; beyond that a connection is told 503 and closed, not queued for a thread
 READ_SECONDS = 20           # for a request's headers, and for its body, to arrive once it has begun
 MAIL_TROUBLE = 900          # seconds a failed email keeps /api/health saying that mail is failing
+ASK = "-ask"                # added to the session cookie's name: the cookie that marks a browser while it signs in
 POST_ONLY = {"/api/check", "/api/claim", "/api/sent", "/api/release", "/api/suppress", "/api/import", "/api/import/csv",
              "/api/projects", "/api/projects/delete", "/api/members/remove", "/api/tokens/revoke",
              "/auth/code", "/auth/login", "/auth/logout"}
@@ -228,20 +231,39 @@ class Handler(BaseHTTPRequestHandler):
         except Invalid:
             raise Http(401, "say who you are: set the X-OneKnock-Operator header") from None
 
-    def _cookie(self) -> str:
+    def _cookie(self, suffix: str = "") -> str:
         """Our cookie's value, found by its name. A full cookie parser gives up on the whole header when some other
         cookie on the same domain has a space, JSON or an accent in it, and the person is then signed out for no
         reason they can see, with a valid code sending them straight back to the sign-in screen."""
         for header in self.headers.get_all("Cookie") or []:
             for part in header.split(";"):
                 name, eq, value = part.strip().partition("=")
-                if eq and name.strip() == self.server.cookie:
+                if eq and name.strip() == self.server.cookie + suffix:
                     return value.strip().strip('"')
         return ""
 
-    def _set_cookie(self, value: str, seconds: int) -> dict:
+    def _set_cookie(self, value: str, seconds: int, suffix: str = "") -> dict:
         secure = "; Secure" if self.server.shared else ""
-        return {"Set-Cookie": f"{self.server.cookie}={value}; Path=/; Max-Age={seconds}; HttpOnly; SameSite=Strict{secure}"}
+        return {"Set-Cookie": f"{self.server.cookie}{suffix}={value}; Path=/; Max-Age={seconds}; HttpOnly; "
+                              f"SameSite=Strict{secure}"}
+
+    def _bearer(self) -> str | None:
+        """The agent token a request carries, if it carries one. Any other kind of Authorization header (a proxy's
+        own password gate in front of the site) is not ours, and a signed-in browser behind one is still signed in."""
+        auth = self.headers.get("Authorization") or ""
+        return auth[7:].strip() if auth[:7].lower() == "bearer " else None
+
+    def _asker(self, make: bool = False) -> tuple[str, str]:
+        """(the cookie that marks this browser while it signs in, its hash). The code it asks for is its own.
+
+        Not on a server that only this machine can reach: nobody else is there to spoil a code, and the page may be
+        open at localhost while the printed link says 127.0.0.1, which a browser treats as two sites."""
+        if not self.server.shared:
+            return "", ""
+        ask = self._cookie(ASK)
+        if not (16 <= len(ask) <= 64 and ask.isascii() and ask.replace("-", "").replace("_", "").isalnum()):
+            ask = secrets.token_urlsafe(18) if make else ""
+        return ask, hashlib.sha256(ask.encode()).hexdigest() if ask else ""
 
     def _same_site(self):
         origin = self.headers.get("Origin")
@@ -258,9 +280,8 @@ class Handler(BaseHTTPRequestHandler):
         acc: Accounts | None = self.server.accounts
         if not acc:
             return self._operator(), self.server.registry, None, False
-        auth = self.headers.get("Authorization") or ""
-        if auth.lower().startswith("bearer "):      # any other scheme (a proxy's own password gate) is not ours
-            found = acc.token(auth[7:].strip())
+        if self._bearer() is not None:
+            found = acc.token(self._bearer())
             if not found:
                 raise Http(401, "a valid agent token is required")
             return found[0], acc.registry(found[1]), found[1], True
@@ -496,23 +517,31 @@ class Handler(BaseHTTPRequestHandler):
             self._same_site()
             b = self._body(4096)
             if path == "/auth/code":      # the same answer whether or not the address may sign in
-                code = acc.new_code(b.get("email"), self._ip())
+                ask, asker = self._asker(make=True)
+                code = acc.new_code(b.get("email"), self._ip(), asker)
                 if code:
                     self.server.mail(b["email"].strip().lower(), f"{code} is your OneKnock sign-in code",
                                      f"Your OneKnock sign-in code is {code}\n\nIt works once, for {CODE_MINUTES} minutes, at "
                                      f"{self.server.app_url}\n\nIf you didn't ask for it, ignore this email. Nobody can "
-                                     "sign in without the code, so don't share it.")
-                return self._json(200, {"ok": True})
+                                     "sign in without the code, so don't share it."
+                                     + ("\n\nEnter it in the browser where you asked for it." if ask else ""))
+                return self._json(200, {"ok": True}, self._set_cookie(ask, CODE_MINUTES * 60, ASK) if ask else None)
             if path == "/auth/login":
-                secret = acc.sign_in(b.get("email"), b.get("code"))
+                ask, asker = self._asker()
+                secret = acc.sign_in(b.get("email"), b.get("code"), asker, self._ip())
+                if not secret and self.server.shared and not ask:
+                    # true of this browser whatever address was typed, so it tells nobody anything about the address
+                    raise Http(401, "a code works only in the browser that asked for it, and this one hasn't asked "
+                                    "for a code in the last ten minutes; ask for a new one here")
                 if not secret:
-                    raise Http(401, "that code is wrong or has expired; after five wrong tries, ask for a new one")
+                    raise Http(401, "that code is wrong or has expired, or it was asked for in another browser; after "
+                                    "five wrong tries, ask for a new one")
                 return self._json(200, {"ok": True}, self._set_cookie(secret, SESSION_DAYS * 86400))
             if path == "/auth/logout":
                 acc.sign_out(self._cookie())
                 return self._json(200, {"ok": True}, self._set_cookie("", 0))
             raise Http(404, "not found")
-        if self.headers.get("Authorization"):
+        if self._bearer() is not None:
             self._who()
             raise Http(403, "an agent token can't do this; sign in on the dashboard")
         self._who(need_project=path != "/api/projects")
@@ -545,6 +574,7 @@ class Server(ThreadingHTTPServer):
     allow_reuse_address = True
     request_queue_size = 128
     mail_in_background = True
+    mail_failed = 0.0           # when an email last could not be sent, until one goes out again
 
     def process_request(self, request, client_address):
         """One thread per connection, up to a ceiling. Past it a connection is told so and closed at once: queued
@@ -564,7 +594,6 @@ class Server(ThreadingHTTPServer):
             super().process_request_thread(request, client_address)
         finally:
             self.slots.release()
-    mail_failed = 0.0           # when an email last could not be sent, until one goes out again
 
     def mail(self, to: str, subject: str, text: str):
         """Sent off to the side, so how long an answer takes doesn't tell anyone which addresses are known."""

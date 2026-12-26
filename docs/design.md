@@ -75,6 +75,9 @@ had live holders. An import never merges; it reports `review` instead.
 A server started with `--accounts DIR` adds people and projects around the registry (`accounts.py`):
 
 - **Sign-in** is an eight-digit code sent by email: ten minutes, one use, five tries, five codes an hour per address.
+  A code belongs to the browser that asked for it (a ten-minute cookie marks it), so somebody who only knows an
+  address can neither use up the tries of a code its owner is waiting for nor replace it. A visitor gets 30 wrong
+  codes an hour. A code printed on the server with `oneknock user code` works in any browser.
   The session is an HttpOnly, SameSite=Strict cookie for 30 days. Codes, sessions and tokens are stored as hashes.
 - **Who may sign in**: by default only an address somebody added. The answer to "send me a code" is the same either way,
   so it doesn't reveal who has an account.

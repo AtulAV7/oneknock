@@ -173,7 +173,10 @@ def _accounts(a, new: bool = True):
     from .accounts import Accounts
     if not new and not (Path(a.accounts) / "accounts.db").exists():
         raise ValueError(f"there is no server with email sign-in in {a.accounts}")
-    return Accounts(a.accounts, pepper=os.environ.get("ONEKNOCK_PEPPER"),
+    cap = (os.environ.get("ONEKNOCK_SIGNUPS_PER_HOUR") or "").strip()
+    if cap and (not cap.isascii() or not cap.isdecimal() or not int(cap)):
+        raise SystemExit("ONEKNOCK_SIGNUPS_PER_HOUR must be a whole number above 0")
+    return Accounts(a.accounts, pepper=os.environ.get("ONEKNOCK_PEPPER"), signups_per_hour=int(cap) if cap else None,
                     signup=os.environ.get("ONEKNOCK_SIGNUP") or "invite", plans=_on("ONEKNOCK_HOSTED"))
 
 
@@ -191,7 +194,7 @@ def _on(name: str) -> bool:
 def _user(a) -> int:
     acc = _accounts(a, new=a.action == "add")
     if a.action == "code":
-        code = acc.new_code(a.email or "", "console")
+        code = acc.new_code(a.email or "", "console")       # no asker: it works in whichever browser types it
         if not code:
             print(f"oneknock: {a.email} may not sign in here; add them first (oneknock user add)", file=sys.stderr)
             return 1
