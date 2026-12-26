@@ -1073,3 +1073,46 @@ def test_undo_sent_never_takes_back_what_an_import_recorded(reg, clock):
     assert reg.unsend("alice", hand)["outcome"] == "too_late"
     clock.forward(100)
     assert reg.claim("bob", {"x": "@example_asha"}, "x")["outcome"] == "taken"
+
+
+@pytest.mark.parametrize("ask", [
+    lambda reg: reg.claim("bob", ASHA, "email"),
+    lambda reg: reg.check(ASHA, viewer="bob"),
+    lambda reg: reg.import_rows("bob", [{"identifiers": ASHA, "owner": "bob", "channel": "email"}], apply=True)],
+    ids=["claim", "check", "import"])
+def test_a_list_deleted_while_somebody_is_in_the_middle_of_it_is_gone_not_broken(reg, monkeypatch, ask):
+    """A project's owner deletes it while a teammate's request is being worked on. SQLite fails in words of its own
+    ("disk I/O error"), and the teammate was told "internal error" instead of that the project is gone."""
+    import os
+
+    from oneknock.registry import Gone, Registry
+    reg.claim("alice", ASHA, "email")
+
+    def fails(c, fps):
+        raise sqlite3.OperationalError("disk I/O error")
+
+    def deleted_meanwhile(c, fps):
+        for end in ("", "-wal", "-shm"):
+            if os.path.exists(reg.path + end):
+                os.unlink(reg.path + end)
+        raise sqlite3.OperationalError("disk I/O error")
+    monkeypatch.setattr(Registry, "_matches", staticmethod(fails))
+    with pytest.raises(sqlite3.OperationalError):           # the file is there: a real fault is still said as one
+        ask(reg)
+    monkeypatch.setattr(Registry, "_matches", staticmethod(deleted_meanwhile))
+    with pytest.raises(Gone):
+        ask(reg)
+    assert not os.path.exists(reg.path)                     # and nothing made an empty list in its place
+
+
+def test_checking_somebody_known_by_two_records_asks_only_what_claiming_would_ask(reg):
+    """Their address was on one record and their profile on another, and a look-alike had been ruled out for the
+    first. Claiming them went through; "Just check" said possible match."""
+    who = {"name": "Asha Rao", "org": "Example Health"}
+    reg.claim("bob", {"email": "other.asha@example.org", **who}, "email")
+    mine = reg.claim("alice", {"email": "asha.rao@example.org", **who}, "email", override_weak=True)["person"]["person_id"]
+    reg.claim("alice", {"linkedin": "in/asha-rao-example"}, "linkedin")
+    reg.release("alice", mine), reg.release("alice", mine + 1)
+    both = {"email": "asha.rao@example.org", "linkedin": "in/asha-rao-example", **who}
+    assert reg.check(both, viewer="alice")["verdict"] == "free"
+    assert reg.claim("alice", both, "email")["outcome"] == "granted"

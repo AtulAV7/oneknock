@@ -256,6 +256,10 @@ def test_the_client_goes_nowhere_but_the_registry(served, monkeypatch):
                 body, code = b"<html>Welcome to the hotel wifi</html>", 200
             if self.path.startswith("/list"):
                 body, code = b'["granted"]', 200
+            if self.path.startswith("/text"):
+                body, code = b'{"outcome": "granted", "person": "Asha Rao"}', 200
+            if self.path.startswith("/odd"):
+                body, code = b'{"outcome": "granted", "person": null, "matches": ["Asha"]}', 200
             self.send_response(code)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
@@ -272,7 +276,8 @@ def test_the_client_goes_nowhere_but_the_registry(served, monkeypatch):
         with pytest.raises(ClientError, match="redirect"):
             Client(there + "/redirect", token="ok_secret").claim(who, "email")
         assert [p for p, _ in seen] == ["/redirect/api/claim"]              # it never went on to /stolen
-        for path in ("", "/page", "/list"):                                 # a 404 with "granted" in it, a web page, a list
+        # a 404 with "granted" in it, a web page, a list, and an answer whose person or matches are only words
+        for path in ("", "/page", "/list", "/text", "/odd"):
             with pytest.raises(ClientError, match="not a OneKnock registry"):
                 Client(there + path, operator="alice").claim(who, "email")
         # a proxy named in the environment is not asked about this machine

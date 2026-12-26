@@ -101,7 +101,9 @@ class Client:
         refusal = want == "outcome" and (out.get("outcome") == "not_found" if status == 404 else
                                          status == 409 and out.get("outcome") in REFUSALS)
         if status == 200 or refusal:        # a refusal (taken, not_yours, not_found...) is an answer, not a failure
-            if want and not isinstance(out.get(want), (str, list, dict)):
+            person, matches = out.get("person"), out.get("matches")
+            if (want and not isinstance(out.get(want), (str, list, dict)) or not isinstance(person, (dict, type(None)))
+                    or not isinstance(matches, (list, type(None))) or any(not isinstance(m, dict) for m in matches or ())):
                 raise strange
             return out
         if isinstance(out.get("outcome"), str):     # "granted" under a 404: no registry says that

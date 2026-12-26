@@ -208,7 +208,15 @@ class Handler(BaseHTTPRequestHandler):
     server_version = "OneKnock/" + __version__
     protocol_version = "HTTP/1.1"
     timeout = 150           # drop a stalled connection; longer than a proxy keeps an idle one (Caddy: two minutes)
+    disable_nagle_algorithm = True      # an answer goes out as head and body: the body must not wait for the other
+#                                         side to confirm the head, which some systems put off for 40 ms
     _body_read = _unsure = False
+
+    def setup(self):
+        """Whoever connects and says nothing isn't kept as long as a connection that is in use: a few hundred silent
+        ones are every place there is. (parse_request gives the usual time once a request has come.)"""
+        super().setup()
+        self.connection.settimeout(READ_SECONDS)
 
     def version_string(self):               # what we are, not which Python runs us
         return self.server_version

@@ -232,7 +232,7 @@ class Store:
         new = not os.path.exists(self.path)
         if new and not create:
             raise Gone(self.path)
-        with _writer(self.path):
+        with contextlib.nullcontext() if new else self._still_there(), _writer(self.path):
             c = self._connect(make=new)
             try:
                 if new:      # ours alone from the start; SQLite gives its -wal and -shm files the same permissions
@@ -281,20 +281,32 @@ class Store:
             c.close()
 
     @contextlib.contextmanager
-    def _tx(self, write: bool = True):
-        c = self._connect()                # opened before queueing: only the transaction itself is one at a time
+    def _still_there(self):
+        """A project's owner can delete its list while somebody is in the middle of reading or writing it. SQLite then
+        fails in whatever words fit ("disk I/O error"); what has happened is that the list is gone."""
         try:
-            with _writer(self.path) if write else contextlib.nullcontext():
-                try:
-                    c.execute("BEGIN IMMEDIATE" if write else "BEGIN")
-                    yield c
-                    c.execute("COMMIT")
-                except BaseException:
-                    with contextlib.suppress(sqlite3.Error):
-                        c.execute("ROLLBACK")
-                    raise
-        finally:
-            c.close()
+            yield
+        except sqlite3.Error:
+            if os.path.exists(self.path):
+                raise
+            raise Gone(self.path) from None
+
+    @contextlib.contextmanager
+    def _tx(self, write: bool = True):
+        with self._still_there():
+            c = self._connect()            # opened before queueing: only the transaction itself is one at a time
+            try:
+                with _writer(self.path) if write else contextlib.nullcontext():
+                    try:
+                        c.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+                        yield c
+                        c.execute("COMMIT")
+                    except BaseException:
+                        with contextlib.suppress(sqlite3.Error):
+                            c.execute("ROLLBACK")
+                        raise
+            finally:
+                c.close()
 
 
 class Registry(Store):
@@ -551,7 +563,7 @@ class Registry(Store):
             now = self.clock()
             strong, weak = self._matches(c, fps)
             sv = [dict(self._view(c, p, now), match="strong") for p in sorted(strong)]
-            pid = next(iter(strong)) if len(strong) == 1 else None
+            pid = min(strong) if strong else None        # of two records, the one a claim would join them into
             wv = [dict(v, match="weak") for v in self._lookalikes(c, pid, weak, now)]
             same = self._same_record(c, pid, fps, wv, viewer)                # a name-only record asked about by name only
             if same is not None:
@@ -874,7 +886,7 @@ class Registry(Store):
         actor = clean_owner(actor)
         self._room()
         results = []
-        with _writer(self.path):
+        with self._still_there(), _writer(self.path):
             c = self._connect()
             try:
                 c.execute("BEGIN IMMEDIATE")

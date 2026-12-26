@@ -771,3 +771,29 @@ def test_an_import_can_be_taken_back_over_http_by_whoever_made_it(served):
     assert code == 409 and json.loads(data) == {"outcome": "too_late"}
     assert json.loads(_raw(base, "GET", "/api/imports", headers=h("alice"))[1]) == {"imports": []}
     assert Client(base, operator="alice").imports() == []
+
+
+def test_a_connection_that_never_says_anything_is_let_go_sooner_than_one_in_use(served, monkeypatch):
+    """A few hundred connections that were opened and left silent held every place there is for two and a half
+    minutes, and could then be opened again."""
+    import socket
+    import time
+    import oneknock.server as srv
+    base, _ = served
+    monkeypatch.setattr(srv, "READ_SECONDS", 0.5)
+    u = urlparse(base)
+    with socket.create_connection((u.hostname, u.port), timeout=5) as silent, \
+            socket.create_connection((u.hostname, u.port), timeout=5) as used:
+        def ask():
+            used.sendall(b"GET /api/health HTTP/1.1\r\nHost: " + u.netloc.encode() + b"\r\n\r\n")
+            got = b""
+            while not got.endswith(b"}"):
+                more = used.recv(65536)
+                assert more, "the connection in use was closed"
+                got += more
+            return got
+        assert b" 200 " in ask()
+        began = time.monotonic()
+        assert silent.recv(100) == b"" and time.monotonic() - began < 3          # let go
+        time.sleep(0.8)                                     # quiet for longer than that, after a request: still there
+        assert b" 200 " in ask()
