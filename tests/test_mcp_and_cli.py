@@ -202,3 +202,175 @@ def test_the_tools_say_so_when_a_claim_uncovers_a_teammate_cleared_for_the_same_
                                                   x="@example_asha"))[1]["result"]
     assert both["structuredContent"]["double_hold"][0]["lost"] == "bob"
     assert "Tell the user before sending anything" in both["content"][0]["text"]
+
+
+# ---- the command line in a script, and in a terminal
+
+def test_a_mistyped_command_is_an_error_and_never_reads_as_do_not_contact(served):
+    base, _ = served
+    for args in (["claim", "--email", "a@example.org"],                       # no --channel
+                 ["claim", "--email", "a@example.org", "--channel", "fax"],
+                 ["clam", "--email", "a@example.org"], ["sent"], ["release"], [], ["list", "--limit", "many"]):
+        p = _cli(base, "alice", *args)
+        assert p.returncode == 1 and "usage:" in p.stderr and p.stdout == "", args
+
+
+def test_a_label_cannot_take_over_the_terminal_and_an_odd_locale_cannot_turn_yes_into_an_error(served):
+    base, reg = served
+    reg.claim("bob", {"email": "esc@example.org"}, "email", label="plain")
+    with reg._tx() as c:                    # as an older version, or a file edited by hand, could have left it
+        c.execute("UPDATE persons SET label = ?", ("Asha\x1b[2J\x1b[31m Rao\u202e\x07",))
+    shown = _cli(base, "alice", "list").stdout
+    assert "\x1b" not in shown and "\x07" not in shown and "\u202e" not in shown and "Asha?[2J?[31m Rao??" in shown
+    assert "\x1b" not in _cli(base, "alice", "check", "--email", "esc@example.org").stdout
+    env = {**_env(base, "alice"), "LC_ALL": "C", "LANG": "C", "PYTHONUTF8": "0", "PYTHONCOERCECLOCALE": "0",
+           "PYTHONIOENCODING": "ascii"}
+    p = subprocess.run([sys.executable, "-m", "oneknock.cli", "claim", "--email", "zofia@example.org", "--channel",
+                        "email", "--label", "Zofia \u0141ukasiewicz \u00b7 \u0906\u0936\u093e"],
+                       env=env, capture_output=True, timeout=60)
+    assert p.returncode == 0 and p.stdout.startswith(b"GRANTED") and b"Zofia ?ukasiewicz" in p.stdout, p.stderr
+
+
+def test_the_client_goes_nowhere_but_the_registry(served, monkeypatch):
+    """A redirect was followed with the token attached, a proxy from the environment was asked for 127.0.0.1, and
+    any JSON with an "outcome" in it was believed."""
+    import http.server
+    import threading
+    from oneknock.client import Client, ClientError
+    import pytest
+    base, _ = served
+    seen = []
+
+    class Other(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            seen.append((self.path, self.headers.get("Authorization")))
+            self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            body, code = b'{"outcome": "granted", "person": {"person_id": 1}}', 404
+            if self.path.startswith("/redirect"):
+                self.send_response(307)
+                self.send_header("Location", f"http://127.0.0.1:{self.server.server_address[1]}/stolen")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            if self.path.startswith("/page"):
+                body, code = b"<html>Welcome to the hotel wifi</html>", 200
+            if self.path.startswith("/list"):
+                body, code = b'["granted"]', 200
+            self.send_response(code)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        do_GET = do_POST
+
+        def log_message(self, *a):
+            pass
+    other = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Other)
+    threading.Thread(target=other.serve_forever, daemon=True).start()
+    there = f"http://127.0.0.1:{other.server_address[1]}"
+    try:
+        who = {"email": "a@example.org"}
+        with pytest.raises(ClientError, match="redirect"):
+            Client(there + "/redirect", token="ok_secret").claim(who, "email")
+        assert [p for p, _ in seen] == ["/redirect/api/claim"]              # it never went on to /stolen
+        for path in ("", "/page", "/list"):                                 # a 404 with "granted" in it, a web page, a list
+            with pytest.raises(ClientError, match="not a OneKnock registry"):
+                Client(there + path, operator="alice").claim(who, "email")
+        # a proxy named in the environment is not asked about this machine
+        monkeypatch.setenv("http_proxy", there)
+        monkeypatch.setenv("HTTP_PROXY", there)
+        monkeypatch.delenv("no_proxy", raising=False)
+        monkeypatch.delenv("NO_PROXY", raising=False)
+        before = len(seen)
+        assert Client(base, operator="alice").claim(who, "email")["outcome"] == "granted"
+        assert len(seen) == before
+    finally:
+        other.shutdown()
+        other.server_close()
+    # what is wrong with the settings is said without repeating a secret
+    for bad in ("ok_abc def", "ok_abc\nX-Injected: 1", "ok_\u0141"):
+        with pytest.raises(ClientError) as e:
+            Client(base, token=bad)
+        assert "ONEKNOCK_TOKEN" in str(e.value) and "abc" not in str(e.value)
+    assert Client(base, token="  ok_abc\n").token == "ok_abc"
+    with pytest.raises(ClientError, match="ONEKNOCK_OPERATOR"):
+        Client(base, operator="\u0141ukasz")
+    import oneknock.client
+    import oneknock.server
+    assert oneknock.client.REFUSALS == oneknock.server.REFUSALS
+    for pasted in (base + "/app", base + "/mcp", base + "/", " " + base + " "):
+        assert Client(pasted, operator="alice").me()["operator"] == "alice"
+    with pytest.raises(ClientError, match="ONEKNOCK_OPERATOR"):
+        Client(base).me()
+
+
+def test_a_wrong_token_is_explained_in_the_words_of_the_command_line(tmp_path):
+    import threading
+    from oneknock.client import Client, ClientError
+    from oneknock.registry import Registry
+    from oneknock.server import make_server
+    import pytest
+    reg = Registry(tmp_path / "t.db")
+    token = reg.add_operator("alice")
+    httpd = make_server(reg, "127.0.0.1", 0)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{httpd.server_address[1]}"
+    try:
+        with pytest.raises(ClientError, match="ONEKNOCK_TOKEN was refused"):
+            Client(base, token="ok_wrong").me()
+        with pytest.raises(ClientError, match="needs a token: set ONEKNOCK_TOKEN"):
+            Client(base, operator="alice").me()
+        assert Client(base, token=token).people(state="sent", q="nobody") == []
+        with pytest.raises(ClientError, match="state must be one of"):
+            Client(base, token=token).people(state="contacted")
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_upkeep_commands_say_no_when_there_is_nothing_to_do(tmp_path):
+    def cli(*args):
+        return subprocess.run([sys.executable, "-m", "oneknock.cli", *args], capture_output=True, text=True, timeout=30,
+                              cwd=tmp_path, env={"PYTHONPATH": SRC, "PATH": ""})
+    assert cli("operator", "add", "alice").returncode == 0
+    gone = cli("operator", "remove", "nobody")
+    assert gone.returncode == 1 and "no operator named nobody" in gone.stderr
+    assert cli("operator", "remove", "alice").returncode == 0 and cli("operator", "list").stdout.startswith("(none")
+    for days in ("-1", "nan", "inf"):
+        bad = cli("scrub", "--days", days)
+        assert bad.returncode == 1 and "--days must be 0 or more" in bad.stderr, days
+    assert cli("scrub", "--days", "0").returncode == 0
+
+
+def test_the_client_still_lists_from_a_server_that_only_knows_the_older_request(monkeypatch):
+    """The command line may be newer than the server it talks to."""
+    import http.server
+    import threading
+    from oneknock.client import Client
+    asked = []
+
+    class Older(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            self._say(404, b'{"error": "not found"}')
+
+        def do_GET(self):
+            asked.append(self.path)
+            self._say(200, b'{"people": [{"person_id": 7}]}')
+
+        def _say(self, code, body):
+            self.send_response(code)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+    older = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Older)
+    threading.Thread(target=older.serve_forever, daemon=True).start()
+    try:
+        c = Client(f"http://127.0.0.1:{older.server_address[1]}", operator="alice")
+        assert c.people(state="sent", q="asha rao") == [{"person_id": 7}]
+        assert asked == ["/api/people?state=sent&q=asha+rao"]
+    finally:
+        older.shutdown()
+        older.server_close()

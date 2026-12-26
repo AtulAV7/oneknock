@@ -214,7 +214,7 @@ def test_a_file_longer_than_one_request_goes_up_in_parts(served, tmp_path, monke
     args = ["import", str(f), "--channel", "email", "--owner", "alice"]
     assert cli.main(args) == 0
     preview = capsys.readouterr().out
-    assert "imported        7" in preview and "previewed in parts" in preview and reg.stats()["people"] == 0
+    assert "imported        7" in preview and "previewed in 3 parts" in preview and reg.stats()["people"] == 0
     assert cli.main([*args, "--apply"]) == 0 and "imported        7" in capsys.readouterr().out
     assert reg.stats()["states"]["sent"] == 7
     assert cli.main(["--json", *args, "--apply"]) == 0
@@ -299,3 +299,40 @@ def test_a_message_that_went_out_outranks_somebody_elses_unused_claim(reg):
     assert reg.claim("alice", {"email": "asha.rao@example.org"}, "email")["outcome"] == "taken"
     assert reg.sent("alice", raw={"email": "asha.rao@example.org"})["outcome"] == "not_yours"
     assert reg.stats()["double_holds"] == 1 and reg.stats()["owners"]["bob"] == {"claimed": 0, "sent": 1}
+
+
+def test_a_long_file_is_cut_by_size_as_well_as_by_rows(served, tmp_path, monkeypatch, capsys):
+    """Five thousand rows with a profile link and a name each are over the server's 2 MiB: every part was refused."""
+    from oneknock import cli
+    base, reg = served
+    rows = [{"identifiers": {"email": f"p{i}@example.org"}, "label": "x" * 300} for i in range(40)]
+    parts = list(cli._parts(rows))
+    assert [start for start, _ in parts] == [0] and sum(len(p) for _, p in parts) == 40
+    monkeypatch.setattr(cli, "CHUNK_BYTES", 2000)
+    parts = list(cli._parts(rows))
+    assert len(parts) > 5 and [r for _, p in parts for r in p] == rows
+    assert all(len(__import__("json").dumps(p)) < 2600 for _, p in parts) and list(cli._parts([])) == []
+    assert [len(p) for _, p in cli._parts([{"label": "y" * 5000}] * 3)] == [1, 1, 1]       # one row over the size
+    f = tmp_path / "wide.csv"
+    f.write_text("email,name\n" + "".join(f"wide{i}@example.org,{'N' * 150}\n" for i in range(60)))
+    monkeypatch.setenv("ONEKNOCK_URL", base)
+    monkeypatch.setenv("ONEKNOCK_OPERATOR", "alice")
+    monkeypatch.delenv("ONEKNOCK_TOKEN", raising=False)
+    assert cli.main(["import", str(f), "--channel", "email", "--owner", "alice", "--apply", "--name-labels"]) == 0
+    assert "imported        60" in capsys.readouterr().out and reg.stats()["states"]["sent"] == 60
+
+
+def test_an_import_that_left_rows_out_does_not_end_as_a_success(served, tmp_path, monkeypatch, capsys):
+    from oneknock import cli
+    base, reg = served
+    f = tmp_path / "some.csv"
+    f.write_text("email\ngood@example.org\nnot an address\n")
+    monkeypatch.setenv("ONEKNOCK_URL", base)
+    monkeypatch.setenv("ONEKNOCK_OPERATOR", "alice")
+    monkeypatch.delenv("ONEKNOCK_TOKEN", raising=False)
+    args = ["import", str(f), "--channel", "email", "--owner", "alice", "--apply"]
+    assert cli.main(args) == 1
+    said = capsys.readouterr().out
+    assert "imported        1" in said and "1 row(s) were left out and need a look" in said
+    assert reg.stats()["states"]["sent"] == 1               # the good row is in; the status is about the other one
+    assert cli.main(["--json", *args]) == 1

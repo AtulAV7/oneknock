@@ -448,6 +448,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, answer if isinstance(b, list) else answer[0])
         if path == "/api/check":
             return self._json(200, reg.check(b.get("identifiers") or {}, viewer=me))
+        if path == "/api/people":         # GET's list, with what is searched for kept out of the address and the logs
+            return self._json(200, {"people": reg.people(b.get("state") or None, b.get("owner") or None,
+                                                         b.get("q") or None, 200 if b.get("limit") is None else b["limit"])})
         if path == "/api/claim":
             out = reg.claim(me, b.get("identifiers") or {}, b.get("channel"), b.get("label"), b.get("override_weak"),
                             DEFAULT_TTL_HOURS if b.get("ttl_hours") is None else b["ttl_hours"], b.get("same_as"))

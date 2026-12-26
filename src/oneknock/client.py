@@ -8,6 +8,7 @@ Configuration comes from the environment:
 """
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import urllib.error
@@ -15,26 +16,56 @@ import urllib.request
 from urllib.parse import urlencode, urlparse
 
 DEFAULT_URL = "http://127.0.0.1:8787"
+LOOPBACK = ("127.0.0.1", "localhost", "::1")
+NOBODY = "Without the registry nobody can be claimed, so don't contact anyone."
+REFUSALS = {"taken", "already_contacted", "possible_match", "do_not_contact", "not_yours", "already_sent"}   # sent as 409
 
 
 class ClientError(RuntimeError):
-    pass
+    status: int | None = None       # the HTTP status, when the registry itself said no
+
+
+class _NoRedirects(urllib.request.HTTPRedirectHandler):
+    """A redirect is never followed: the token would go wherever it points, and a claim would arrive as a GET."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise ClientError(f"the address in ONEKNOCK_URL answered with a redirect to {newurl[:200]!r}. Set "
+                          f"ONEKNOCK_URL to the registry's own address. {NOBODY}")
 
 
 class Client:
     def __init__(self, url: str | None = None, token: str | None = None, operator: str | None = None,
                  timeout: float = 30):
-        self.url = (url or os.environ.get("ONEKNOCK_URL") or DEFAULT_URL).rstrip("/")
-        self.token = token or os.environ.get("ONEKNOCK_TOKEN") or None
-        self.operator = operator or os.environ.get("ONEKNOCK_OPERATOR") or None
+        self.url = (url or os.environ.get("ONEKNOCK_URL") or DEFAULT_URL).strip().rstrip("/")
+        self.token = (token or os.environ.get("ONEKNOCK_TOKEN") or "").strip() or None
+        self.operator = (operator or os.environ.get("ONEKNOCK_OPERATOR") or "").strip() or None
         self.timeout = timeout
-        u = urlparse(self.url)
-        if u.scheme not in ("http", "https"):
+        try:
+            u = urlparse(self.url)
+            u.port
+        except ValueError:
+            raise ClientError("ONEKNOCK_URL is not an address this can read") from None
+        if u.scheme not in ("http", "https") or not u.hostname:
             raise ClientError("ONEKNOCK_URL must start with http:// or https://")
-        if self.token and u.scheme == "http" and u.hostname not in ("127.0.0.1", "localhost", "::1"):
+        for page in ("/app", "/mcp"):           # the dashboard's or the Claude connector's address, pasted whole
+            if self.url.endswith(page):
+                self.url = self.url[:-len(page)]
+        local = u.hostname in LOOPBACK
+        if self.token and u.scheme == "http" and not local:
             raise ClientError("refusing to send a token over plain http to another machine; use an https URL")
+        # what goes into a header: never echoed back in an error, because one of them is a secret
+        if self.token and not (self.token.isascii() and self.token.isprintable() and " " not in self.token):
+            raise ClientError("ONEKNOCK_TOKEN has a space, a line break or another stray character in it. "
+                              "It is one word that starts with ok_; copy it again.")
+        if self.operator and not (self.operator.isascii() and self.operator.isprintable()):
+            raise ClientError("ONEKNOCK_OPERATOR must be 1 to 40 plain letters, digits, spaces, dots, dashes or "
+                              "underscores (no accents)")
+        # A proxy from the environment is for the outside world. The registry on this machine is asked directly.
+        self._open = urllib.request.build_opener(_NoRedirects, *([urllib.request.ProxyHandler({})] if local else [])).open
 
-    def _call(self, method: str, path: str, body: dict | None = None) -> dict:
+    def _call(self, method: str, path: str, body: dict | None = None, want: str | None = None) -> dict:
+        """One request. `want` is the field a real answer must have ("outcome" for a claim): anything else, even
+        well-formed JSON, did not come from a registry and must not be read as a yes."""
         headers = {"Accept": "application/json"}
         if self.token:
             headers["Authorization"] = "Bearer " + self.token
@@ -45,29 +76,49 @@ class Client:
             data = json.dumps(body).encode()
             headers["Content-Type"] = "application/json"
         req = urllib.request.Request(self.url + path, data=data, headers=headers, method=method)
+        strange = ClientError(f"the answer from {self.url} is not a OneKnock registry's. Check ONEKNOCK_URL. {NOBODY}")
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as r:
-                return json.loads(r.read())
-        except urllib.error.HTTPError as e:
             try:
-                out = json.loads(e.read())
-            except ValueError:
-                raise ClientError(f"the registry answered {e.code}") from None
-            if "outcome" in out:          # a refusal (taken, not_yours...) is an answer, not a failure
-                return out
-            raise ClientError(out.get("error") or f"the registry answered {e.code}") from None
-        except (urllib.error.URLError, OSError) as e:
-            raise ClientError(f"can't reach the registry at {self.url}: {getattr(e, 'reason', e)}. "
-                              "Without it nobody can be claimed, so don't contact anyone.") from None
+                with self._open(req, timeout=self.timeout) as r:
+                    status, raw = r.status, r.read()
+            except urllib.error.HTTPError as e:
+                status, raw = e.code, e.read()
+        except ClientError:
+            raise
+        except (urllib.error.URLError, OSError, http.client.HTTPException) as e:
+            raise ClientError(f"can't reach the registry at {self.url}: {getattr(e, 'reason', e) or type(e).__name__}. "
+                              f"{NOBODY}") from None
+        try:
+            out = json.loads(raw)
+        except ValueError:
+            out = None
+        if not isinstance(out, dict):
+            raise strange if status == 200 else ClientError(f"the registry at {self.url} answered {status}. {NOBODY}")
+        refusal = want == "outcome" and (out.get("outcome") == "not_found" if status == 404 else
+                                         status == 409 and out.get("outcome") in REFUSALS)
+        if status == 200 or refusal:        # a refusal (taken, not_yours, not_found...) is an answer, not a failure
+            if want and not isinstance(out.get(want), (str, list, dict)):
+                raise strange
+            return out
+        if isinstance(out.get("outcome"), str):     # "granted" under a 404: no registry says that
+            raise strange
+        said = out.get("error") if isinstance(out.get("error"), str) else f"the registry answered {status}"
+        if status == 401:
+            said += (". The token in ONEKNOCK_TOKEN was refused: it is wrong, or it was revoked" if self.token else
+                     ". This registry needs a token: set ONEKNOCK_TOKEN" if "token" in said else
+                     ". Set ONEKNOCK_OPERATOR to your name")
+        e = ClientError(said)
+        e.status = status
+        raise e
 
     def health(self) -> dict:
-        return self._call("GET", "/api/health")
+        return self._call("GET", "/api/health", want="name")
 
     def me(self) -> dict:
-        return self._call("GET", "/api/me")
+        return self._call("GET", "/api/me", want="operator")
 
     def check(self, identifiers: dict) -> dict:
-        return self._call("POST", "/api/check", {"identifiers": identifiers})
+        return self._call("POST", "/api/check", {"identifiers": identifiers}, "verdict")
 
     def claim(self, identifiers: dict, channel: str, label: str | None = None, override_weak: bool = False,
               ttl_hours: float | None = None, same_as: int | None = None) -> dict:
@@ -75,25 +126,33 @@ class Client:
                 "same_as": same_as}
         if ttl_hours is not None:
             body["ttl_hours"] = ttl_hours
-        return self._call("POST", "/api/claim", body)
+        return self._call("POST", "/api/claim", body, "outcome")
 
     def sent(self, person_id: int | None = None, identifiers: dict | None = None, channel: str | None = None,
              note: str | None = None) -> dict:
         return self._call("POST", "/api/sent", {"person_id": person_id, "identifiers": identifiers,
-                                                "channel": channel, "note": note})
+                                                "channel": channel, "note": note}, "outcome")
 
     def release(self, person_id: int | None = None, identifiers: dict | None = None) -> dict:
-        return self._call("POST", "/api/release", {"person_id": person_id, "identifiers": identifiers})
+        return self._call("POST", "/api/release", {"person_id": person_id, "identifiers": identifiers}, "outcome")
 
     def suppress(self, person_id: int | None = None, identifiers: dict | None = None) -> dict:
-        return self._call("POST", "/api/suppress", {"person_id": person_id, "identifiers": identifiers})
+        return self._call("POST", "/api/suppress", {"person_id": person_id, "identifiers": identifiers}, "outcome")
 
     def people(self, **filters) -> list[dict]:
-        qs = urlencode({k: v for k, v in filters.items() if v})
-        return self._call("GET", "/api/people" + ("?" + qs if qs else ""))["people"]
+        """The list, newest first. Asked for in the request's body: what is searched for can be somebody's address,
+        and an address in a URL ends up in logs."""
+        asked = {k: v for k, v in filters.items() if v}
+        try:
+            return self._call("POST", "/api/people", asked, "people")["people"]
+        except ClientError as e:
+            if e.status != 404:
+                raise
+        # a server from before this request existed: ask it the old way
+        return self._call("GET", "/api/people" + ("?" + urlencode(asked) if asked else ""), want="people")["people"]
 
     def stats(self) -> dict:
-        return self._call("GET", "/api/stats")
+        return self._call("GET", "/api/stats", want="states")
 
     def import_rows(self, rows: list[dict], apply: bool = False) -> dict:
-        return self._call("POST", "/api/import", {"rows": rows, "apply": apply})
+        return self._call("POST", "/api/import", {"rows": rows, "apply": apply}, "rows")

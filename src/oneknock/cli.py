@@ -15,7 +15,8 @@
 Everything except `serve`, `user`, `operator` and `scrub` talks to the server at ONEKNOCK_URL; see client.py.
 Exit status: 0 go ahead; 2 don't contact (taken, already contacted, possible match, do not contact); 3 you already
 hold this person and no message is recorded (a run that stopped between its claim and its sent ends up here: find out
-whether the message went before sending again); 1 something is wrong.
+whether the message went before sending again); 1 something is wrong, a mistyped command included. An import ends
+with 1 when rows were left out that a person has to look at.
 """
 from __future__ import annotations
 
@@ -34,6 +35,25 @@ from .identity import CHANNELS
 
 GO = {"granted", "recorded", "released", "suppressed", "free"}
 HELD = {"already_yours", "yours"}         # yours, unsent: not a refusal, and not a fresh go-ahead either
+
+
+class _Parser(argparse.ArgumentParser):
+    """A mistyped command ends with 1. argparse's own 2 would read as "don't contact", and a script that skips
+    people on 2 would skip everybody without a word."""
+
+    def error(self, message):
+        self.print_usage(sys.stderr)
+        self.exit(1, f"{self.prog}: {message}\n")
+
+
+def _safe(text: str) -> str:
+    """Text from the registry, fit for a terminal. A label is whatever somebody typed or imported, and an escape
+    sequence in one could repaint the screen or hide a line."""
+    return "".join(ch if ch == "\n" or ch.isprintable() else "?" for ch in text)
+
+
+def _out(text: str = "") -> None:
+    print(_safe(text))
 
 
 def _ids(a) -> dict:
@@ -65,13 +85,16 @@ def _show(out: dict, as_json: bool) -> int:
     if as_json:
         print(json.dumps(out, indent=2))
     else:
-        print(word.replace("_", " ").upper())
+        _out(word.replace("_", " ").upper())
         if out.get("person"):
-            print("  " + _line(out["person"]))
+            _out("  " + _line(out["person"]))
         for m in out.get("matches") or []:
-            print(f"  {m.get('match', 'match')}: " + _line(m))
+            _out(f"  {m.get('match', 'match')}: " + _line(m))
         if out.get("ignored"):
-            print("  ignored (not usable): " + ", ".join(out["ignored"]))
+            _out("  ignored (not usable): " + ", ".join(out["ignored"]))
+        if out.get("double_hold"):
+            _out("  DOUBLE HOLD: before the registry learned these were one person, somebody else was told yes too: "
+                 + ", ".join(str(n) for n in out["double_hold"]) + ". Talk to them before either of you writes.")
         if word == "possible_match":
             print("  Nothing was reserved. If it is the same person: --same-as <number>. If not: --different-person.")
         if word in HELD:
@@ -85,6 +108,10 @@ def _serve(a) -> int:
     from .server import make_server
     env = os.environ.get
     reg = acc = mailer = None
+    if a.accounts and (a.shared or a.host not in ("127.0.0.1", "localhost", "::1")) and not env("ONEKNOCK_PEPPER"):
+        raise SystemExit("Set ONEKNOCK_PEPPER (a long random value, kept only on this machine and in one safe copy). "
+                         "Without it, anyone who could read the accounts file could work out a sign-in code in "
+                         "minutes and sign in as anybody.")
     if a.accounts:
         acc = _accounts(a)
         if env("ONEKNOCK_SMTP_URL"):
@@ -100,17 +127,15 @@ def _serve(a) -> int:
                       file=sys.stderr, flush=True)
     else:
         reg = Registry(a.db, pepper=env("ONEKNOCK_PEPPER"))
-    if acc and (a.shared or a.host not in ("127.0.0.1", "localhost", "::1")) and not env("ONEKNOCK_PEPPER"):
-        raise SystemExit("Set ONEKNOCK_PEPPER (a long random value, kept only on this machine and in one safe copy). "
-                         "Without it, anyone who could read the accounts file could work out a sign-in code in "
-                         "minutes and sign in as anybody.")
     httpd = make_server(reg, a.host, a.port, behind_tls=a.behind_tls, verbose=a.verbose, shared=a.shared,
                         accounts=acc, mailer=mailer, public_url=env("ONEKNOCK_PUBLIC_URL"), hosted=_on("ONEKNOCK_HOSTED"),
                         checkout=env("ONEKNOCK_CHECKOUT_URL"), repo=env("ONEKNOCK_REPO_URL"))
     mode = ("email sign-in" + ("" if mailer else ", codes are printed here") if acc else
             "shared: tokens required, always" if httpd.shared else
             "tokens required" if reg.operators() else "open mode: this machine only, no tokens")
-    print(f"OneKnock {__version__} at http://{a.host}:{httpd.server_address[1]}  ({mode})  db: {a.accounts or a.db}", flush=True)
+    here = f"http://{a.host}:{httpd.server_address[1]}"
+    where = f"{httpd.app_url} (listening on {here})" if env("ONEKNOCK_PUBLIC_URL") else here
+    print(f"OneKnock {__version__} at {where}  ({mode})  db: {a.accounts or a.db}", flush=True)
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
@@ -240,7 +265,10 @@ def _operator(a) -> int:
               + f". Their token, shown this once (only its hash is stored):\n\n  {token}\n\n"
               "Give it to them privately. From now on the server requires a token on every call.")
     elif a.action == "remove":
-        print("removed" if reg.remove_operator(a.name) else "no such operator")
+        if not reg.remove_operator(a.name):
+            print(f"oneknock: there is no operator named {a.name}; nothing was removed", file=sys.stderr)
+            return 1
+        print(f"removed {a.name}: their token no longer works")
     else:
         print("\n".join(reg.operators()) or "(none: the server runs in open mode, this machine only)")
     return 0
@@ -248,6 +276,8 @@ def _operator(a) -> int:
 
 def _scrub(a) -> int:
     from .registry import Registry
+    if not 0 <= a.days < 1e6:           # not a negative number, and not "nan" or "inf", which float() accepts
+        raise ValueError("--days must be 0 or more")
     if a.accounts:
         _accounts(a, new=False)
         files = sorted((Path(a.accounts) / "projects").glob("*.db"))
@@ -258,7 +288,21 @@ def _scrub(a) -> int:
     return 0
 
 
-CHUNK = 5000        # the most rows the server takes in one request
+CHUNK = 5000                # the most rows the server takes in one request
+CHUNK_BYTES = 1_500_000     # and the most text: the server stops reading a request at 2 MiB
+
+
+def _parts(rows: list[dict]):
+    """(where it starts, its rows), each small enough for one request by count and by size."""
+    start, size = 0, 0
+    for i, row in enumerate(rows):
+        n = len(json.dumps(row)) + 2
+        if i > start and (i - start >= CHUNK or size + n > CHUNK_BYTES):
+            yield start, rows[start:i]
+            start, size = i, 0
+        size += n
+    if rows:
+        yield start, rows[start:]
 
 
 def _import(a, client: Client) -> int:
@@ -267,43 +311,51 @@ def _import(a, client: Client) -> int:
     lines = [r.pop("line") for r in rows]
     notes = {i: list(r.pop("warnings")) for i, r in enumerate(rows) if "warnings" in r}
     out: dict = {"applied": bool(a.apply), "summary": {}, "rows": []}
-    for start in range(0, len(rows), CHUNK):       # a long file goes up in parts; each part is all or nothing
-        part = client.import_rows(rows[start:start + CHUNK], apply=a.apply)
+    parts = list(_parts(rows))
+    for start, some in parts:                      # a long file goes up in parts; each part is all or nothing
+        part = client.import_rows(some, apply=a.apply)
         for k, n in part["summary"].items():
             out["summary"][k] = out["summary"].get(k, 0) + n
         out["rows"] += [dict(r, row=r["row"] + start) for r in part["rows"]]
     for r in out["rows"]:
         if r.get("notes"):
             notes.setdefault(r["row"] - 1, []).extend(r["notes"])
+    look = sum(out["summary"].get(k, 0) for k in ("invalid", "review"))       # left out, for a person to settle
     if a.json:
         print(json.dumps({"skipped": skipped, "notes": [{"line": lines[i], "notes": n} for i, n in sorted(notes.items())],
                           **out}, indent=2))
-        return 0
-    print(("APPLIED" if out["applied"] else "PREVIEW (nothing written; add --apply to write)") + f": {a.file}")
+        return 1 if look else 0
+    _out(("APPLIED" if out["applied"] else "PREVIEW (nothing written; add --apply to write)") + f": {a.file}")
     if not rows:
-        print("  nothing to import: no row in this file is a sent message")
+        _out("  nothing to import: no row in this file is a sent message")
     for k in ("imported", "updated", "unchanged", "conflict", "review", "do_not_contact", "invalid"):
         if out["summary"].get(k):
-            print(f"  {k.replace('_', ' '):15} {out['summary'][k]}")
+            _out(f"  {k.replace('_', ' '):15} {out['summary'][k]}")
     if skipped:
-        print(f"  {'not sent, left out':15} {len(skipped)}")
-    if len(rows) > CHUNK and not out["applied"]:
-        print(f"  (previewed in parts of {CHUNK} rows: a person listed twice in different parts counts as new in both)")
+        _out(f"  {'not sent, left out':15} {len(skipped)}")
+    if len(parts) > 1 and not out["applied"]:
+        _out(f"  (previewed in {len(parts)} parts: a person listed twice in different parts counts as new in both)")
     for r in out["rows"]:
         if r["outcome"] in ("conflict", "review", "invalid"):
-            print(f"\n  line {lines[r['row'] - 1]}: {r['outcome'].upper()}: {r.get('reason', '')}")
+            _out(f"\n  line {lines[r['row'] - 1]}: {r['outcome'].upper()}: {r.get('reason', '')}")
             for m in r.get("matches") or []:
-                print("      " + _line(m))
+                _out("      " + _line(m))
     shown = sorted(notes.items())[:20]
     for i, texts in shown:
-        print(f"\n  line {lines[i]}: NOTE: " + "; ".join(texts))
+        _out(f"\n  line {lines[i]}: NOTE: " + "; ".join(texts))
     if len(notes) > len(shown):
-        print(f"\n  ... and {len(notes) - len(shown)} more rows with a note (see them all with --json)")
-    return 0
+        _out(f"\n  ... and {len(notes) - len(shown)} more rows with a note (see them all with --json)")
+    if look:
+        _out(f"\n{look} row(s) were left out and need a look: fix the file, or settle each one as shown above"
+             + ("" if out["applied"] else ", before --apply") + ".")
+    return 1 if look else 0
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(prog="oneknock", description="One person, one knock.")
+    for stream in (sys.stdout, sys.stderr):        # a label in a script this terminal can't show prints as "?":
+        if hasattr(stream, "reconfigure"):          # it must not turn a granted claim into an error
+            stream.reconfigure(errors="replace")
+    ap = _Parser(prog="oneknock", description="One person, one knock.")
     ap.add_argument("--version", action="version", version=__version__)
     ap.add_argument("--json", action="store_true", help="print the server's answer as JSON")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -359,6 +411,7 @@ def main(argv: list[str] | None = None) -> int:
     ls.add_argument("--owner")
     ls.add_argument("--mine", action="store_true")
     ls.add_argument("--q")
+    ls.add_argument("--limit", type=int, default=200, help="how many to show, newest first (200; at most 1000)")
     sub.add_parser("stats", help="totals")
     im = sub.add_parser("import", help="bring past outreach in from a CSV (preview first)")
     im.add_argument("file")
@@ -394,8 +447,11 @@ def main(argv: list[str] | None = None) -> int:
             return _show((client.release if a.cmd == "release" else client.suppress)(a.person_id, ids), a.json)
         if a.cmd == "list":
             owner = client.me()["operator"] if a.mine else a.owner
-            people = client.people(state=a.state, owner=owner, q=a.q)
-            print(json.dumps(people, indent=2) if a.json else "\n".join(_line(v) for v in people) or "(nobody)")
+            people = client.people(state=a.state, owner=owner, q=a.q, limit=a.limit)
+            print(json.dumps(people, indent=2) if a.json else _safe("\n".join(_line(v) for v in people)) or "(nobody)")
+            if len(people) >= min(a.limit, 1000):
+                print(f"(the latest {len(people)}: there may be more. Narrow it with --state, --owner or --q, or "
+                      "raise --limit, up to 1000.)", file=sys.stderr)
             return 0
         if a.cmd == "stats":
             st = client.stats()
@@ -403,10 +459,10 @@ def main(argv: list[str] | None = None) -> int:
                 print(json.dumps(st, indent=2))
             else:
                 s_ = st["states"]
-                print(f"{st['people']} people: {s_['claimed']} claimed, {s_['sent']} contacted, "
-                      f"{s_['do_not_contact']} do not contact")
+                _out(f"{st['people']} people: {s_['claimed']} claimed, {s_['sent']} contacted, "
+                     f"{s_['do_not_contact']} do not contact")
                 for name, n in sorted(st["owners"].items()):
-                    print(f"  {name}: {n['claimed']} claimed, {n['sent']} contacted")
+                    _out(f"  {name}: {n['claimed']} claimed, {n['sent']} contacted")
                 if st["double_holds"]:
                     print(f"  {st['double_holds']} double hold(s): two operators were each told yes before the "
                           "registry learned they meant one person")

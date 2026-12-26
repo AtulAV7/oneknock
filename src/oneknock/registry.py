@@ -505,7 +505,7 @@ class Registry(Store):
         channel = _channel(channel)
         override_weak, same_as = _flag(override_weak, "override_weak"), _record(same_as, "same_as")
         if isinstance(ttl_hours, bool) or not isinstance(ttl_hours, (int, float)) or not 0.1 <= ttl_hours <= 24 * 30:
-            raise Invalid("ttl_hours must be a number of hours, from 0.1 to 720")          # NaN fails this too
+            raise Invalid("how long a claim lasts (hours, ttl_hours) must be a number from 0.1 to 720")    # NaN fails too
         self._room()
         label = _line(label, "label", 120)
         fps, ignored = self._aliases(raw, strict=True)
@@ -832,7 +832,7 @@ class Registry(Store):
         q = _line(q, "q", 2000) or ""
         if len(q) > 200:
             raise Invalid("search for something shorter than 200 characters")
-        if state is not None and state not in _STATE_SQL:
+        if state is not None and (not isinstance(state, str) or state not in _STATE_SQL):
             raise Invalid("state must be one of " + ", ".join(_STATE_SQL))      # "contacted" is not one: "sent" is
         if owner is not None and not isinstance(owner, str):
             raise Invalid("owner must be a name")
