@@ -551,7 +551,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {"people": reg.people(q.get("state") or None, q.get("owner") or None,
                                                          q.get("q") or None, q.get("limit") or 200)})
         if u.path == "/api/stats":
-            return self._json(200, reg.stats())
+            return self._json(200, reg.stats(me))
         if u.path == "/api/export":
             return self._export(reg, project, agent)
         if u.path == "/api/imports":      # the caller's own, while they can still be taken back

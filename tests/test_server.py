@@ -94,6 +94,14 @@ def test_the_dashboard_and_logo_are_served_with_a_strict_policy(served):
     assert _raw(base, "GET", "/../registry.py")[0] == 404
 
 
+def test_the_totals_say_how_many_are_yours(served):
+    base, _ = served
+    for who, n in (("alice", 3), ("bob", 1)):
+        for i in range(n):
+            assert Client(base, operator=who).claim({"email": f"{who}.{i}@example.org"}, "email")["outcome"] == "granted"
+    assert [Client(base, operator=w).stats()["mine"] for w in ("alice", "bob", "carol")] == [3, 1, 0]
+
+
 @pytest.fixture
 def token_server(tmp_path):
     reg = Registry(tmp_path / "t.db")

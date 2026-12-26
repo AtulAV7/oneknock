@@ -1217,7 +1217,8 @@ class Registry(Store):
                 + f" ORDER BY {order} LIMIT :limit", args)]
             return [self._view(c, pid, now) for pid in ids]
 
-    def stats(self) -> dict:
+    def stats(self, mine: str | None = None) -> dict:
+        """The totals. With `mine`, also how many people that owner holds, counted as people(owner=...) lists them."""
         with self._tx(write=False) as c:
             now = self.clock()
             states = {"claimed": 0, "sent": 0, "do_not_contact": 0, "free": 0, "expired": 0}
@@ -1240,8 +1241,11 @@ class Registry(Store):
                     channels[r["channel"]] = channels.get(r["channel"], 0) + r["n"]
             states["free"] = total - sum(states.values())       # the five add up to `people`, as the list's tabs do
             double = c.execute("SELECT COUNT(*) n, COALESCE(MAX(id), 0) last FROM events WHERE action = 'double_hold'").fetchone()
+            own = {} if mine is None else {"mine": c.execute(
+                "SELECT COUNT(*) n FROM holds h JOIN persons p ON p.id = h.person_id WHERE p.merged_into IS NULL AND h.owner = ?",
+                (mine,)).fetchone()["n"]}
             return {"people": total, "states": states, "owners": owners, "sent_by_channel": channels,
-                    "double_holds": double["n"], "double_last": double["last"]}
+                    "double_holds": double["n"], "double_last": double["last"], **own}
 
     def export(self):
         """Every record, oldest first, as rows for a spreadsheet: what a project's people can take away with them.

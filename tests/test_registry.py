@@ -356,6 +356,9 @@ def test_the_list_and_the_totals_filtered_in_sql_say_what_the_records_say(reg, c
         assert n == {"claimed": sum(p["state"] == "claimed" for p in mine), "sent": sum(p["state"] == "sent" for p in mine)}
     assert sum(st["sent_by_channel"].values()) == st["states"]["sent"]
     assert st["double_holds"] >= 0
+    assert "mine" not in st
+    for name in (*who, "nobody"):                         # the number on the Mine tab is how many it lists
+        assert reg.stats(name)["mine"] == len(reg.people(owner=name, limit=1000)), name
 
 
 def test_a_new_database_file_is_readable_by_its_owner_only(tmp_path):
