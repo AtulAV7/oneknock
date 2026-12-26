@@ -23,6 +23,8 @@ ExecStart=/usr/bin/python3 -m oneknock.cli serve --shared --behind-tls --host ${
 Restart=always
 RestartSec=5
 MemoryMax=256M
+# The server takes up to 512 connections at once, and each can hold a few files open while it works.
+LimitNOFILE=16384
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes

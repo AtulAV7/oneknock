@@ -892,3 +892,74 @@ def test_people_download_their_list_and_an_agent_cannot(site):
     assert _raw(site.base, "GET", "/api/export", headers={"Cookie": alice})[0] == 400          # which project?
     with pytest.raises(ClientError, match="agent token"):
         Client(site.base.replace("127.0.0.1", "localhost"), token=token).export()
+
+
+# ---- a list from before sign-in is brought in as a project, not left behind
+
+def _old_list(path, pepper=None):
+    from oneknock.registry import Registry
+    old = Registry(path, pepper=pepper)
+    old.add_operator("alice")
+    old.add_operator("bob")
+    old.claim("alice", WHO, "email", label="Asha Rao")
+    old.sent("alice", 1)
+    old.claim("bob", {"x": "@example_gita"}, "x")
+    old.claim("bob", {"email": "stop@example.org"}, "email")
+    old.suppress("bob", 3)
+    return old
+
+
+def test_a_list_from_before_sign_in_becomes_a_project_with_its_holds_handed_to_real_people(tmp_path):
+    import hashlib
+    site = Site(tmp_path, None)
+    _old_list(tmp_path / "registry.db")
+    before = hashlib.sha256((tmp_path / "registry.db").read_bytes()).hexdigest()
+
+    def cli(*args):
+        return subprocess.run([sys.executable, "-m", "oneknock.cli", *args], capture_output=True, text=True, timeout=30,
+                              cwd=tmp_path, env={"PYTHONPATH": SRC, "PATH": ""})
+    folder = str(site.acc.folder)
+    args = ["project", "adopt", "registry.db", "--accounts", folder, "--owner", ALICE, "--name", "Outreach",
+            "--as", "alice=" + ALICE, "--as", "carol=carol@example.org"]
+    pre = cli(*args)
+    assert pre.returncode == 0 and pre.stdout.startswith("PREVIEW") and "3 people" in pre.stdout
+    assert "alice: 1 claimed or contacted, handed to alice@example.org" in pre.stdout
+    assert "bob: 1 claimed or contacted, NOT handed to anybody" in pre.stdout and "--as bob=EMAIL" in pre.stdout
+    assert "carol: holds nobody in this list" in pre.stdout
+    assert site.acc.overview() == [] and list((site.acc.folder / "projects").iterdir()) == []       # nothing was kept
+    done = cli(*args, "--as", "bob=" + BOB, "--apply")
+    assert done.returncode == 0 and done.stdout.startswith("ADOPTED") and "handed to bob@example.org" in done.stdout
+    assert hashlib.sha256((tmp_path / "registry.db").read_bytes()).hexdigest() == before             # the old file is as it was
+    [project] = site.acc.overview()
+    assert project["name"] == "Outreach" and project["owner"] == ALICE and project["people"] == 3    # alice, bob, carol
+    alice, bob = site.sign_in(ALICE), site.sign_in(BOB)
+    p = project["id"]
+    mine = site.post("/api/people", {"owner": ALICE}, alice, p)[1]["people"]
+    assert [(m["label"], m["state"], m["owner"]) for m in mine] == [("Asha Rao", "sent", ALICE)]
+    assert site.post("/api/claim", {"identifiers": WHO, "channel": "linkedin"}, bob, p)[1]["outcome"] == "taken"
+    assert site.post("/api/claim", {"identifiers": {"email": "stop@example.org"}, "channel": "email"}, alice, p)[1][
+        "outcome"] == "do_not_contact"                                                              # "stop" came along
+    assert site.post("/api/sent", {"identifiers": {"x": "@example_gita"}}, bob, p)[1]["outcome"] == "recorded"
+    assert site.acc.registry({"id": p}).operators() == []                                           # the old tokens are gone
+    assert cli("project", "adopt", "registry.db", "--accounts", folder).returncode == 1              # no --owner
+    assert cli("project", "adopt", "nothing.db", "--accounts", folder, "--owner", ALICE).returncode == 1
+    bad = cli("project", "adopt", "registry.db", "--accounts", folder, "--owner", ALICE, "--as", "alice")
+    assert bad.returncode == 1 and "OPERATOR=EMAIL" in bad.stderr
+    site.httpd.shutdown()
+
+
+def test_a_list_made_with_another_pepper_is_not_adopted(tmp_path, clock):
+    from oneknock.registry import WrongPepper
+    _old_list(tmp_path / "registry.db", pepper="the old pepper")
+    acc = Accounts(tmp_path / "data", pepper="a different one", clock=clock)
+    with pytest.raises(WrongPepper):
+        acc.adopt(tmp_path / "registry.db", ALICE, "Outreach", {"alice": ALICE}, apply=True)
+    assert acc.overview() == [] and list((acc.folder / "projects").iterdir()) == []
+    with pytest.raises(Invalid, match="can't be read as a OneKnock registry"):
+        acc.adopt(acc.folder / "accounts.db", ALICE, apply=True)                # a database, but not a list
+    assert list((acc.folder / "projects").iterdir()) == []
+    same = Accounts(tmp_path / "data2", pepper="the old pepper", clock=clock)
+    out = same.adopt(tmp_path / "registry.db", ALICE, None, {"alice": ALICE}, apply=True)
+    assert out["applied"] and out["name"] == "Imported list" and out["people"] == 3
+    reg = same.registry(same.project(ALICE, out["id"]))
+    assert reg.check(WHO, viewer=BOB)["verdict"] == "taken"

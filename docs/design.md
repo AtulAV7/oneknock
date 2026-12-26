@@ -34,6 +34,12 @@ One person, one knock. A person is *held* by an operator from the moment a claim
 - `sent`: contacted. Never expires. The holder's own next claim answers `already_contacted`, a refusal, because
   several sessions can share one operator. A follow-up needs no new claim: it is recorded with `sent`.
 
+Two corrections exist, both for the holder alone. A `sent` recorded by mistake can be taken back for fifteen minutes
+(`unsend`): the person is a claim again, so nobody else is let in. After that, and for anything an import recorded,
+a message stays for good. A claim that ran out can be taken up again by its record number (`renew`), because the list
+shows no address to type a second time; anybody else's record is claimed by its identifiers, so the look-alike check
+runs.
+
 While a person is held, every other operator's claim is refused on every channel. `sent` is only accepted from the
 holder, so there is no way to record a message without having claimed first. `do not contact` blocks everyone
 permanently and erases the person's label and hints.
@@ -83,9 +89,12 @@ A server started with `--accounts DIR` adds people and projects around the regis
   so it doesn't reveal who has an account.
 - **A project is a registry in its own SQLite file.** The rules and the locking are unchanged, and no query can reach
   across projects. A claim's owner is the person's email address.
-- **Roles**: the owner adds and removes people; members do outreach and can leave. A project you aren't in answers the
-  same as one that doesn't exist. Removing somebody ends their tokens for that project at once; what they claimed stays.
-- **Agent tokens** belong to one person in one project and can't add people, open projects or make tokens.
+- **Roles**: the owner adds and removes people, can release a teammate's unused claim, and can make somebody in the
+  project its owner. Members do outreach and can leave. A project you aren't in answers the same as one that doesn't
+  exist. Removing somebody ends their tokens for that project at once, and any request of theirs still on its way is
+  refused: who is asking is settled when a request's body has arrived, not when it began. What they claimed stays.
+- **Agent tokens** belong to one person in one project. They do outreach and read the list. They can't add people,
+  see who is in the project, open projects, make tokens or download the list.
 
 Deleting a project removes its database file; the owner types its name to confirm. `oneknock user remove EMAIL` says
 what it would erase (the person, and the projects they own with their lists) and does it only with `--yes`. What the
@@ -96,10 +105,12 @@ plans: free is one project of three people, Team is twenty of twenty-five. A ser
 
 **Limits that keep one visitor from spoiling it for the rest**: sign-in codes are capped per address, per network and, for
 new addresses, for the whole server; an identifier longer than 500 characters is ignored; a name shared by more than 50
-records is refused rather than compared; a hosted project stops growing at 100 MB. "Do not contact" is always recorded.
+records is refused rather than compared; a hosted project stops growing at 100 MB; a request has 20 seconds to arrive
+and a quiet connection is dropped; at most 512 connections are open and two imports run at once. "Do not contact" is
+always recorded.
 
 Not built: taking payments automatically (`oneknock user plan EMAIL team` is run by hand after a payment), renaming a
-project, handing a project to another owner, a list of signed-in devices.
+project, undoing an import, a list of signed-in devices.
 
 ## Without email sign-in: operators and tokens
 
@@ -117,14 +128,29 @@ over plain `http://` to another machine. In loopback mode the server rejects for
 
 ## Data kept
 
+A list (one file without sign-in, one file per project with it):
+
 | Table | Holds |
 |---|---|
 | `persons` | id, optional label, do-not-contact flag |
 | `aliases` | fingerprint, kind, masked hint |
 | `holds` | owner, channel, state, times |
-| `touches` | each recorded send |
-| `events` | audit trail of claims, sends, merges, imports |
-| `operators` | name, token hash |
+| `touches` | each recorded send, with its optional note |
+| `events` | who did what to which record, and when: claims, sends, releases, merges, imports |
+| `operators` | name, token hash (without sign-in only) |
+
+With sign-in, `accounts.db` beside the projects:
+
+| Table | Holds |
+|---|---|
+| `users` | email address, when they first signed in, plan |
+| `projects`, `members` | each project's name, who is in it and who owns it |
+| `sessions`, `tokens` | hashes of sign-in sessions and agent tokens, never the secrets |
+| `pending` | hashes of sign-in codes not yet used, for ten minutes |
+| `attempts` | sign-in attempts by address and by network, for a day, to enforce the limits |
+
+The list can be taken out as a CSV file (`GET /api/export`, the dashboard, `oneknock export`). It holds what the list
+holds: labels, masked hints and who did what, not addresses.
 
 Labels and hints are the only human-readable personal data. `oneknock scrub --days N` erases them for old records
 while keeping fingerprints, so the block keeps working. Fingerprints of personal identifiers are still personal
@@ -135,5 +161,5 @@ data in most privacy laws; how long to keep them is a decision for the team, not
 - OAuth for the `/mcp` endpoint. It takes an operator token in a header, which Claude Code and most agent clients
   can send; clients that only sign in with OAuth can't use it.
 - Multiple server replicas, or a Postgres backend.
-- Undo for a merge, an admin role, per-operator permissions on import.
+- Undo for a merge or an import, an admin role, per-operator permissions on import.
 - Automatic retention schedule.

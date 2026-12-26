@@ -54,6 +54,12 @@ ONEKNOCK_OPERATOR=bob python3 -m oneknock.cli claim --email Asha.Rao@example.org
 
 Open <http://127.0.0.1:8787> for the dashboard. Run the tests with `python3 -m pytest -q` (needs pytest).
 
+- If port 8787 is taken, start with `serve --port 8788` and set `ONEKNOCK_URL=http://127.0.0.1:8788` for the commands.
+- These docs write `oneknock …` for short. Without installing anything that is `python3 -m oneknock.cli …` with
+  `PYTHONPATH=src`; `pip install -e .` gives you the `oneknock` command itself.
+- In a script, go by the exit status: `0` go ahead, `2` don't contact, `3` you already hold them and no message is
+  recorded (find out whether one went before sending again), `1` something is wrong.
+
 ### With sign-in and projects
 
 ```bash
@@ -64,6 +70,17 @@ python3 -m oneknock.cli serve --accounts data                         # sign-in 
 People sign in with a code sent to their email, create projects and add each other by email. Each project is a separate
 list. Agents get their own token under **People and agents**. To send real emails, see
 [docs/shared-deployment.md](docs/shared-deployment.md).
+
+## On the dashboard
+
+- **Claim** or **Just check** a person, with everything you know about them.
+- In the list: **Mark sent**, **Release**, and **Said stop** for somebody who asked not to be contacted.
+  **Undo sent** shows for fifteen minutes after a Mark sent, for the wrong row; after that a recorded message stays.
+  A claim of yours that ran out can be taken up again with **Claim again**.
+- **Import a CSV** of past outreach, with a preview before anything is saved.
+- **Download this list as a CSV** and **Recent activity** are under the list.
+- A project's owner adds and removes people, can release a teammate's unused claim, and can make somebody else the
+  owner.
 
 ## The pieces
 
@@ -95,20 +112,34 @@ with each claim: that is what lets a later claim on another channel find the sam
 ## Bringing in past outreach
 
 ```bash
-python3 -m oneknock.cli import history.csv --channel email --owner alice            # preview, writes nothing
-python3 -m oneknock.cli import history.csv --channel email --owner alice --apply
+python3 -m oneknock.cli import history.csv --channel email            # preview, writes nothing
+python3 -m oneknock.cli import history.csv --channel email --apply
 ```
 
-Importing the same file twice changes nothing. A person somebody else already contacted is reported as a conflict
-and left alone. Ambiguous identities are listed for review; nothing is merged. Column names are in
-`src/oneknock/importer.py`.
+Or use **Import a CSV** on the dashboard. Either way you see what would happen first.
+
+- Rows are imported as you. On a single machine without sign-in, `--owner NAME` imports somebody else's history.
+- The file needs a line naming its columns: `email`, `linkedin` or `x`, and optionally name, company, status and date.
+  Common names from other tools are recognised (`Email Address`, `LinkedIn Profile`, `Date Sent`, `Stage`), and so is
+  LinkedIn's own export of your connections, notes at the top included. The full list is at the top of
+  `src/oneknock/importer.py`.
+- With a status column, only rows that say a message went out are imported; "queued" and "draft" are left out, and
+  "unsubscribed" becomes do not contact. The preview counts the rows under each status and says how it was read. If
+  your file has its own word for sent, name it: `--sent-status "Stage 3"`.
+- Importing the same file twice changes nothing. A person somebody else already contacted is reported as a conflict
+  and left alone. Ambiguous identities are listed for review; nothing is merged.
+- `oneknock export --out list.csv` writes the list back out: labels, masked hints and who did what, never addresses,
+  because the registry doesn't keep them.
 
 ## Limits
 
 - Everyone must use the same server. Laptops that each run their own are separate registries and coordinate nothing.
 - If two operators know one person by unrelated identifiers, both get a grant. When a later claim links them, the
   registry merges the records, keeps the earlier hold and reports a "double hold" after the fact.
-- One server process, one SQLite file. Sized for a small team.
+- One server process. One SQLite file, or one per project with sign-in. Sized for a small team: it takes up to 512
+  connections at a time and two imports at once.
+- Sessions that share one person's token are one operator to the registry. A second session is told "already yours"
+  or "already contacted"; it is not refused the way a teammate is.
 - Labels and hints are free text typed by operators and may identify people. `oneknock scrub --days N` erases them.
 - The server speaks plain HTTP and must sit behind TLS to be shared. It refuses to listen beyond localhost
   otherwise.

@@ -15,6 +15,10 @@ registry, and the token decides which operator each one is.
 | `oneknock_stop` | The person said stop: do not contact, for everyone |
 | `oneknock_list` | People in the registry, with labels and masked hints |
 
+When it connects, the agent is told which project its token works in. A claim that uncovers a double hold (two people
+had each been told yes before the registry learned they meant one person) says so, and tells the agent to stop and
+tell you.
+
 ## Set up, per laptop
 
 1. On the dashboard open **People and agents** and create a token. It shows the whole command for Claude Code: run it

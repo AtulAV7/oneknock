@@ -39,13 +39,13 @@ in `/etc/oneknock.env`, readable by root only:
 | Setting | What it is |
 |---|---|
 | `ONEKNOCK_BIND` | `127.0.0.1` when the proxy is on the same machine, or the VM's private address when it isn't |
-| `ONEKNOCK_PEPPER` | A long random value (`openssl rand -hex 32`). Keep a copy off the VM: a backup restored without it matches nobody |
+| `ONEKNOCK_PEPPER` | A long random value (`openssl rand -hex 32`). Required. Keep a copy off the VM: a backup restored without it matches nobody, and the server refuses to open a list with a different one |
 | `ONEKNOCK_PUBLIC_URL` | The `https://` address people use. It goes into the emails |
 | `ONEKNOCK_SMTP_URL` | `smtps://user:password@host:465` or `smtp://user:password@host:587`, percent-encoded. Any provider |
 | `ONEKNOCK_MAIL_FROM` | `OneKnock <login@example.com>`, an address that provider lets you send from |
 | `ONEKNOCK_SIGNUP` | `invite` (the default: only people somebody added) or `open` (any address) |
 | `ONEKNOCK_SIGNUPS_PER_HOUR` | with `open`: how many addresses that are new here get a code in an hour (300). The log says when it is reached |
-| `ONEKNOCK_HOSTED` | `1` only for the public service: shows its site, terms and plans |
+| `ONEKNOCK_HOSTED` | `1` only for the public service: shows its site, terms and plans. Leave it out, or `0`, everywhere else |
 | `ONEKNOCK_CHECKOUT_URL`, `ONEKNOCK_REPO_URL` | Hosted only: the payment link and the public code. Until they are set, the page asks people to write in and doesn't mention the code |
 
 On an Ubuntu VM, as root, with this repository's `src/` and `deploy/` copied to `/opt/oneknock`:
@@ -58,13 +58,79 @@ cp /opt/oneknock/deploy/oneknock*.{service,timer} /etc/systemd/system/ && system
 systemctl enable --now oneknock.service oneknock-backup.timer
 ```
 
-- Always run `user` as the `oneknock` user: files created by root would lock the server out of its database.
+- Always run `user` and `project` as the `oneknock` user: files created by root would lock the server out of its
+  database.
 - The first person signs in, creates a project and adds the others on the dashboard.
 - The proxy must pass the original `Host` header and add the visitor's address to `X-Forwarded-For`. Caddy does both.
+- Serve it under one host name, and redirect any other to it (`www.` to the bare name, say). The sign-in cookie
+  belongs to one host, and a sign-in code works only in the browser, on the host, where it was asked for.
 - For off-machine backups put `BACKUP_SAS_URL=` (a write-only Azure container URL) in `/etc/oneknock-backup.env`.
+  The script deletes local archives after 14 days. It can't delete what it uploaded, because its URL only lets it
+  write: set a lifecycle rule on the container that deletes blobs older than 14 days, or copies of deleted projects
+  stay there for good.
+
+## Looking after it
+
+All of these run on the server's machine, as the `oneknock` user, with the same settings the server has (the pepper
+above all). `oneknock` here is `PYTHONPATH=/opt/oneknock/src python3 -m oneknock.cli`.
+
+| Command | Does |
+|---|---|
+| `oneknock user add EMAIL --accounts DIR` | Lets an address sign in. `user list` shows who can |
+| `oneknock user code EMAIL --accounts DIR` | Prints a sign-in code, for when an email doesn't arrive. It works in any browser, once, for ten minutes |
+| `oneknock user remove EMAIL --accounts DIR` | Says what it would erase: the person and the projects they own. Add `--yes` to do it |
+| `oneknock project list --accounts DIR` | Every project: its id, how many people are in it, its owner and name |
+| `oneknock project owner ID EMAIL --accounts DIR` | Gives a project to an address, when its owner can no longer sign in. The old owner stays in it as a member |
+| `oneknock scrub --days N --accounts DIR` | Erases labels and hints of people first seen more than N days ago, in every project. Fingerprints stay, so nobody becomes free |
+
+The server's log (`journalctl -u oneknock`) says when an email could not be sent and when the hourly limit on new
+sign-ups was reached. `GET /api/health` shows `"mail": "failing"` for fifteen minutes after a failed email, and the
+sign-in page tells people so.
+
+## Restoring a backup
+
+An archive holds `accounts.db` and `projects/*.db`, each a complete, checked copy.
+
+```
+systemctl stop oneknock
+mv /var/lib/oneknock /var/lib/oneknock.before-restore
+install -d -o oneknock -g oneknock -m 700 /var/lib/oneknock
+sudo -u oneknock tar -xzf /var/lib/oneknock.before-restore/backups/oneknock-YYYY-MM-DD.tar.gz -C /var/lib/oneknock
+systemctl start oneknock
+```
+
+- Restore into an empty folder, as above. Next to a live database SQLite keeps two more files, `-wal` and `-shm`. Put
+  an older `.db` beside the newer ones and the database is damaged the moment it is opened.
+- Use the same `ONEKNOCK_PEPPER`. With another one the server refuses to start rather than show a list in which
+  nobody matches.
+- What was claimed or sent after the backup was made is gone. Tell the team, so they check before writing again.
+
+**If the server won't start with "attempt to write a readonly database"** after the disk was full or mounted
+read-only: every file in `/var/lib/oneknock` and `/var/lib/oneknock/projects` must belong to `oneknock` and be
+writable by it, the `-wal` and `-shm` files included. `chown -R oneknock:oneknock /var/lib/oneknock` puts that right.
+
+## Moving from operator tokens to sign-in
+
+A server started with `--db FILE` keeps one list under operator names. Started with `--accounts DIR` instead, it never
+opens that file again: its people would read as free in the new projects, and whoever said stop would be forgotten.
+The server warns about this when it starts. Bring the list in as a project:
+
+```
+oneknock project adopt OLD.db --accounts /var/lib/oneknock \
+  --owner you@example.com --name "Outreach" --as alice=alice@example.com --as bob=bob@example.com
+```
+
+`OLD.db` is the file the old server was started with (the warning names it if it is in the same folder). That is a
+preview: it lists each operator, how many people they hold, and whom they are handed to. Add `--apply` to do
+it. Each address named with `--as` is added to the project and finds its claims and messages under its own name. An
+operator left out stays in the list as a name nobody can sign in with; the project's owner can release their unused
+claims on the dashboard. The old file is read, never changed, and the old tokens open nothing in the project. Use the
+same `ONEKNOCK_PEPPER` as before, then stop the old server and connect each agent again with a token from **People
+and agents**.
 
 **Without email.** Replace `--accounts DIR` with `--db FILE` and create a token per person with `oneknock operator add
-NAME --db FILE`. That is one list for everybody, with no projects and no sign-in.
+NAME --db FILE`. That is one list for everybody, with no projects and no sign-in. `oneknock scrub --days N --db FILE`
+is the upkeep command there.
 
 `--shared` tells the server that other machines reach it (here, through the proxy). A shared server requires a
 sign-in or a token on every call. Without `--accounts` it won't start with no operators, and answers 503 rather than trusting a typed name if the
@@ -80,6 +146,17 @@ it refuses requests that arrive through a proxy.
   hosted Postgres and a storage rewrite. Not recommended for this version.
 - **A shared spreadsheet or Slack list.** Readable by both Claude sessions today, but two writers can both read
   "free" and both write; there is no atomic claim. This is the problem OneKnock exists to solve.
+
+## What it is sized for
+
+- One process. Up to 512 connections at a time; past that a connection is told the server is busy. Two imports or
+  exports at once; a third is asked to try again in a minute.
+- A request has 20 seconds to arrive once it has begun, and a connection that goes quiet is dropped.
+- A request is at most 2 MiB (an import of 5000 rows; the command line sends a longer file in parts) and everything
+  else at most 64 KiB.
+- Sign-in: five codes an hour to one address, thirty from one network, thirty wrong codes an hour from one network,
+  and `ONEKNOCK_SIGNUPS_PER_HOUR` codes an hour to addresses that are new. Somebody who knows a person's address can
+  use up that person's five codes for an hour; `oneknock user code` gets them in meanwhile.
 
 ## Before real contacts go in
 

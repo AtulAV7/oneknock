@@ -13,6 +13,8 @@
   oneknock user add EMAIL --accounts DIR      let somebody sign in (on the server's machine)
   oneknock project list --accounts DIR        every project, its owner and how many people are in it
   oneknock project owner ID EMAIL --accounts DIR     give a project to somebody, when its owner can't sign in
+  oneknock project adopt OLD.db --accounts DIR --owner EMAIL --as alice=alice@example.org
+                                              bring a list from before sign-in in as a project (a preview; --apply)
   oneknock operator add NAME | remove NAME | list                  (on the server's machine, without email sign-in)
 
 Everything except `serve`, `user`, `project`, `operator` and `scrub` talks to the server at ONEKNOCK_URL; see client.py.
@@ -127,7 +129,8 @@ def _serve(a) -> int:
             if n:
                 print(f"oneknock: WARNING: {old} holds {n} people from before email sign-in and is NOT used by this "
                       "server. In the projects here those people read as free, and anyone in it who said stop is "
-                      "forgotten. See \"Moving from operator tokens\" in docs/shared-deployment.md.",
+                      f"forgotten. Bring it in as a project: oneknock project adopt {old} --accounts {a.accounts} "
+                      "--owner EMAIL (see \"Moving from operator tokens\" in docs/shared-deployment.md).",
                       file=sys.stderr, flush=True)
     else:
         reg = Registry(a.db, pepper=env("ONEKNOCK_PEPPER"))
@@ -257,6 +260,8 @@ def _user(a) -> int:
 
 def _project(a) -> int:
     acc = _accounts(a, new=False)
+    if a.action == "adopt":
+        return _adopt(a, acc)
     if a.action == "owner":
         if not a.id or not a.email:
             raise ValueError("give the project's id and the new owner's address: oneknock project owner ID EMAIL")
@@ -269,6 +274,34 @@ def _project(a) -> int:
         _out(f"{p['id']}  {p['people']:>3} people  owner {p['owner'] or '(nobody)'}  {p['name']}")
     if not rows:
         print("(no projects yet)")
+    return 0
+
+
+def _adopt(a, acc) -> int:
+    if not a.id or not a.owner:
+        raise ValueError("give the old registry's file and who will own the project: "
+                         "oneknock project adopt OLD.db --accounts DIR --owner EMAIL")
+    source = _existing_registry(a.id)
+    renames = {}
+    for pair in a.as_ or []:
+        was, eq, now = pair.partition("=")
+        if not eq or not was.strip() or not now.strip():
+            raise ValueError(f"--as takes OPERATOR=EMAIL, for example --as alice=alice@example.org (got {pair!r})")
+        renames[was.strip()] = now.strip()
+    out = acc.adopt(source, a.owner, a.name, renames, apply=a.apply)
+    known = {o["name"] for o in out["operators"]}
+    strangers = sorted(set(renames) - known)
+    _out(("ADOPTED" if out["applied"] else "PREVIEW (nothing written; add --apply to do it)") + f": {source}")
+    _out(f"  {out['people']} people go into the project \"{out['name']}\", owned by {out['owner']}"
+         + (f" (project {out['id']})" if out["applied"] else ""))
+    for o in out["operators"]:
+        _out(f"  {o['name']}: {o['holds']} claimed or contacted, " + (
+            f"handed to {o['becomes']}, who is added to the project" if o["becomes"] else
+            f"NOT handed to anybody: they stay held by \"{o['name']}\", who can't sign in. Add --as {o['name']}=EMAIL"))
+    for name in strangers:
+        _out(f"  {name}: holds nobody in this list (check the spelling: names are matched exactly)")
+    if out["applied"]:
+        _out("The old file was not changed. Stop the server that used it, so nobody claims there by mistake.")
     return 0
 
 
@@ -416,10 +449,15 @@ def main(argv: list[str] | None = None) -> int:
     us.add_argument("--yes", action="store_true", help="for `remove`: really erase the person and the projects they own")
 
     pr = sub.add_parser("project", help="the projects of a server with email sign-in")
-    pr.add_argument("action", choices=["list", "owner"])
-    pr.add_argument("id", nargs="?", help="for `owner`: the project's id, as `list` shows it")
+    pr.add_argument("action", choices=["list", "owner", "adopt"])
+    pr.add_argument("id", nargs="?", help="for `owner`: the project's id, as `list` shows it. For `adopt`: the old registry file")
     pr.add_argument("email", nargs="?", help="for `owner`: who gets the project")
     pr.add_argument("--accounts", metavar="DIR", required=True)
+    pr.add_argument("--owner", metavar="EMAIL", help="for `adopt`: who owns the new project")
+    pr.add_argument("--name", help="for `adopt`: the new project's name")
+    pr.add_argument("--as", dest="as_", metavar="OPERATOR=EMAIL", action="append",
+                    help="for `adopt`: hand an operator's claims and messages to this address; repeat for each operator")
+    pr.add_argument("--apply", action="store_true", help="for `adopt`: do it (without this, nothing changes)")
 
     sc = sub.add_parser("scrub", help="erase labels and hints older than N days (fingerprints stay)")
     sc.add_argument("--days", type=float, required=True)

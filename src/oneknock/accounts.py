@@ -14,11 +14,14 @@ from __future__ import annotations
 import hashlib
 import hmac
 import ipaddress
+import os
 import re
 import secrets
+import sqlite3
 import sys
 import threading
 from pathlib import Path
+from urllib.parse import quote
 
 from .registry import Gone, Invalid, Registry, Store, clean_owner, seal
 
@@ -376,6 +379,67 @@ class Accounts(Store):
             c.execute("INSERT OR IGNORE INTO members VALUES (?,?,'member',?)", (project_id, email, self.clock()))
             self._own(c, project_id, email)
         return email
+
+    def adopt(self, source, owner, name=None, renames: dict | None = None, apply: bool = False) -> dict:
+        """For whoever runs the server: bring a registry from before sign-in in as a project.
+
+        Such a registry is one list held under operator names ("alice"). Started with --accounts, the server never
+        opens it again: everybody in it reads as free in the new projects, and whoever said stop is forgotten. This
+        copies the list into a project of its own, owned by `owner`, and hands each operator's claims and messages
+        to the address in `renames` ({"alice": "alice@example.org"}), who is added to the project. A name left out
+        stays as it is: still held, by somebody who cannot sign in.
+
+        The old file is read, never changed. Without `apply` nothing is kept: the answer says what would happen.
+        The pepper must be the one the list was made with, or nobody in it would match."""
+        owner = clean_email(owner)
+        name = _text(name, 60) or "Imported list"
+        renames = {clean_owner(old): clean_email(new) for old, new in (renames or {}).items()}
+        pid = secrets.token_hex(8)
+        dest = self.folder / "projects" / f"{pid}.db"
+
+        def discard():
+            for end in ("", "-wal", "-shm"):
+                Path(f"{dest}{end}").unlink(missing_ok=True)
+        try:
+            # SQLite's own copy: consistent even while a server still has the old file open, and read-only
+            old = sqlite3.connect("file:" + quote(os.path.abspath(source)) + "?mode=ro", uri=True)
+            try:
+                if not old.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'persons'").fetchone():
+                    raise sqlite3.DatabaseError("it holds no list of people")
+                new = sqlite3.connect(dest)
+                try:
+                    old.backup(new)
+                finally:
+                    new.close()
+            finally:
+                old.close()
+            os.chmod(dest, 0o600)
+            reg = Registry(dest, pepper=self.pepper, clock=self.clock, create=False)      # refuses another pepper
+            held = {who: n["claimed"] + n["sent"] for who, n in reg.stats()["owners"].items()}
+            people = reg.stats()["people"]
+            if apply:
+                for operator in reg.operators():        # the old tokens open nothing here
+                    reg.remove_operator(operator)
+                for was, now in renames.items():
+                    reg.forget(was, now)
+        except sqlite3.Error as e:
+            discard()
+            raise Invalid(f"{source} can't be read as a OneKnock registry ({e})") from None
+        except BaseException:
+            discard()
+            raise
+        out = {"id": pid, "name": name, "owner": owner, "people": people,
+               "operators": [{"name": who, "holds": n, "becomes": renames.get(who)} for who, n in sorted(held.items())]}
+        if not apply:
+            discard()
+            return {**out, "applied": False}
+        with self._tx() as c:
+            at = self.clock()
+            c.execute("INSERT INTO projects VALUES (?,?,?)", (pid, name, at))
+            for email in dict.fromkeys([owner, *renames.values()]):
+                self._add(c, email)
+                c.execute("INSERT INTO members VALUES (?,?,?,?)", (pid, email, "owner" if email == owner else "member", at))
+        return {**out, "applied": True}
 
     def overview(self) -> list[dict]:
         """Every project, for whoever runs the server: its id, name, owner and how many people are in it."""
