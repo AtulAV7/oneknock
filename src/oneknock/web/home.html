@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OneKnock: one list your team and its AI agents check before they write to anyone</title>
+  <meta name="description" content="OneKnock stops a team and its AI agents from contacting the same person twice, across email, LinkedIn and X.">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/home.css">
+</head>
+<body>
+  <div class="hero">
+    <header>
+      <a class="brand" href="/"><img src="/logo.svg" width="36" height="36" alt=""><span>OneKnock</span></a>
+      <nav aria-label="Main">
+        <a href="#how">How it works</a><a href="#agents">For agents</a><a href="#pricing">Pricing</a>
+        <a data-repo hidden href="#">GitHub</a><a class="btn small" href="/app">Sign in</a>
+      </nav>
+    </header>
+    <div class="wrap split">
+      <div>
+        <h1><span>Your team just messaged Josh.</span> <span>All of them.</span></h1>
+        <p class="lead">OneKnock is one list your team and your AI agents check before they write to anyone. If a teammate
+          already has Josh, everyone else is told “Taken” before anything goes out.</p>
+        <p class="row"><a class="btn" href="/app">Start free</a><a class="btn ghost" data-repo hidden href="#">Host it yourself</a></p>
+      </div>
+      <div class="inbox" id="inbox">
+        <div class="ihead"><b>Josh's inbox</b>
+          <div class="seg" role="group" aria-label="Compare">
+            <button type="button" id="without" aria-pressed="true">Without</button><button type="button" id="with" aria-pressed="false">With OneKnock</button>
+          </div>
+        </div>
+        <ul>
+          <li class="kept"><b>Alice</b><i>Email</i><span>Hi Josh, loved your talk on…</span></li>
+          <li><b>Bob</b><i>LinkedIn</i><span>Hi Josh, loved your work on…</span></li>
+          <li><b>Alice's agent</b><i>X</i><span>Hey Josh! Big fan of…</span></li>
+          <li><b>Daniel</b><i>Email</i><span>Josh, quick question about…</span></li>
+          <li><b>Bob's agent</b><i>Email</i><span>Hi Josh, I came across your…</span></li>
+          <li><b>Daniel's agent</b><i>LinkedIn</i><span>Hi Josh, we'd love to…</span></li>
+        </ul>
+        <p class="quiet" aria-hidden="true">Nothing else today.</p>
+        <p id="verdict" role="status">Six messages from one company. Josh stops answering all of them.</p>
+      </div>
+    </div>
+  </div>
+
+  <main>
+    <section class="wrap" id="how">
+      <h2>Ask first, then knock</h2>
+      <ol class="steps">
+        <li><h3>Claim the person</h3><p>Give an email, a LinkedIn profile or an X handle. If nobody has them, they're yours for three days.</p></li>
+        <li><h3>Write to them</h3><p>Send from wherever you already work. OneKnock never sends messages for you.</p></li>
+        <li><h3>Mark it sent</h3><p>From then on they show as taken to everyone, on every channel. If they say stop, nobody can claim them again.</p></li>
+      </ol>
+    </section>
+
+    <section class="race">
+      <div class="wrap">
+        <h2>Two people ask at the same second. One gets Josh.</h2>
+        <div class="terms">
+          <pre><b>alice</b> $ oneknock claim --email josh@example.org \
+      --linkedin in/josh-hale --channel email
+
+<em class="go">GRANTED</em>
+  #1  claimed  by alice on email</pre>
+          <pre><b>bob</b> $ oneknock claim --linkedin in/josh-hale \
+      --channel linkedin
+
+<em class="stop">TAKEN</em>
+  #1  claimed  by alice on email</pre>
+        </div>
+        <p>Bob only had a LinkedIn link. Alice's claim included it too, so OneKnock knew it was the same Josh.</p>
+      </div>
+    </section>
+
+    <section class="wrap split" id="agents">
+      <div>
+        <h2>Your agents ask too</h2>
+        <p>Connect Claude Code with one command, or any agent that supports MCP. Each agent works under its owner's name,
+          in one project, and can't add people or change settings.</p>
+        <p>The tools tell the agent the rule: no grant, no message. OneKnock can't stop someone who sends without
+          asking, so make asking the first step.</p>
+      </div>
+      <pre class="cmd">claude mcp add --transport http oneknock \
+  <span id="mcp">https://…/mcp</span> \
+  --header "Authorization: Bearer <i>your token</i>"</pre>
+    </section>
+
+    <section class="wrap" id="keep">
+      <h2>It isn't another contact list</h2>
+      <dl>
+        <div><dt>What you type</dt><dd>josh@example.org</dd></div>
+        <div><dt>What we keep</dt><dd><code>8f3a…c21d</code> and the hint j•••@example.org</dd></div>
+      </dl>
+      <p>Email addresses and profiles are turned into fingerprints that can be matched but not read. We also keep the label
+        you give each person. Every project has its own separate database, and deleting a project deletes its list.</p>
+    </section>
+
+    <section class="wrap" id="pricing">
+      <h2>Pricing</h2>
+      <div class="plans">
+        <article><h3>Free</h3><p class="price">$0</p><p>For two or three people who keep bumping into each other.</p>
+          <ul><li>1 project</li><li>3 people</li><li>Agents included</li></ul><a class="btn ghost" href="/app">Start free</a></article>
+        <article class="main"><h3>Team</h3><p class="price">$19 <small>a month, for the whole team</small></p><p>One price, not per person.</p>
+          <ul><li>20 projects</li><li>25 people in each</li><li>Agents included</li></ul>
+          <a class="btn" id="buy" href="mailto:contact@anukritiai.com?subject=OneKnock%20Team">Ask for Team</a></article>
+        <article data-repo hidden><h3>Your own server</h3><p class="price">$0</p><p>The same code, open source. It needs Python and nothing else.</p>
+          <ul><li>No limits</li><li>Your data stays with you</li><li>You run it and back it up</li></ul><a class="btn ghost" data-repo hidden href="#">Get the code</a></article>
+      </div>
+    </section>
+  </main>
+
+  <footer class="wrap">
+    <p>OneKnock is a product of Anukriti AI Private Limited.</p>
+    <p><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="mailto:contact@anukritiai.com">Contact</a></p>
+  </footer>
+  <script src="/home.js"></script>
+</body>
+</html>

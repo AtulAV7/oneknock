@@ -35,9 +35,10 @@
       <p class="sub">We'll email you a code. There's no password.</p>
       <label>Email <input name="email" type="email" autocomplete="email" required maxlength="200" placeholder="name@company.org"></label>
       <button class="primary" type="submit">Email me a code</button>
+      <p class="fine" id="agree" hidden>By signing in you agree to the <a href="/terms">terms</a> and the <a href="/privacy">privacy page</a>.</p>
     </form>
     <form id="f-code" hidden>
-      <p class="sub">If <b id="sent-to"></b> has been added to OneKnock, a code is on its way. It works for 10 minutes. Check spam too.</p>
+      <p class="sub"><span id="sent-a">If </span><b id="sent-to"></b><span id="sent-b"> has been added to OneKnock, a code is on its way.</span> It works for 10 minutes. Check spam too.</p>
       <label>Code <input name="code" type="text" inputmode="numeric" autocomplete="one-time-code" required maxlength="12" placeholder="1234 5678"></label>
       <button class="primary" type="submit">Sign in</button>
       <button id="btn-back" class="quiet" type="button">Use another email or get a new code</button>
@@ -125,6 +126,7 @@
 
   <dialog id="d-team" aria-labelledby="h-team">
     <div class="dhead"><h2 id="h-team">People and agents</h2><button class="quiet" type="button" data-close>Close</button></div>
+    <p id="plan" class="sub" hidden></p>
     <p id="team-msg" class="msg" role="alert" hidden></p>
     <h3>People</h3>
     <ul id="members" class="plain"></ul>
@@ -148,6 +150,15 @@
       <div class="row"><button id="copy-cmd" class="ghost" type="button">Copy command</button><button id="copy-token" class="ghost" type="button">Copy token only</button></div>
       <p>Anyone with this token can act as you in this project.</p>
     </div>
+    <details id="danger">
+      <summary>Delete this project</summary>
+      <p class="sub">This deletes the list, the agents' tokens and everyone's access. It can't be undone.</p>
+      <form id="f-delete" class="inline">
+        <label class="sr" for="delete-name">Type the project's name to confirm</label>
+        <input id="delete-name" name="name" type="text" required maxlength="60" autocomplete="off" placeholder="Type the project's name">
+        <button class="ghost" type="submit">Delete for good</button>
+      </form>
+    </details>
   </dialog>
   <script src="/app.js"></script>
 </body>
