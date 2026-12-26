@@ -160,8 +160,17 @@ server under a policy that allows nothing inline and no other site.
 - `base.css` has the paints, the brass and the typeface. `doorstep.woff2` is OneKnock's own typeface, drawn by
   `design/doorstep.py`.
 
-Where there is no WebGL2, or `door.js` didn't arrive, the doors are painted with CSS, and everything works. For somebody who has asked their system for
-less motion, lights change and nothing swings. Every answer is written in words as well as shown in light.
+Where there is no WebGL2, or `door.js` didn't arrive, the doors are painted with CSS, and everything works. For somebody
+who has asked their system for less motion, lights change and nothing swings. Every answer is written in words as well as
+shown in light.
+
+Look at a change in Safari as well as in Chrome, because every iPhone uses Safari's engine and it differs in three ways
+that matter here:
+
+- It allows a sound only if the page asks during a press, a tap or a key, so `door.js` gets the sound ready then, not when
+  the ring lands.
+- It squares off a `clip-path` whose corners are rounder than fit, even by a fraction of a pixel.
+- An iPhone zooms in on a field whose text is smaller than 16 pixels.
 
 ## Data kept
 
