@@ -20,12 +20,15 @@ from pathlib import Path
 from .registry import Invalid, Registry, Store, clean_owner
 
 CODE_MINUTES, CODE_TRIES, SESSION_DAYS = 10, 5, 30
-CODES_PER_EMAIL, CODES_PER_IP, INVITES_PER_PERSON = 5, 30, 50        # per hour, per hour, per day
+CODES_PER_EMAIL, CODES_PER_IP, INVITES_PER_PERSON = 5, 30, 20        # per hour, per hour, per day
+CODES_IN_ALL = 300      # ponytail: one hourly cap for the server, so sign-ups can't be used to send mail in bulk
 MAX_PROJECTS, MAX_TOKENS = 20, 20                                    # per person; per person and project
+PLANS = {"free": (1, 3), "team": (MAX_PROJECTS, 25)}                 # projects owned, people in each; hosted service only
 _EMAIL = re.compile(r"[a-z0-9][a-z0-9._%+'-]*@[a-z0-9-]+(\.[a-z0-9-]+)+")
 
 SCHEMA = """
-CREATE TABLE IF NOT EXISTS users(email TEXT PRIMARY KEY, created_at REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS users(email TEXT PRIMARY KEY, created_at REAL NOT NULL,
+  plan TEXT NOT NULL DEFAULT 'free');
 CREATE TABLE IF NOT EXISTS codes(email TEXT PRIMARY KEY, hash TEXT NOT NULL, expires_at REAL NOT NULL,
   tries INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY, email TEXT NOT NULL, expires_at REAL NOT NULL);
@@ -66,10 +69,11 @@ def _hash(secret: str) -> str:
 class Accounts(Store):
     SCHEMA = SCHEMA
 
-    def __init__(self, folder, pepper: str | None = None, signup: str = "invite", clock=None):
+    def __init__(self, folder, pepper: str | None = None, signup: str = "invite", clock=None,
+                 plans: bool = False):
         if signup not in ("invite", "open"):
             raise Invalid("signup must be invite or open")
-        self.folder, self.pepper, self.signup = Path(folder), pepper or None, signup
+        self.folder, self.pepper, self.signup, self.plans = Path(folder), pepper or None, signup, plans
         (self.folder / "projects").mkdir(parents=True, exist_ok=True)
         super().__init__(self.folder / "accounts.db", **({"clock": clock} if clock else {}))
         self._open: dict[str, Registry] = {}
@@ -89,8 +93,34 @@ class Accounts(Store):
     def add_user(self, email: str) -> str:
         email = clean_email(email)
         with self._tx() as c:
-            c.execute("INSERT OR IGNORE INTO users VALUES (?,?)", (email, self.clock()))
+            self._add(c, email)
         return email
+
+    def _add(self, c, email: str):
+        c.execute("INSERT OR IGNORE INTO users(email, created_at) VALUES (?,?)", (email, self.clock()))
+
+    def remove_user(self, email: str):
+        """Everything about one person: the projects they own, their places in others, sessions and tokens."""
+        email = clean_email(email)
+        for p in self.projects(email):
+            if p["role"] == "owner":
+                self.delete_project(p, p["name"])
+        with self._tx() as c:
+            for table in ("members", "tokens", "sessions", "codes", "users"):
+                c.execute(f"DELETE FROM {table} WHERE email = ?", (email,))
+            c.execute("DELETE FROM attempts WHERE who = ?", (email,))
+
+    def plan(self, email: str) -> str:
+        with self._tx(write=False) as c:
+            return c.execute("SELECT plan FROM users WHERE email = ?", (email,)).fetchone()["plan"]
+
+    def set_plan(self, email: str, plan: str):
+        email = clean_email(email)
+        if plan not in PLANS:
+            raise Invalid("the plans are " + " and ".join(PLANS))
+        with self._tx() as c:
+            if not c.execute("UPDATE users SET plan = ? WHERE email = ?", (plan, email)).rowcount:
+                raise Invalid("nobody with that address has signed in")
 
     def users(self) -> list[str]:
         with self._tx(write=False) as c:
@@ -105,6 +135,7 @@ class Accounts(Store):
         with self._tx() as c:
             self._limit(c, "code-ip", ip, CODES_PER_IP, 3600)
             self._limit(c, "code", email, CODES_PER_EMAIL, 3600)
+            self._limit(c, "code-all", "", CODES_IN_ALL, 3600)
             if self.signup != "open" and not c.execute("SELECT 1 FROM users WHERE email = ?", (email,)).fetchone():
                 return None
             code = f"{secrets.randbelow(10 ** 8):08d}"
@@ -129,7 +160,7 @@ class Accounts(Store):
                 return None
             c.execute("DELETE FROM codes WHERE email = ?", (email,))
             c.execute("DELETE FROM sessions WHERE expires_at < ?", (now,))
-            c.execute("INSERT OR IGNORE INTO users VALUES (?,?)", (email, now))
+            self._add(c, email)
             secret = secrets.token_urlsafe(32)
             c.execute("INSERT INTO sessions VALUES (?,?,?)", (_hash(secret), email, now + SESSION_DAYS * 86400))
             return secret
@@ -171,14 +202,32 @@ class Accounts(Store):
         name = _text(name, 60)
         if not name:
             raise Invalid("give the project a name")
+        plan = self.plan(email) if self.plans else None
+        most = PLANS[plan][0] if plan else MAX_PROJECTS
         with self._tx() as c:
             if c.execute("SELECT COUNT(*) n FROM members WHERE email = ? AND role = 'owner'",
-                         (email,)).fetchone()["n"] >= MAX_PROJECTS:
-                raise Refused(403, f"you already own {MAX_PROJECTS} projects")
+                         (email,)).fetchone()["n"] >= most:
+                if plan == "free":
+                    raise Refused(402, "the free plan has one project; the Team plan has more")
+                raise Refused(403, f"you already own {most} projects")
             pid, now = secrets.token_hex(8), self.clock()
             c.execute("INSERT INTO projects VALUES (?,?,?)", (pid, name, now))
             c.execute("INSERT INTO members VALUES (?,?,'owner',?)", (pid, email, now))
         return {"id": pid, "name": name, "role": "owner"}
+
+    def delete_project(self, project: dict, name):
+        """The project and its whole list, for good. The owner types the name, so it can't happen by a slip."""
+        if project["role"] != "owner":
+            raise Refused(403, "only the project's owner can delete it")
+        if name != project["name"]:
+            raise Invalid("that isn't the project's name, so nothing was deleted")
+        with self._tx() as c:
+            for table, column in (("tokens", "project_id"), ("members", "project_id"), ("projects", "id")):
+                c.execute(f"DELETE FROM {table} WHERE {column} = ?", (project["id"],))
+        with self._lock:
+            self._open.pop(project["id"], None)
+        for end in ("", "-wal", "-shm"):
+            (self.folder / "projects" / f"{project['id']}.db{end}").unlink(missing_ok=True)
 
     def members(self, project: dict) -> list[dict]:
         with self._tx(write=False) as c:
@@ -189,12 +238,17 @@ class Accounts(Store):
         email = clean_email(email)
         if project["role"] != "owner":
             raise Refused(403, "only the project's owner can add people")
+        plan = self.plan(actor) if self.plans else None
         with self._tx() as c:
             if c.execute("SELECT 1 FROM members WHERE project_id = ? AND email = ?", (project["id"], email)).fetchone():
                 return email, False
+            n = c.execute("SELECT COUNT(*) n FROM members WHERE project_id = ?", (project["id"],)).fetchone()["n"]
+            if plan and n >= PLANS[plan][1]:
+                raise Refused(402, "the free plan has three people in a project; the Team plan has more" if plan == "free"
+                              else f"a project can have {PLANS[plan][1]} people; write to us if you need more")
             self._limit(c, "invite", actor, INVITES_PER_PERSON, 86400)
             now = self.clock()
-            c.execute("INSERT OR IGNORE INTO users VALUES (?,?)", (email, now))
+            self._add(c, email)
             c.execute("INSERT INTO members VALUES (?,?,'member',?)", (project["id"], email, now))
         return email, True
 

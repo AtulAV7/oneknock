@@ -36,12 +36,16 @@ from .mcp_server import handle as mcp_handle
 from .registry import DEFAULT_TTL_HOURS, Invalid, Registry, clean_owner
 
 WEB = Path(__file__).parent / "web"
-STATIC = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+STATIC = {"/": ("index.html", "text/html; charset=utf-8"), "/app": ("index.html", "text/html; charset=utf-8"),
+          "/app.js": ("app.js", "text/javascript; charset=utf-8"),
           "/style.css": ("style.css", "text/css; charset=utf-8"), "/logo.svg": ("logo.svg", "image/svg+xml"),
           "/favicon.svg": ("logo.svg", "image/svg+xml")}
+HOME = {"/": ("home.html", "text/html; charset=utf-8"), "/home.css": ("home.css", "text/css; charset=utf-8"),
+        "/home.js": ("home.js", "text/javascript; charset=utf-8"), "/privacy": ("privacy.html", "text/html; charset=utf-8"),
+        "/terms": ("terms.html", "text/html; charset=utf-8")}      # the hosted service's own site, not for other servers
 MAX_BODY = 2 * 1024 * 1024
 PROXY_HEADERS = ("X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "Forwarded", "Via", "X-Real-IP")
-ACCOUNT_ROUTES = {"/api/projects", "/api/members", "/api/members/remove", "/api/tokens", "/api/tokens/revoke"}
+ACCOUNT_ROUTES = {"/api/projects", "/api/projects/delete", "/api/members", "/api/members/remove", "/api/tokens", "/api/tokens/revoke"}
 REFUSALS = {"taken", "already_contacted", "possible_match", "do_not_contact", "not_yours", "already_sent"}
 CSP = "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; frame-ancestors 'none'"
 
@@ -238,11 +242,14 @@ class Handler(BaseHTTPRequestHandler):
     def _get(self):
         u = urlparse(self.path)
         acc: Accounts | None = self.server.accounts
-        if u.path in STATIC:
-            name, ctype = STATIC[u.path]
+        pages = {**STATIC, **HOME} if self.server.hosted else STATIC
+        if u.path in pages:
+            name, ctype = pages[u.path]
             return self._send(200, (WEB / name).read_bytes(), ctype, {"Content-Security-Policy": CSP})
         if u.path == "/api/health":       # no auth: tells a client which mode it is talking to, nothing else
-            return self._json(200, {"ok": True, "name": "oneknock", "version": __version__,
+            more = {"hosted": True, "checkout": self.server.checkout, "repo": self.server.repo} if self.server.hosted else {}
+            return self._json(200, {"ok": True, "name": "oneknock", "version": __version__, **more,
+                                    **({"signup": acc.signup} if acc else {}),
                                     "auth": "email" if self.server.accounts else
                                     "token" if self.server.token_mode() else "open"})
         if u.path == "/mcp":              # the spec's answer from a server that never pushes a stream
@@ -251,7 +258,8 @@ class Handler(BaseHTTPRequestHandler):
             raise Http(404, "not found")
         if acc and u.path == "/api/me":
             me, _, project, agent = self._who(need_project=False)
-            return self._json(200, {"operator": me, "project": project, "projects": [project] if agent else acc.projects(me)})
+            return self._json(200, {"operator": me, "project": project, "projects": [project] if agent else acc.projects(me),
+                                    **({"plan": acc.plan(me)} if acc.plans else {})})
         me, reg, project, agent = self._who()
         if acc and u.path == "/api/members":
             return self._json(200, {"members": acc.members(project)})
@@ -319,7 +327,7 @@ class Handler(BaseHTTPRequestHandler):
                 if code:
                     self.server.mail(b["email"].strip().lower(), f"{code} is your OneKnock sign-in code",
                                      f"Your OneKnock sign-in code is {code}\n\nIt works once, for {CODE_MINUTES} minutes, at "
-                                     f"{self.server.public_url}\n\nIf you didn't ask for it, ignore this email. Nobody can "
+                                     f"{self.server.app_url}\n\nIf you didn't ask for it, ignore this email. Nobody can "
                                      "sign in without the code, so don't share it.")
                 return self._json(200, {"ok": True})
             if path == "/auth/login":
@@ -341,12 +349,15 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/members":
             email, added = acc.add_member(me, project, b.get("email"))
             if added:
-                self.server.mail(email, f"You've been added to {project['name']} on OneKnock",
-                                 f"{me} added you to the project \"{project['name']}\" on OneKnock, a shared list that "
+                # the project's name stays out: it is free text, and this goes to an address somebody typed
+                self.server.mail(email, "You've been added to a project on OneKnock",
+                                 f"{me} added you to a project on OneKnock, a shared list that "
                                  "stops a team from contacting the same person twice.\n\nSign in with this email address: "
-                                 f"{self.server.public_url}\n\nIf you weren't expecting this, ignore it.")
+                                 f"{self.server.app_url}\n\nIf you weren't expecting this, ignore it.")
             return self._json(200, {"email": email, "added": added})
-        if path == "/api/members/remove":
+        if path == "/api/projects/delete":
+            acc.delete_project(project, b.get("name"))
+        elif path == "/api/members/remove":
             acc.remove_member(me, project, b.get("email"))
         elif path == "/api/tokens":
             return self._json(200, acc.new_token(me, project, b.get("label")))
@@ -379,7 +390,8 @@ class Server(ThreadingHTTPServer):
 
 def make_server(registry: Registry | None, host: str = "127.0.0.1", port: int = 8787, behind_tls: bool = False,
                 verbose: bool = False, shared: bool = False, accounts: Accounts | None = None, mailer=None,
-                public_url: str | None = None) -> Server:
+                public_url: str | None = None, hosted: bool = False, checkout: str | None = None,
+                repo: str | None = None) -> Server:
     loopback = is_loopback(host)
     shared = shared or not loopback
     if accounts and shared and not mailer:
@@ -400,5 +412,7 @@ def make_server(registry: Registry | None, host: str = "127.0.0.1", port: int = 
     httpd.registry, httpd.loopback, httpd.verbose, httpd.shared = registry, loopback, verbose, shared
     httpd.accounts, httpd.mailer = accounts, mailer or console_mailer
     httpd.public_url = public_url or f"http://{host}:{httpd.server_address[1]}"
+    httpd.hosted, httpd.checkout, httpd.repo = hosted and bool(accounts), checkout, repo
+    httpd.app_url = httpd.public_url + ("/app" if httpd.hosted else "")
     httpd.cookie = "__Host-oneknock" if shared else "oneknock"      # the prefix needs https, which a local trial lacks
     return httpd
