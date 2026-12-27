@@ -26,8 +26,7 @@ class Site:
         self.acc.add_user(ALICE)
         self.mail = []
         self.httpd = make_server(None, "127.0.0.1", 0, shared=True, accounts=self.acc,
-                                 mailer=lambda *m: self.mail.append(m), public_url="https://knock.example", hosted=hosted,
-                                 checkout="https://pay.example/team" if hosted else None)
+                                 mailer=lambda *m: self.mail.append(m), public_url="https://knock.example", hosted=hosted)
         self.httpd.mail_in_background = False
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
         self.base = f"http://127.0.0.1:{self.httpd.server_address[1]}"
@@ -269,7 +268,7 @@ def test_an_unread_body_never_becomes_the_next_request(site):
         assert got.count(b"HTTP/1.1 ") == 1 and b"401" in got.split(b"\r\n")[0]
 
 
-# ---- the hosted service: a public site, plans, and leaving
+# ---- the hosted service: a public site, limits, and leaving
 
 @pytest.fixture
 def hosted(tmp_path, clock):
@@ -296,20 +295,29 @@ def test_a_hosted_server_has_a_front_page_and_the_dashboard_behind_it(hosted, si
     lost = _raw(hosted.base, "GET", "/nothing-here", headers={"Accept": "text/html"})
     assert lost[0] == 404 and b'href="/">Go to OneKnock' in lost[1]             # to the front page, not into the list
     health = json.loads(page(hosted, "/api/health")[1])
-    assert health["signup"] == "open" and health["checkout"] == "https://pay.example/team"
-    assert "checkout" not in json.loads(page(site, "/api/health")[1])
+    assert health["signup"] == "open" and health["hosted"] and "hosted" not in json.loads(page(site, "/api/health")[1])
     hosted.post("/auth/code", {"email": EVE})
     assert "https://knock.example/app" in hosted.mail[-1][2]
 
 
-def test_the_free_plan_has_limits_and_team_lifts_them(hosted):
+def test_nothing_is_for_sale_on_the_hosted_service(hosted):
+    """Only the free tier is offered. The paid one was in the prices, the app, the terms and the server's own answers."""
+    for path in ("/", "/app", "/privacy", "/terms", "/home.js", "/app.js", "/api/health"):
+        text = re.sub(rb"<[^>]*>", b" ", _raw(hosted.base, "GET", path)[1]).decode()
+        assert not re.search(r"\$\s?[1-9]|(?i:\bTeam plan|paid plan|upgrade|check ?out|refund|payment)", text), path
+    front = _raw(hosted.base, "GET", "/")[1].decode()
+    assert re.findall(r'class="price">([^<]*)<', front) == ["$0", "$0"]             # ours, and a server of your own
+
+
+def test_the_hosted_service_has_limits_which_whoever_runs_it_can_lift(hosted):
     alice = hosted.sign_in(ALICE)
     p = hosted.project(alice)
     status, body, _ = hosted.post("/api/projects", {"name": "Second"}, alice)
-    assert status == 402 and "Team" in body["error"]
+    assert status == 403 and body["error"].startswith("you can own one project; write to ")
     for i in range(2):
         assert hosted.post("/api/members", {"email": f"p{i}@example.org"}, alice, p)[0] == 200
-    assert hosted.post("/api/members", {"email": BOB}, alice, p)[0] == 402
+    status, body, _ = hosted.post("/api/members", {"email": BOB}, alice, p)
+    assert status == 403 and body["error"].startswith("a project can have 3 people; write to ")
     assert hosted.get("/api/me", alice)[1]["plan"] == "free"
     hosted.acc.set_plan(ALICE, "team")
     assert hosted.get("/api/me", alice)[1]["plan"] == "team"
@@ -927,14 +935,14 @@ def test_an_owner_hands_the_project_to_somebody_in_it(site):
     assert site.post("/api/members/owner", {"email": EVE}, None, p, Authorization="Bearer " + token)[0] == 403
 
 
-def test_on_the_hosted_service_a_project_goes_only_to_a_plan_with_room_for_it(hosted):
+def test_on_the_hosted_service_a_project_goes_only_to_an_account_with_room_for_it(hosted):
     alice = hosted.sign_in(ALICE)
     hosted.acc.set_plan(ALICE, "team")
     p = hosted.project(alice)
     for who in (BOB, EVE, "dan@example.org"):
         assert hosted.post("/api/members", {"email": who}, alice, p)[0] == 200
     code, out, _ = hosted.post("/api/members/owner", {"email": BOB}, alice, p)                 # free: three people
-    assert code == 402 and "plan" in out["error"]
+    assert code == 403 and "room" in out["error"]
     hosted.acc.set_plan(BOB, "team")
     assert hosted.post("/api/members/owner", {"email": BOB}, alice, p)[0] == 200
 
@@ -1175,7 +1183,7 @@ def test_a_stranger_added_by_mistake_is_not_kept_once_they_are_out(site):
 
 
 def test_a_team_can_be_added_in_one_sitting_and_a_free_account_cannot_mail_strangers_in_bulk(hosted):
-    """Everybody could add twenty people a day: too few for a Team owner's first day, and a lot of invitations to
+    """Everybody could add twenty people a day: too few for a large team's first day, and a lot of invitations to
     strangers for an account that cost nothing."""
     alice = hosted.sign_in(ALICE)
     p = hosted.project(alice)
@@ -1189,7 +1197,7 @@ def test_a_team_can_be_added_in_one_sitting_and_a_free_account_cannot_mail_stran
     status, body = add(5)
     assert status == 429 and "5 people a day" in body["error"]
     hosted.acc.set_plan(ALICE, "team")
-    assert [add(i)[0] for i in range(10, 34)] == [200] * 24 and add(99)[0] == 402          # 25 with Alice: the plan's size
+    assert [add(i)[0] for i in range(10, 34)] == [200] * 24 and add(99)[0] == 403          # 25 with Alice: all it holds
 
 
 def test_a_database_from_before_invitations_were_marked_still_opens(tmp_path, clock):

@@ -45,8 +45,8 @@ in `/etc/oneknock.env`, readable by root only:
 | `ONEKNOCK_MAIL_FROM` | `OneKnock <login@example.com>`, an address that provider lets you send from |
 | `ONEKNOCK_SIGNUP` | `invite` (the default: only people somebody added) or `open` (any address) |
 | `ONEKNOCK_SIGNUPS_PER_HOUR` | with `open`: how many addresses that are new here get a code in an hour (300). The log says when it is reached |
-| `ONEKNOCK_HOSTED` | `1` only for the public service: shows its site, terms and plans. Leave it out, or `0`, everywhere else |
-| `ONEKNOCK_CHECKOUT_URL`, `ONEKNOCK_REPO_URL` | Hosted only: the payment link and the public code. Until they are set, the page asks people to write in and doesn't mention the code |
+| `ONEKNOCK_HOSTED` | `1` only for the public service: shows its site and terms, and limits each account to one project of three people. Leave it out, or `0`, everywhere else |
+| `ONEKNOCK_REPO_URL` | Hosted only: where the public code is. Until it is set, the page doesn't mention the code |
 
 On an Ubuntu VM, as root, with this repository's `src/` and `deploy/` copied to `/opt/oneknock`:
 

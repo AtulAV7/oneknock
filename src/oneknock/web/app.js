@@ -196,7 +196,6 @@
       const b = form.querySelector("[type=submit]"); b.disabled = true;
       try { await fn(new FormData(form)); } catch (e) {
         say(box, e.message);
-        if (e.status === 402 && state.health && state.health.hosted) box.append(" ", el("a", { href: "/#pricing", text: "See the Team plan" }));
         box.scrollIntoView({ block: "nearest" });
         if (e.status === 401 && state.me) enter();
       }
@@ -317,7 +316,6 @@
         if ($("d-team").open && !$("d-team").contains(document.activeElement)) $("h-team").focus();      // the button went with its row
       } catch (e) {
         say($("team-msg"), e.message);
-        if (e.status === 402 && state.health.hosted) $("team-msg").append(" ", el("a", { href: "/#pricing", text: "See the Team plan" }));
         $("team-msg").scrollIntoView({ block: "nearest" });
       }
     } });
@@ -332,8 +330,7 @@
             act("Remove", `Remove ${p.email} from this project? Their agents' tokens for it stop working. People they've claimed or contacted stay in the list.`, "/api/members/remove", { email: p.email })) : null)));
     $("f-member").hidden = $("danger").hidden = !owner;
     $("plan").hidden = !(owner && state.plan);
-    $("plan").replaceChildren(state.plan === "team" ? "You're on the Team plan." : "Free plan: 1 project and 3 people. ",
-      ...(state.plan === "free" ? [el("a", { href: "/#pricing", text: "See the Team plan" })] : []));
+    $("plan").textContent = state.plan === "free" ? "You can own 1 project, with up to 3 people in it." : "You can own 20 projects, with up to 25 people in each.";
     $("tokens").replaceChildren(...(t.tokens.length ? t.tokens.map((k) => el("li", {}, el("span", { text: k.label }),
       act("Revoke", `Revoke "${k.label}"? The agent using it stops working right away.`, "/api/tokens/revoke", { id: k.id, label: k.label })))
       : [el("li", { class: "none", text: "No agents connected yet." })]));

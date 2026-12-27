@@ -114,8 +114,10 @@ Deleting a project removes its database file; the owner types its name to confir
 what it would erase (the person, and the projects they own with their lists) and does it only with `--yes`. What the
 person claimed in other people's projects stays held, under "former member" instead of their address.
 
-**The hosted service** (`ONEKNOCK_HOSTED=1`) adds the public site at `/`, moves the dashboard to `/app`, and turns on
-plans: free is one project of three people, Team is twenty of twenty-five. A server you run yourself has no plans.
+**The hosted service** (`ONEKNOCK_HOSTED=1`) adds the public site at `/`, moves the dashboard to `/app`, and limits what
+an account may have to one project of three people. That is free, and it is all that is offered. Whoever runs the
+service can give one account more room by hand (`oneknock user plan EMAIL team`: twenty projects of twenty-five people).
+A server you run yourself has neither limit.
 
 **Limits that keep one visitor from spoiling it for the rest**: sign-in codes are capped per address, per network and, for
 new addresses, for the whole server; an identifier longer than 500 characters is ignored; a name shared by more than 50
@@ -126,8 +128,7 @@ grows without end is refused (claims, imports, follow-ups, new projects) and say
 recorded, and so is `sent` on a claim already made: those two are what the rule rests on, and there are only as many
 of them as there are claims.
 
-Not built: taking payments automatically (`oneknock user plan EMAIL team` is run by hand after a payment), renaming a
-project, a list of signed-in devices.
+Not built: taking payments, renaming a project, a list of signed-in devices.
 
 ## Without email sign-in: operators and tokens
 
@@ -156,7 +157,7 @@ server under a policy that allows nothing inline and no other site.
 - `scene.js` is the evening street behind the dashboard. It decides nothing. It watches what `app.js` writes on the page
   and has the doors show the same, so an answer reads the same with the picture and without it.
 - `home.js` is the public front page. Its numbers are counted from a small simulation as it runs, in the browser, and it
-  asks the server for nothing but how sign-up and payment stand.
+  asks the server for nothing but where the public code is.
 - `base.css` has the paints, the brass and the typeface. `doorstep.woff2` is OneKnock's own typeface, drawn by
   `design/doorstep.py`.
 

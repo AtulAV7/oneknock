@@ -89,7 +89,7 @@ h1 { font-size: calc(clamp(42px, min(6.1vw, 9.6vh), 104px) * var(--w, 1)); }    
 .room p { font-size: 19px; }
 .split { display: grid; grid-template-columns: 1fr 1fr; gap: 56px clamp(40px, 7vw, 110px); align-items: center; }
 .split > * { min-width: 0; } .split h2 { font-size: clamp(48px, 6.6vw, 108px); } .split h2 + p, .split p + p { margin-top: 24px; }
-.race { background: var(--canary); } .race h2 { font-size: clamp(46px, 7.4vw, 116px); } .agents { background: var(--prussian); color: var(--white); } .keep { background: var(--rose); color: #430b12; } .pricing { background: var(--stucco); }
+.race { background: var(--canary); } .race h2 { font-size: clamp(46px, 7.4vw, 116px); } .agents { background: var(--prussian); color: var(--white); } .keep { background: var(--rose); color: #430b12; } .pricing { background: var(--stucco); text-align: center; padding-top: clamp(60px, 10vh, 110px); }
 
 .terms { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-top: clamp(40px, 7vh, 72px); }
 .term { min-width: 0; background: var(--railings); color: #dfe7f5; border-radius: 14px; padding: 28px 30px 20px; }
@@ -124,14 +124,14 @@ h1 { font-size: calc(clamp(42px, min(6.1vw, 9.6vh), 104px) * var(--w, 1)); }    
 .terrace { max-width: 1400px; margin: 50px auto 0; padding: 0 var(--edge); display: flex; justify-content: center; gap: 24px; flex-wrap: wrap; }
 .terrace article { width: min(100%, 330px); padding: 136px 30px 30px; border-radius: 170px 170px 0 0; display: flex; flex-direction: column; font-size: 16px; color: var(--white); background: var(--pillar); }
 [data-door=teal] { background: #075e6c !important; } [data-door=prussian] { background: var(--prussian) !important; }
-.terrace article { position: relative; }
+.terrace article { position: relative; text-align: left; }
 .terrace article::before { content: ""; position: absolute; left: 50%; top: 20px; width: 78px; height: 108px; margin-left: -36px; background: var(--knocker) center / contain no-repeat; }
 .terrace h3 { font-size: 2em; } .terrace p { font-size: 1em; line-height: 1.36; margin-top: .5em; } .terrace .price { font-size: 6.4em; line-height: .8; margin-top: .15em; } .terrace .price + p { margin-top: 1.1em; }
 .terrace ul { margin: .8em 0 1.1em; padding: 0; list-style: none; font-weight: 700; flex: 1; } .terrace li { padding: .28em 0; border-top: 1px solid rgba(255, 255, 255, .38); }
 .terrace .btn { text-align: center; padding: .85em .5em; }
 .painted #terrace { display: block; position: absolute; inset: 0; width: 100%; height: 100%; }
 .live .pricing.painted { padding-bottom: 0; } .painted::before { display: none; }
-.painted .terrace { max-width: none; padding: 0; margin: 10px 0 0; display: block; height: calc(var(--m) * 3.36px); }
+.painted .terrace { max-width: none; padding: 0; margin: 0; display: block; height: calc(var(--m) * 3.36px); }
 .painted article { position: absolute; top: calc(var(--m) * 1.56px); height: calc(var(--m) * 1.375px); width: calc(var(--m) * .715px); font-size: clamp(14.5px, calc(var(--m) * .0485px), 18px); padding: 0; border-radius: 0; background: none !important; text-shadow: 0 1px 5px rgba(0, 0, 0, .38); }
 .painted article::before { display: none; } .painted .terrace .btn { text-shadow: none; }
 
@@ -165,7 +165,7 @@ footer p a + a { margin-left: 24px; }
   .live .steps { margin-top: 16px; } .live .steps li { position: absolute; padding-left: 60px; padding-right: var(--edge); opacity: 0; margin: 0; } .live .steps li.on { opacity: 1; }
   .split, .terms { grid-template-columns: 1fr; } .term { padding: 20px; } .term pre { min-height: 0; }
   .after, .connect { flex-direction: column; align-items: flex-start; }
-  .room p { font-size: 18px; } .talk .tool { margin-left: 14px; }
+  .room p { font-size: 18px; } .talk .tool { margin-left: 14px; } .pricing { text-align: left; padding-top: clamp(110px, 20vh, 190px); }
   .live .end { align-items: flex-start; } .live .end .paint { position: relative; } .live .end .paint::before { content: ""; position: absolute; z-index: -1; inset: -240px -50vw -26px; background: linear-gradient(transparent, var(--dusk) 200px, var(--dusk) calc(100% - 26px), transparent); }
   .plain .pin { flex-direction: column; align-items: stretch; gap: 40px; min-height: 0; } .doors { margin: 0; gap: 14px 8px; } .doors i { border-width: 9px 2px 2px; }
   .room::before { width: 150vw; right: -36vw; top: 3%; }
