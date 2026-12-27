@@ -15,6 +15,10 @@ registry, and the token decides which operator each one is.
 | `oneknock_stop` | The person said stop: do not contact, for everyone |
 | `oneknock_list` | People in the registry, with labels and masked hints |
 
+When it connects, the agent is told which project its token works in. A claim that uncovers a double hold (two people
+had each been told yes before the registry learned they meant one person) says so, and tells the agent to stop and
+tell you.
+
 ## Set up, per laptop
 
 1. On the dashboard open **People and agents** and create a token. It shows the whole command for Claude Code: run it
@@ -57,4 +61,6 @@ possible_match, stop and show me the matches; never decide same_as or different_
 ## What it can't do
 
 - A tool description is an instruction, not an enforcement. OneKnock cannot stop a session that sends without
-  asking. For scripted sending, call `oneknock claim` in the script and send only on exit status 0.
+  asking. For scripted sending, call `oneknock claim` in the script and send only on exit status 0. Status 3 means
+  you already held the person with no message recorded, which is where a script that stopped between its claim and
+  its `sent` finds itself when it runs again: it must not send without checking.

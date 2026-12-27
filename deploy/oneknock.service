@@ -4,6 +4,11 @@
 Description=OneKnock registry
 Wants=network-online.target
 After=network-online.target
+# A server that can't start (a missing setting, a folder it can't write) gives up after twenty tries in five minutes
+# and shows as failed in `systemctl --failed`, instead of restarting for ever with only the proxy's 502 to show for it.
+# A short hiccup still heals by itself.
+StartLimitIntervalSec=300
+StartLimitBurst=20
 
 [Service]
 User=oneknock
@@ -11,12 +16,15 @@ Group=oneknock
 StateDirectory=oneknock
 StateDirectoryMode=0700
 UMask=0077
+Environment=ONEKNOCK_BIND=127.0.0.1
 EnvironmentFile=/etc/oneknock.env
 Environment=PYTHONPATH=/opt/oneknock/src PYTHONDONTWRITEBYTECODE=1
 ExecStart=/usr/bin/python3 -m oneknock.cli serve --shared --behind-tls --host ${ONEKNOCK_BIND} --port 8787 --accounts /var/lib/oneknock
 Restart=always
-RestartSec=3
+RestartSec=5
 MemoryMax=256M
+# The server takes up to 512 connections at once, and each can hold a few files open while it works.
+LimitNOFILE=16384
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
