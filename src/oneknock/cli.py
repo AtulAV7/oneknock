@@ -153,8 +153,7 @@ def _serve(a) -> int:
         raise ValueError("--port must be between 0 and 65535")
     httpd = make_server(reg, a.host, a.port, behind_tls=a.behind_tls, verbose=a.verbose, shared=a.shared,
                         accounts=acc, mailer=mailer, public_url=env("ONEKNOCK_PUBLIC_URL"), hosted=_on("ONEKNOCK_HOSTED"),
-                        checkout=env("ONEKNOCK_CHECKOUT_URL"), repo=env("ONEKNOCK_REPO_URL"),
-                        connections=max(16, min(512, (_files() - 64) // 6)))
+                        repo=env("ONEKNOCK_REPO_URL"), connections=max(16, min(512, (_files() - 64) // 6)))
     mode = ("email sign-in" + ("" if mailer else ", codes are printed here") if acc else
             "shared: tokens required, always" if httpd.shared else
             "tokens required" if reg.operators() else "open mode: this machine only, no tokens")
@@ -550,7 +549,7 @@ def main(argv: list[str] | None = None) -> int:
     us = sub.add_parser("user", help="who may sign in to a server with email sign-in")
     us.add_argument("action", choices=["add", "list", "plan", "remove", "code"])
     us.add_argument("email", nargs="?")
-    us.add_argument("plan", nargs="?", default="", help="free or team, for `plan`")
+    us.add_argument("plan", nargs="?", default="", help="for `plan`: free, or team for an account that needs more room")
     us.add_argument("--accounts", metavar="DIR", required=True)
     us.add_argument("--yes", action="store_true", help="for `remove`: really erase the person and the projects they own")
 

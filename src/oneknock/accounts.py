@@ -33,8 +33,10 @@ LOGIN_FAILS = 30        # wrong codes an hour from one visitor, whatever address
 CONSOLE = "console"     # who asked, for a code made on the server's own machine rather than by a browser
 MAX_PROJECT_BYTES = 100 * 1024 * 1024       # about 100,000 people; hosted service only, so nobody can fill the disk
 MAX_PROJECTS, MAX_TOKENS = 20, 20                                    # per person; per person and project
-PLANS = {"free": (1, 3, 5), "team": (MAX_PROJECTS, 25, 50)}          # projects owned, people in each, people added
-#                                                                      a day (each is an email); hosted service only
+# What an account on the hosted service may have: projects owned, people in each, people added a day (each is an email).
+# "free" is all that is offered. "team" is for whoever runs the server to give one account by hand: oneknock user plan
+PLANS = {"free": (1, 3, 5), "team": (MAX_PROJECTS, 25, 50)}
+MORE = "write to contact@anukritiai.com if you need more"
 _EMAIL = re.compile(r"[a-z0-9][a-z0-9._%+'-]*@[a-z0-9-]+(\.[a-z0-9-]+)+")
 
 
@@ -356,9 +358,7 @@ class Accounts(Store):
                 raise Refused(401, "sign in first")         # removed from the server since this request began
             if c.execute("SELECT COUNT(*) n FROM members WHERE email = ? AND role = 'owner'",
                          (email,)).fetchone()["n"] >= most:
-                if plan == "free":
-                    raise Refused(402, "the free plan has one project; the Team plan has more")
-                raise Refused(403, f"you already own {most} projects")
+                raise Refused(403, f"you can own one project; {MORE}" if plan == "free" else f"you already own {most} projects")
             pid, now = secrets.token_hex(8), self.clock()
             c.execute("INSERT INTO projects VALUES (?,?,?)", (pid, name, now))
             c.execute("INSERT INTO members VALUES (?,?,'owner',?)", (pid, email, now))
@@ -409,8 +409,7 @@ class Accounts(Store):
                 return email, False, False
             n = c.execute("SELECT COUNT(*) n FROM members WHERE project_id = ?", (project["id"],)).fetchone()["n"]
             if plan and n >= PLANS[plan][1]:
-                raise Refused(402, "the free plan has three people in a project; the Team plan has more" if plan == "free"
-                              else f"a project can have {PLANS[plan][1]} people; write to us if you need more")
+                raise Refused(403, f"a project can have {PLANS[plan][1]} people; {MORE}")
             most = PLANS[plan][2] if plan else INVITES_PER_PERSON
             self._limit(c, "invite", actor, most, 86400, f"you can add {most} people a day; add the rest tomorrow")
             now = self.clock()
@@ -466,7 +465,7 @@ class Accounts(Store):
                 owned = c.execute("SELECT COUNT(*) n FROM members WHERE email = ? AND role = 'owner'", (email,)).fetchone()["n"]
                 here = c.execute("SELECT COUNT(*) n FROM members WHERE project_id = ?", (project["id"],)).fetchone()["n"]
                 if owned >= projects or here > people:     # said without numbers: which plan somebody is on is theirs to tell
-                    raise Refused(402, "their plan doesn't have room for this project")
+                    raise Refused(403, "their account doesn't have room for this project")
             self._own(c, project["id"], email)
         return email
 

@@ -524,7 +524,7 @@ class Handler(BaseHTTPRequestHandler):
         if u.path in pages:
             return self._page(*pages[u.path])
         if u.path == "/api/health":       # no auth: tells a client which mode it is talking to, nothing else
-            more = {"hosted": True, "checkout": self.server.checkout, "repo": self.server.repo} if self.server.hosted else {}
+            more = {"hosted": True, "repo": self.server.repo} if self.server.hosted else {}
             if acc and time.time() - self.server.mail_failed < MAIL_TROUBLE:
                 more["mail"] = "failing"            # the sign-in page says so, instead of "a code is on its way"
             if acc and acc.signup == "open" and acc.clock() < acc.paused_until:
@@ -899,8 +899,8 @@ class Server(ThreadingHTTPServer):
 
 def make_server(registry: Registry | None, host: str = "127.0.0.1", port: int = 8787, behind_tls: bool = False,
                 verbose: bool = False, shared: bool = False, accounts: Accounts | None = None, mailer=None,
-                public_url: str | None = None, hosted: bool = False, checkout: str | None = None,
-                repo: str | None = None, connections: int = MAX_CONNECTIONS) -> Server:
+                public_url: str | None = None, hosted: bool = False, repo: str | None = None,
+                connections: int = MAX_CONNECTIONS) -> Server:
     if not host or not host.strip():
         # an unset variable in a service file arrives as an empty --host, which would mean every interface
         raise SystemExit("--host is empty. Give the address to listen on, for example 127.0.0.1 behind a proxy on "
@@ -930,7 +930,7 @@ def make_server(registry: Registry | None, host: str = "127.0.0.1", port: int = 
     httpd.public_url = (public_url or f"http://{host}:{httpd.server_address[1]}").rstrip("/")
     httpd.slots, httpd.imports = threading.BoundedSemaphore(connections), threading.BoundedSemaphore(MAX_IMPORTS)
     httpd.deadlines = _Deadlines()
-    httpd.hosted, httpd.checkout, httpd.repo = hosted and bool(accounts), checkout, repo
+    httpd.hosted, httpd.repo = hosted and bool(accounts), repo
     httpd.app_url = httpd.public_url + ("/app" if httpd.hosted else "")
     httpd.cookie = "__Host-oneknock" if shared else "oneknock"      # the prefix needs https, which a local trial lacks
     return httpd

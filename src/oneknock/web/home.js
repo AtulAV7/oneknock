@@ -260,10 +260,11 @@
   }
   $("try").addEventListener("input", print); print();
 
-  // ---- the prices are on three doors, where there is room for them
+  // ---- the prices are on doors, where there is room for them
   let t = null, making = false;
   function terrace() {
-    const box = $("pricing"), cards = all(".terrace article").filter((a) => !a.hidden), n = cards.length, m = Math.min(W * 0.97 / (n * CELL - 0.2), 360), on = Boolean(t) && m >= 276;
+    // As large as fits, and in most windows small enough that the price shows as soon as you get here.
+    const box = $("pricing"), cards = all(".terrace article").filter((a) => !a.hidden), n = cards.length, m = Math.min(W * 0.97 / (n * CELL - 0.2), clamp(H * 0.36, 290, 360)), on = Boolean(t) && m >= 276;
     box.classList.toggle("painted", on); if (!on) { cards.forEach((a) => a.style.removeProperty("left")); return; }
     box.style.setProperty("--m", m); cards.forEach((a, i) => { a.style.left = W / 2 + ((i - (n - 1) / 2) * CELL - 0.385) * m + "px"; t.door(i, 0, { paint: a.dataset.door }); });
     const whole = box.offsetHeight, foot = document.querySelector(".terrace").offsetTop + 3.0 * m;       // where the doors stand
@@ -290,7 +291,6 @@
   // ---- what this server offers besides
   fetch("/api/health").then((r) => r.json()).then((h) => {
     if (h.repo) for (const e of all("[data-repo]")) { e.hidden = false; if (e.href !== undefined) e.href = h.repo; }
-    if (h.checkout) { $("buy").href = h.checkout; $("buy").textContent = "Get Team"; }
     measure();
   }).catch(() => {});
 
