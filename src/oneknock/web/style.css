@@ -127,9 +127,11 @@ td.person b { display: block; overflow-wrap: anywhere; line-height: 1.25; } td.p
 .p6 { --own: var(--oxblood); } .p7 { --own: var(--teal); } .p8 { --own: var(--rose); color: var(--ink); } .p9 { --own: #24303e; } .p10 { --own: var(--aubergine); } .p11 { --own: var(--tangerine); color: var(--ink); } .do_not_contact { color: var(--white); }
 .pill { display: inline-block; padding: 3px 10px; border-radius: 6px; font-size: 14px; font-weight: 700; white-space: nowrap; background: #e9edf4; color: var(--ink-2); }
 .pill.claimed { background: var(--ask-bg); color: var(--ask); } .pill.sent { background: var(--go-bg); color: var(--go); } .pill.do_not_contact { background: var(--stop-bg); color: var(--stop); }
+.pill.sent.replied { background: #dfe9fb; color: #1547a0; } .pill.sent.signed_up { background: var(--go); color: var(--white); }
 td.held small { white-space: nowrap; } td.held b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } td.when { color: var(--ink-2); font-variant-numeric: tabular-nums; }
-td.acts { text-align: right; white-space: nowrap; } td.acts { padding-right: 0; } td.acts button { padding: 7px 10px; font-size: 14px; margin: 3px 0 3px 3px; white-space: nowrap; } td.acts button.quiet:last-child { padding-right: 2px; } tr.me td.held b { color: #1547a0; }
+td.acts { text-align: right; white-space: nowrap; } td.acts { padding-right: 0; } td.acts button { padding: 7px 10px; font-size: 14px; margin: 3px 0 3px 3px; white-space: nowrap; } td.acts button.quiet:last-child { padding-right: 2px; } td.acts select { width: auto; padding: 6px 8px; font-size: 14px; margin-left: 6px; } tr.me td.held b { color: #1547a0; }
 .empty { text-align: center; color: var(--ink-2); padding: 34px 20px 26px; font-size: 17px; max-width: 60ch; margin: 0 auto; }
+.pager { display: flex; align-items: center; justify-content: center; gap: 16px; margin-top: 14px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
 .who-has { display: flex; align-items: baseline; gap: 6px 22px; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line-2); } .who-has h3 { margin: 0; font-size: 15.5px; white-space: nowrap; }
 .owners { display: flex; flex-wrap: wrap; gap: 2px 26px; } .owners span { overflow-wrap: anywhere; } .owners i { font-style: normal; color: var(--ink-2); }
 .foot { color: var(--ink-2); font-size: 14px; margin-top: 12px; } .foot.links { display: flex; gap: 2px 26px; flex-wrap: wrap; margin-top: 4px; }
@@ -191,7 +193,7 @@ input[type=file] { font: inherit; font-weight: 400; width: 100%; min-width: 0; }
   tr:has(.acts button:only-child) td.held { grid-column: 1; } td.acts:has(button:only-child) { grid-column: 2; grid-row: 3; justify-self: end; margin: 0; padding: 0 !important; } td.acts button:only-child { padding-right: 0; }
 }
 @container list (max-width: 559px) {
-  .tabs { display: grid; grid-template-columns: repeat(5, auto); gap: 0; margin: 0 -8px; } .tabs b { font-size: 34px; } .tabs button { padding: 7px 7px 8px; font-size: 13px; line-height: 1.15; align-content: start; }
+  .tabs { display: grid; grid-template-columns: repeat(4, auto); gap: 0; margin: 0 -8px; } .tabs b { font-size: 34px; } .tabs button { padding: 7px 7px 8px; font-size: 13px; line-height: 1.15; align-content: start; }
 }
 @container list (max-width: 320px) { td.acts { padding-left: 0 !important; } }
 @container list (min-width: 640px) and (max-width: 959px) {

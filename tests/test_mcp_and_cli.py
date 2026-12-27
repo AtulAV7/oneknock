@@ -37,8 +37,8 @@ def test_handshake_and_tool_list(served):
     assert init["result"]["serverInfo"]["name"] == "oneknock" and "tools" in init["result"]["capabilities"]
     assert "contact nobody" in init["result"]["instructions"]
     names = [t["name"] for t in tools["result"]["tools"]]
-    assert names == ["oneknock_check", "oneknock_claim", "oneknock_sent", "oneknock_release", "oneknock_stop",
-                     "oneknock_list"]
+    assert names == ["oneknock_check", "oneknock_claim", "oneknock_sent", "oneknock_release", "oneknock_reply",
+                     "oneknock_stop", "oneknock_list"]
     assert all(t["inputSchema"]["type"] == "object" and t["description"] for t in tools["result"]["tools"])
 
 

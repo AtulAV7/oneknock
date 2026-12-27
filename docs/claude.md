@@ -12,8 +12,9 @@ registry, and the token decides which operator each one is.
 | `oneknock_claim` | Reserve before contacting. Outcomes: `granted`, `already_yours`, `already_contacted`, `taken`, `possible_match`, `do_not_contact` |
 | `oneknock_sent` | Record that the message went out (holder only) |
 | `oneknock_release` | Give up an unused claim |
+| `oneknock_reply` | Record what came of a message: `replied`, `signed_up`, or `none` to undo |
 | `oneknock_stop` | The person said stop: do not contact, for everyone |
-| `oneknock_list` | People in the registry, with labels and masked hints |
+| `oneknock_list` | People in the registry, with labels and masked hints, a page at a time |
 
 When it connects, the agent is told which project its token works in. A claim that uncovers a double hold (two people
 had each been told yes before the registry learned they meant one person) says so, and tells the agent to stop and

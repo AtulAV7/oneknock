@@ -37,7 +37,7 @@ from pathlib import Path
 
 from . import __version__
 from .client import Client, ClientError
-from .identity import CHANNELS
+from .identity import CHANNELS, REPLIES
 
 GO = {"granted", "recorded", "released", "suppressed", "free"}
 HELD = {"already_yours", "yours"}         # yours, unsent: not a refusal, and not a fresh go-ahead either
@@ -80,7 +80,7 @@ def _line(v: dict) -> str:
     if v.get("owner") and v["state"] in ("claimed", "sent"):
         bits.append(f"by {v['owner']} on {v['channel']}")
     if v.get("sent_at"):
-        bits.append(f"sent {v['sent_at'][:10]}")
+        bits.append(f"sent {v['sent_at'][:10]}" + (f", {v['reply'].replace('_', ' ')}" if v.get("reply") else ""))
     elif v.get("expires_at"):
         bits.append(f"until {v['expires_at'][:16].replace('T', ' ')} UTC")
     return "  ".join(bits) + "  " + who
@@ -586,12 +586,18 @@ def main(argv: list[str] | None = None) -> int:
         if name == "sent":
             p.add_argument("--channel", choices=CHANNELS)
             p.add_argument("--note")
+    rp = sub.add_parser("reply", help="record what came of a message")
+    rp.add_argument("reply", choices=REPLIES)
+    rp.add_argument("person_id", nargs="?", type=int)
+    _add_ids(rp)
     ls = sub.add_parser("list", help="who is claimed or contacted")
     ls.add_argument("--state", choices=["claimed", "sent", "do_not_contact", "free", "expired"])
+    ls.add_argument("--reply", choices=REPLIES, help="only people already contacted, by what came of it")
     ls.add_argument("--owner")
     ls.add_argument("--mine", action="store_true")
     ls.add_argument("--q")
     ls.add_argument("--limit", type=int, default=200, help="how many to show, newest first (200; at most 1000)")
+    ls.add_argument("--offset", type=int, default=0, help="skip this many, to read on")
     sub.add_parser("stats", help="totals")
     un = sub.add_parser("undo-import", help="take an import back, within the hour; with no number, list the ones "
                                             "that still can be")
@@ -631,20 +637,24 @@ def main(argv: list[str] | None = None) -> int:
             return _show(client.check(_ids(a)), a.json)
         if a.cmd == "claim":
             return _show(client.claim(_ids(a), a.channel, a.label, a.different_person, a.hours, a.same_as), a.json)
-        if a.cmd in ("sent", "release", "stop"):
+        if a.cmd in ("sent", "release", "stop", "reply"):
             ids = _ids(a) if any(_ids(a).values()) else None
             if a.person_id is None and not ids:
                 ap.error("give the record number or an identifier")
             if a.cmd == "sent":
                 return _show(client.sent(a.person_id, ids, a.channel, a.note), a.json)
+            if a.cmd == "reply":
+                return _show(client.reply(a.reply, a.person_id, ids), a.json)
             return _show((client.release if a.cmd == "release" else client.suppress)(a.person_id, ids), a.json)
         if a.cmd == "list":
             owner = client.me()["operator"] if a.mine else a.owner
-            people = client.people(state=a.state, owner=owner, q=a.q, limit=a.limit)
+            page = client.page(state=a.state, owner=owner, q=a.q, reply=a.reply, limit=a.limit, offset=a.offset)
+            people, total = page["people"], page.get("total")
             print(json.dumps(people, indent=2) if a.json else _safe("\n".join(_line(v) for v in people)) or "(nobody)")
-            if len(people) >= min(a.limit, 1000):
-                print(f"(the latest {len(people)}: there may be more. Narrow it with --state, --owner or --q, or "
-                      "raise --limit, up to 1000.)", file=sys.stderr)
+            upto = max(a.offset, 0) + len(people)
+            if people and (len(people) >= min(a.limit, 1000) if total is None else total > upto):   # None: an older server
+                print(f"({len(people)} shown{'' if total is None else f' of {total}'}: read on with --offset {upto}, or "
+                      "narrow it with --state, --reply, --owner or --q.)", file=sys.stderr)
             return 0
         if a.cmd == "stats":
             st = client.stats()

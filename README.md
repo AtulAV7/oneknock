@@ -80,6 +80,8 @@ stays shut and the light over it turns red.
 - In the list: **Mark sent**, **Release**, and **Said stop** for somebody who asked not to be contacted.
   **Undo sent** shows for fifteen minutes after a Mark sent, for the wrong row; after that a recorded message stays.
   A claim of yours that ran out can be taken up again with **Claim again**.
+- Say what came of a message: **No reply**, **Replied** or **Signed up**. Anybody in the project can. The counts above
+  the list show each, and picking one shows only those people. The list comes 25 people at a time.
 - **Import a CSV** of past outreach, with a preview before anything is saved. For an hour afterwards the same
   dialog lists the import with **Take back**, for the wrong file or a file that was read the wrong way.
 - **Download the whole list as a CSV**, **Recent activity** and the sound of the knocker (off until you turn it on) are
@@ -125,7 +127,8 @@ python3 -m oneknock.cli import history.csv --channel email --apply
 Or use **Import a CSV** on the dashboard. Either way you see what would happen first.
 
 - Rows are imported as you. On a single machine without sign-in, `--owner NAME` imports somebody else's history.
-- The file needs a line naming its columns: `email`, `linkedin` or `x`, and optionally name, company, status and date.
+- The file needs a line naming its columns: `email`, `linkedin` or `x`, and optionally name, company, status, date and reply
+  (`none`, `replied` or `signed_up`).
   Common names from other tools are recognised (`Email Address`, `LinkedIn Profile`, `Date Sent`, `Stage`), and so is
   LinkedIn's own export of your connections, notes at the top included. The full list is at the top of
   `src/oneknock/importer.py`.

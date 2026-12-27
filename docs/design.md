@@ -50,6 +50,10 @@ Three corrections exist, each for the person who made the mistake and nobody els
   "Stop" is never taken back or narrowed: opt-outs the file carried stay, and so does every identifier the import
   added to somebody on do-not-contact, because a stop given since may rest on one of them.
 
+What came of a message is kept beside the hold: no reply, `replied` or `signed_up`. Anybody on the team may record it.
+It blocks and frees nobody. It goes when the message is taken back or the person says stop, and taking an import back
+puts it back as it was; whoever has had one recorded since is left alone.
+
 While a person is held, every other operator's claim is refused on every channel. `sent` is only accepted from the
 holder, so there is no way to record a message without having claimed first. `do not contact` blocks everyone
 permanently and erases the person's label and hints.

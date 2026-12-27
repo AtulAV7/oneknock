@@ -83,7 +83,8 @@ POST_ONLY = {"/api/check", "/api/claim", "/api/sent", "/api/unsend", "/api/renew
 PROXY_HEADERS = ("X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "Forwarded", "Via", "X-Real-IP")
 ACCOUNT_ROUTES = {"/api/projects", "/api/projects/delete", "/api/members", "/api/members/remove", "/api/members/owner",
                   "/api/tokens", "/api/tokens/revoke"}
-REFUSALS = {"taken", "already_contacted", "possible_match", "do_not_contact", "not_yours", "already_sent", "too_late"}
+REFUSALS = {"taken", "already_contacted", "possible_match", "do_not_contact", "not_yours", "already_sent", "too_late",
+            "not_contacted"}
 CSP = "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; frame-ancestors 'none'"
 
 
@@ -196,11 +197,14 @@ class Direct:
     def release(self, person_id=None, ids=None):
         return self.reg.release(self.operator, person_id, ids)
 
+    def reply(self, reply, person_id=None, ids=None):
+        return self.reg.reply(self.operator, reply, person_id, ids)
+
     def suppress(self, person_id=None, ids=None):
         return self.reg.suppress(self.operator, person_id, ids)
 
-    def people(self, **filters):
-        return self.reg.people(**filters)
+    def page(self, **filters):
+        return self.reg.page(**{k: v for k, v in filters.items() if v})
 
 
 Http = Refused
@@ -561,8 +565,8 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/me":
             return self._json(200, {"operator": me})
         if u.path == "/api/people":
-            return self._json(200, {"people": reg.people(q.get("state") or None, q.get("owner") or None,
-                                                         q.get("q") or None, q.get("limit") or 200)})
+            return self._json(200, reg.page(q.get("state") or None, q.get("owner") or None, q.get("q") or None,
+                                            q.get("limit") or 200, q.get("reply") or None, q.get("offset") or 0))
         if u.path == "/api/stats":
             return self._json(200, reg.stats(me))
         if u.path == "/api/export":
@@ -641,8 +645,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/check":
             return self._json(200, reg.check(b.get("identifiers") or {}, viewer=me))
         if path == "/api/people":         # GET's list, with what is searched for kept out of the address and the logs
-            return self._json(200, {"people": reg.people(b.get("state") or None, b.get("owner") or None,
-                                                         b.get("q") or None, 200 if b.get("limit") is None else b["limit"])})
+            return self._json(200, reg.page(b.get("state") or None, b.get("owner") or None, b.get("q") or None,
+                                            200 if b.get("limit") is None else b["limit"], b.get("reply") or None,
+                                            b.get("offset") or 0))
         if path == "/api/claim":
             out = reg.claim(me, b.get("identifiers") or {}, b.get("channel"), b.get("label"), b.get("override_weak"),
                             DEFAULT_TTL_HOURS if b.get("ttl_hours") is None else b["ttl_hours"], b.get("same_as"))
@@ -657,6 +662,8 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/release":      # a project's owner can free a claim whose holder has left or gone quiet
             out = reg.release(me, b.get("person_id"), b.get("identifiers"),
                               force=bool(project) and project.get("role") == "owner" and not agent)
+        elif path == "/api/reply":        # what came of a message, whoever on the team sent it
+            out = reg.reply(me, b.get("reply"), b.get("person_id"), b.get("identifiers"))
         elif path == "/api/suppress":
             out = reg.suppress(me, b.get("person_id"), b.get("identifiers"))
         else:

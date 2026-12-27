@@ -18,7 +18,8 @@ from urllib.parse import urlencode, urlparse
 DEFAULT_URL = "http://127.0.0.1:8787"
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
 NOBODY = "Without the registry nobody can be claimed, so don't contact anyone."
-REFUSALS = {"taken", "already_contacted", "possible_match", "do_not_contact", "not_yours", "already_sent", "too_late"}
+REFUSALS = {"taken", "already_contacted", "possible_match", "do_not_contact", "not_yours", "already_sent", "too_late",
+            "not_contacted"}
 
 
 class ClientError(RuntimeError):
@@ -144,20 +145,28 @@ class Client:
     def release(self, person_id: int | None = None, identifiers: dict | None = None) -> dict:
         return self._call("POST", "/api/release", {"person_id": person_id, "identifiers": identifiers}, "outcome")
 
+    def reply(self, reply: str, person_id: int | None = None, identifiers: dict | None = None) -> dict:
+        return self._call("POST", "/api/reply", {"reply": reply, "person_id": person_id, "identifiers": identifiers},
+                          "outcome")
+
     def suppress(self, person_id: int | None = None, identifiers: dict | None = None) -> dict:
         return self._call("POST", "/api/suppress", {"person_id": person_id, "identifiers": identifiers}, "outcome")
 
     def people(self, **filters) -> list[dict]:
-        """The list, newest first. Asked for in the request's body: what is searched for can be somebody's address,
-        and an address in a URL ends up in logs."""
+        return self.page(**filters)["people"]
+
+    def page(self, **filters) -> dict:
+        """One page of the list, newest first (`limit`, `offset`), and `total`, how many there are in all. Asked for
+        in the request's body: what is searched for can be somebody's address, and an address in a URL ends up in
+        logs."""
         asked = {k: v for k, v in filters.items() if v}
         try:
-            return self._call("POST", "/api/people", asked, "people")["people"]
+            return self._call("POST", "/api/people", asked, "people")
         except ClientError as e:
             if e.status != 404:
                 raise
         # a server from before this request existed: ask it the old way
-        return self._call("GET", "/api/people" + ("?" + urlencode(asked) if asked else ""), want="people")["people"]
+        return self._call("GET", "/api/people" + ("?" + urlencode(asked) if asked else ""), want="people")
 
     def stats(self) -> dict:
         return self._call("GET", "/api/stats", want="states")
