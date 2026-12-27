@@ -87,6 +87,7 @@ void main() {
   vec3 n = normalize(k.xyy * map(p + k.xyy * e).x + k.yyx * map(p + k.yyx * e).x + k.yxy * map(p + k.yxy * e).x + k.xxx * map(p + k.xxx * e).x);
   float s = 1., t = .010;
   for (int i = 0; i < 26; i++) { vec3 q = p + n * .003 + uSun * t; if (q.z > .22) break; float d = map(q).x; s = min(s, 15. * d / t); t += clamp(d, .008, .07); if (s < .01) break; }
+  s = mix(clamp(s, 0., 1.), 1., smoothstep(.68, .82, c.x));      // the shadow of the step fades out before the next house, where it would stop at a line
   float o = 0., w = 1.; for (int i = 1; i <= 4; i++) { float d = .013 * float(i * i); o += (d - map(p + n * d).x) * w; w *= .62; }
   oFace = vec4(n.xy * .5 + .5, clamp(1. - 3.4 * o, 0., 1.), smoothstep(0., 1., s));
   int m = int(h.y + .5);
