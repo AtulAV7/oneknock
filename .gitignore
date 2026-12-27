@@ -9,6 +9,7 @@ __pycache__/
 *.db-wal
 *.db-shm
 *.pepper
+*.key
 .env
 .env.*
 .mcp.json
