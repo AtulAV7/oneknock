@@ -14,7 +14,7 @@ import sys
 
 from . import __version__
 from .client import Client, ClientError
-from .identity import CHANNELS
+from .identity import CHANNELS, REPLIES
 
 _IDS = {
     "email": {"type": "string", "description": "Email address"},
@@ -56,6 +56,12 @@ TOOLS = [
     {"name": "oneknock_release",
      "description": "Give up a claim you are not going to use, so a teammate can contact the person instead.",
      "inputSchema": {"type": "object", "properties": _WHO}},
+    {"name": "oneknock_reply",
+     "description": "Record what came of a message somebody on the team sent: 'replied', 'signed_up', or 'none' to "
+                    "undo. Use it when you have seen the reply or the sign-up, not on a guess. For 'don't contact "
+                    "me', use oneknock_stop instead.",
+     "inputSchema": {"type": "object", "required": ["reply"], "properties": {
+         **_WHO, "reply": {"type": "string", "enum": list(REPLIES)}}}},
     {"name": "oneknock_stop",
      "description": "The person asked not to be contacted. Blocks everyone on every channel, permanently. Use "
                     "only when the user tells you the person said stop.",
@@ -65,8 +71,13 @@ TOOLS = [
                     "never full addresses (the registry does not keep them).",
      "inputSchema": {"type": "object", "properties": {
          "state": {"type": "string", "enum": ["claimed", "sent", "do_not_contact", "free", "expired"]},
+         "reply": {"type": "string", "enum": list(REPLIES), "description": "Only people already contacted, by what "
+                                                                            "came of it; none means no reply yet"},
          "mine": {"type": "boolean"}, "q": {"type": "string", "description": "Search labels, or an exact address, "
-                                                                             "profile link or @handle"}}}},
+                                                                             "profile link or @handle"},
+         "limit": {"type": "integer", "minimum": 1, "maximum": 1000, "description": "How many to return, 200 if left out"},
+         "offset": {"type": "integer", "minimum": 0, "description": "How many to skip, to read on when total is "
+                                                                    "larger than what you got"}}}},
 ]
 
 
@@ -98,11 +109,14 @@ def call_tool(client: Client, name: str, args: dict) -> dict:
         return client.sent(args.get("person_id"), some, args.get("channel"), args.get("note"))
     if name == "oneknock_release":
         return client.release(args.get("person_id"), some)
+    if name == "oneknock_reply":
+        return client.reply(args.get("reply") or "", args.get("person_id"), some)
     if name == "oneknock_stop":
         return client.suppress(args.get("person_id"), some)
     if name == "oneknock_list":
         owner = client.me()["operator"] if args.get("mine") else None
-        return {"people": client.people(state=args.get("state"), owner=owner, q=args.get("q"))}
+        return client.page(state=args.get("state"), owner=owner, q=args.get("q"), reply=args.get("reply"),
+                           limit=args.get("limit"), offset=args.get("offset"))
     raise KeyError(name)
 
 
@@ -124,6 +138,7 @@ _ADVICE = {
     "possible_match": "POSSIBLE MATCH: nothing was reserved. Do not contact them. Show the matches to the user "
                       "and ask whether it is the same person.",
     "do_not_contact": "DO NOT CONTACT: this person asked not to be contacted.",
+    "not_contacted": "Nobody has recorded a message to this person, so there is no reply to record.",
     "not_yours": "You don't hold this person, so nothing was recorded. Claim first.",
 }
 

@@ -2,11 +2,12 @@
 (() => {
   "use strict";
   const $ = (id) => document.getElementById(id);
-  const state = { auth: "open", me: null, project: null, projects: [], filter: "all", q: "", busy: false, turn: 0, loading: 0,
+  const state = { auth: "open", me: null, project: null, projects: [], filter: "all", q: "", page: 0, busy: false, turn: 0, loading: 0,
     entering: 0, drawn: 0, acting: new Set(), skew: 0, gone: null, answer: null, ticks: 0, doubles: 0 };
   const CHANNEL = { email: "Email", linkedin: "LinkedIn", x: "X", other: "Other" };
+  const REPLY = { none: "No reply", replied: "Replied", signed_up: "Signed up" };        // of somebody already contacted
   const STATE = { claimed: "Claimed", sent: "Contacted", do_not_contact: "Do not contact", free: "Free", expired: "Claim expired" };
-  const LIMIT = 200;                    // the server's default page: the latest 200
+  const PAGE = 25;                      // people shown at a time
   const PROJECT = "oneknock.project", SEEN = "oneknock.seen", DOUBLES = "oneknock.doubles.";
   // The server's rule for a name typed in open mode. Checked here too, so the reason can be given.
   const NAME = /^[A-Za-z0-9](?:[A-Za-z0-9 ._-]{0,39}|[A-Za-z0-9._%+'-]*@[A-Za-z0-9.-]{1,190})$/;
@@ -279,12 +280,12 @@
   });
 
   function clearRows(why) {
-    state.sig = null; $("rows").replaceChildren(); $("more").hidden = true; $("double").hidden = true; say($("list-msg"), "");
-    for (const id of ["n-all", "n-mine", "n-claimed", "n-sent", "n-dnc", "owners"]) $(id).textContent = "–";
+    state.sig = null; $("rows").replaceChildren(); $("pager").hidden = true; $("double").hidden = true; say($("list-msg"), "");
+    for (const id of ["n-all", "n-mine", "n-claimed", "n-sent", "n-none", "n-replied", "n-signed", "n-dnc", "owners"]) $(id).textContent = "–";
     $("empty").hidden = !why; $("empty").textContent = why || "";
   }
   function clearForm() {
-    $("knock").reset(); $("q").value = state.q = ""; say($("knock-msg"), ""); clearRows("");
+    $("knock").reset(); $("q").value = state.q = ""; state.page = 0; say($("knock-msg"), ""); clearRows("");
   }
   for (const b of document.querySelectorAll("[data-close]")) b.addEventListener("click", () => b.closest("dialog").close());
   const newProject = () => { $("f-project").reset(); say($("f-project").querySelector(".msg"), ""); if (!$("d-project").open) $("d-project").showModal(); };
@@ -519,9 +520,10 @@
     release: (t) => `Released ${t}. Anybody can claim them now.`,
     renew: (t) => `${t} is yours again.`,
     unsend: (t) => `Taken back: ${t} is a claim of yours again, with no message recorded.`,
+    reply: (t, p) => `Recorded: ${t}, ${REPLY[p.said].toLowerCase()}.`,
     suppress: () => "Marked do not contact. Their label and hints are erased, and nobody can claim them.",
   };
-  async function act(kind, p, btn, project) {
+  async function act(kind, p, btn, project, more = {}) {
     // The row was drawn for one project. If another is open by now, its record numbers mean other people.
     if (here() !== project) { state.sig = null; refresh(); return; }
     // A press that lands just after the list was redrawn was aimed at what stood there before: the second half of a
@@ -529,6 +531,7 @@
     // the person is told why, so they look again before pressing.
     if (Date.now() - state.drawn < 1000) {
       say($("list-msg"), "The list changed just as you pressed, so nothing was done. Check the row, then press again.");
+      if (kind === "reply") { state.sig = null; refresh(); }          // the choice goes back to what is recorded
       return;
     }
     const key = project + ":" + p.person_id;
@@ -538,17 +541,17 @@
     if (kind === "release" && !confirm(p.owner === state.me ? `Release your claim on “${title}”?\n\nAnybody will be able to claim them, and to claim them again yourself you need their address or profile.`
       : `Release ${p.owner}'s claim on “${title}”?\n\nThey haven't recorded a message. Anybody will be able to claim this person.`)) return;
     state.acting.add(key);
-    for (const b of btn ? btn.closest("td").querySelectorAll("button") : []) b.disabled = true;
+    for (const b of btn ? btn.closest("td").querySelectorAll("button, select") : []) b.disabled = true;
     say($("list-msg"), "");
     try {
-      const out = await api("/api/" + kind, { person_id: p.person_id }, { project });
+      const out = await api("/api/" + kind, { person_id: p.person_id, ...more }, { project });
       const o = out.outcome;
       if (here() !== project) return;                     // answered after a switch: it is about another list
       if (o === "do_not_contact") show("stop", "Do not contact", `“${title}” asked not to be contacted in the meantime. Don't write to them.`);
       else if (o === "too_late") show("stop", "Too late to undo", "A message can be taken back for 15 minutes after it is recorded. This one stays as it is.");
       else if (o === "already_contacted") show("stop", "Already contacted", `A message to “${title}” is already recorded.`);
-      else if (["not_yours", "already_sent", "not_found"].includes(o)) show("stop", "That didn't go through", "This record changed after the list was drawn, and it is no longer yours to change. The list has been refreshed.");
-      else { $("result").hidden = true; state.answer = null; say($("list-msg"), (DONE[kind] || (() => "Done."))(title)); }
+      else if (["not_yours", "already_sent", "not_found", "not_contacted"].includes(o)) show("stop", "That didn't go through", "This record changed after the list was drawn, and it is no longer yours to change. The list has been refreshed.");
+      else { $("result").hidden = true; state.answer = null; say($("list-msg"), (DONE[kind] || (() => "Done."))(title, { ...p, said: more.reply })); }
     } catch (e) { if (here() === project) show("stop", "That didn't go through", e.message); }
     finally { state.acting.delete(key); }
     state.sig = null; refresh();
@@ -568,11 +571,17 @@
     if (mine && p.state === "expired") acts.append(btn("primary", "Claim again", "renew"), btn("ghost", "Mark sent", "sent"));
     if (canUndo(p)) acts.append(btn("ghost", "Undo sent", "unsend"));
     if (!mine && runs && p.state === "claimed") acts.append(btn("ghost", "Release", "release"));
+    if (state.me && p.state === "sent") {               // anybody in the project may say what came of it
+      const pick = el("select", { "aria-label": "What came of it: " + d.title, "data-kind": "reply", onchange: () => act("reply", p, pick, project, { reply: pick.value }) },
+        ...Object.keys(REPLY).map((k) => el("option", { value: k, text: REPLY[k] })));
+      pick.value = p.reply || "none"; pick.disabled = busy;
+      acts.append(pick);
+    }
     if (state.me && p.state !== "do_not_contact") acts.append(btn("quiet", "Said stop", "suppress"));
     const held = ["claimed", "sent", "expired"].includes(p.state) && p.owner;
     return el("tr", { class: mine && p.state !== "expired" ? "me" : "", role: "row", "data-id": String(p.person_id) },
       el("td", { class: "person" + (d.erased ? " erased" : ""), role: "cell" }, el("div", {}, door(p), el("span", {}, el("b", { text: d.title }), d.sub ? el("small", { text: d.sub }) : null))),
-      el("td", { class: "status", role: "cell" }, el("span", { class: "pill " + p.state, text: STATE[p.state] || p.state })),
+      el("td", { class: "status", role: "cell" }, el("span", { class: "pill " + p.state + (p.state === "sent" && p.reply ? " " + p.reply : ""), text: p.state === "sent" && REPLY[p.reply] || STATE[p.state] || p.state })),
       el("td", { class: "held", role: "cell" }, held ? el("b", { text: p.owner === state.me ? "You" : p.owner, title: p.owner }) : null,
         held ? el("small", { text: "on " + (CHANNEL[p.channel] || p.channel) }) : null),
       el("td", { class: "when", text: when(p), title: when(p, true), role: "cell" }), acts);
@@ -586,10 +595,10 @@
     state.drawn = Date.now();
     if (!keep) return;
     const again = [...$("rows").children].find((tr) => tr.dataset.id === keep[0]);
-    const b = again && ([...again.querySelectorAll("button")].find((x) => x.dataset.kind === keep[1] && !x.disabled) || again.querySelector("button:not(:disabled)"));
+    const b = again && ([...again.querySelectorAll("button, select")].find((x) => x.dataset.kind === keep[1] && !x.disabled) || again.querySelector("button:not(:disabled)"));
     (b || $("list-msg")).focus({ preventScroll: true });
   }
-  const listKey = () => [state.auth, state.me, here(), state.filter, state.q].join("\n");
+  const listKey = () => [state.auth, state.me, here(), state.filter, state.q, state.page].join("\n");
   async function refresh(poll) {
     if (!ready()) {                                     // nobody is identified: nothing of the last person's stays up
       $("result").hidden = true; state.answer = null;
@@ -601,19 +610,26 @@
     state.loading++;
     try {
       const ask = {};                                   // in the body: what is searched for can be somebody's address
-      if (state.filter === "mine") ask.owner = state.me; else if (state.filter !== "all") ask.state = state.filter;
+      if (state.filter === "mine") ask.owner = state.me; else if (REPLY[state.filter]) ask.reply = state.filter; else if (state.filter !== "all") ask.state = state.filter;
       if (state.q) ask.q = state.q;
+      ask.limit = PAGE; ask.offset = state.page * PAGE;
       const [people, st] = await Promise.all([api("/api/people", ask), api("/api/stats")]);
       if (turn !== state.turn || key !== listKey()) return;      // an older question's answer, or another project's
       state.gone = null;
+      const last = Math.max(0, Math.ceil(people.total / PAGE) - 1), from = state.page * PAGE;
+      if (state.page > last) { state.page = last; return refresh(); }        // the list got shorter meanwhile
       const sig = JSON.stringify([people.people, state.me, state.project && state.project.role, people.people.map(canUndo), [...state.acting]]);
       if (sig !== state.sig) { state.sig = sig; draw(people.people); }      // leave buttons alone when nothing changed
-      recheck(people.people);
+      recheck(people.people, people.total);
       $("empty").hidden = people.people.length > 0;
       $("empty").textContent = state.q ? "Nobody matches that search. A label is found by any part of it; an address, profile or handle only when typed in full." : state.filter === "all" ? "Nobody here yet." : "Nobody here.";
-      $("more").hidden = people.people.length < LIMIT;
+      $("pager").hidden = people.total <= PAGE;
+      const range = `${from + 1} to ${from + people.people.length} of ${people.total}`;
+      if ($("range").textContent !== range) $("range").textContent = range;          // said aloud only when it changes
+      $("prev").disabled = state.page === 0; $("later").disabled = state.page === last;
       $("n-all").textContent = st.people; $("n-mine").textContent = st.mine === undefined ? "–" : st.mine;      // a server older than this page doesn't say
       $("n-claimed").textContent = st.states.claimed; $("n-sent").textContent = st.states.sent; $("n-dnc").textContent = st.states.do_not_contact;
+      $("n-none").textContent = st.replies.none; $("n-replied").textContent = st.replies.replied; $("n-signed").textContent = st.replies.signed_up;
       const names = Object.keys(st.owners).sort();
       $("owners").replaceChildren(...(names.length ? names.map((n) => el("span", {}, el("strong", { text: n }), el("i", { text: `: ${st.owners[n].claimed} claimed, ${st.owners[n].sent} contacted` }))) : [el("i", { text: "No claims yet" })]));
       // Seen up to which one, not how many: one that was taken back with its import must not hide the next.
@@ -635,11 +651,16 @@
   }
   $("tabs").addEventListener("click", (ev) => {
     const b = ev.target.closest("button[data-f]"); if (!b) return;
-    state.filter = b.dataset.f;
+    state.filter = b.dataset.f; state.page = 0;
     for (const t of $("tabs").children) t.setAttribute("aria-pressed", String(t === b));
     state.sig = null; say($("list-msg"), ""); refresh();
   });
-  let typing; $("q").addEventListener("input", (ev) => { clearTimeout(typing); typing = setTimeout(() => { state.q = ev.target.value.trim(); refresh(); }, 200); });
+  let typing; $("q").addEventListener("input", (ev) => { clearTimeout(typing); typing = setTimeout(() => { state.q = ev.target.value.trim(); state.page = 0; refresh(); }, 200); });
+  for (const [id, by] of [["prev", -1], ["later", 1]]) $(id).addEventListener("click", async () => {
+    state.page = Math.max(0, state.page + by); state.sig = null; say($("list-msg"), "");
+    await refresh();
+    $("tabs").scrollIntoView({ block: "nearest" });
+  });
 
   // ---- the list as a file, and what has been happening in it
   $("btn-export").addEventListener("click", async () => {
@@ -663,6 +684,7 @@
       "claim:possible_match": "asked for somebody who looks like " + n + ": nothing reserved",
       sent: "recorded a message to " + n + on,
       unsent: "took back the message recorded for " + n,
+      reply: "recorded for " + n + ": " + (REPLY[d.reply] || d.reply || "").toLowerCase(),
       release: "released " + n + (d.held_by ? ", which " + d.held_by + " had claimed" : ""),
       suppress: "marked " + n + " do not contact",
       import: "imported " + (d.rows || 0) + " row(s) of past outreach",
@@ -713,11 +735,11 @@
   }
   // "Granted" is true only while they stay yours. When the list says otherwise, the answer still on screen is replaced
   // by what has changed: somebody may be about to write on the strength of it.
-  function recheck(list) {
+  function recheck(list, total) {
     const a = state.answer, p = a && list.find((x) => x.person_id === a.id);
     if (!a || (p && p.owner === state.me && p.state === "claimed")) return;
     // Not in the list at all: only the whole list can tell, and a claim just made is at the top of it.
-    if (!p && (state.filter !== "all" || state.q || !(a.fresh || list.length < LIMIT))) return;
+    if (!p && (state.filter !== "all" || state.q || state.page || !(a.fresh || list.length === total))) return;
     if (p && p.owner === state.me && p.state === "sent") { $("result").hidden = true; state.answer = null; return; }     // recorded by you, in another tab or by your agent
     if (!p) return show("ask", "This has changed. Look before you write.", `${a.who}: this record was joined with another one, or taken back, since you claimed it. The list shows who holds them now.`, null, true);
     show("stop", "This has changed. Don't contact them.", `${a.who}: ` + (p.state === "do_not_contact" ? "somebody has recorded that they asked not to be contacted."

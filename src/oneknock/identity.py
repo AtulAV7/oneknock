@@ -28,6 +28,7 @@ from dataclasses import dataclass
 from urllib.parse import unquote, urlparse
 
 CHANNELS = ("email", "linkedin", "x", "other")
+REPLIES = ("none", "replied", "signed_up")         # how far a contacted person got; "none" is stored as NULL
 STRONG_KINDS = ("email", "linkedin", "x")
 FIELDS = ("email", "linkedin", "x", "name", "org")
 MAX_TEXT = 500      # no real identifier is longer, and matching a very long one can take minutes

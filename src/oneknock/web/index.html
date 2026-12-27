@@ -104,6 +104,9 @@
           <button type="button" data-f="mine" aria-pressed="false"><b id="n-mine">–</b> Mine</button>
           <button type="button" data-f="claimed" aria-pressed="false"><b id="n-claimed">–</b> Claimed</button>
           <button type="button" data-f="sent" aria-pressed="false"><b id="n-sent">–</b> Contacted</button>
+          <button type="button" data-f="none" aria-pressed="false"><b id="n-none">–</b> No reply</button>
+          <button type="button" data-f="replied" aria-pressed="false"><b id="n-replied">–</b> Replied</button>
+          <button type="button" data-f="signed_up" aria-pressed="false"><b id="n-signed">–</b> Signed up</button>
           <button type="button" data-f="do_not_contact" aria-pressed="false"><b id="n-dnc">–</b> Do not contact</button>
         </div>
         <div class="listhead">
@@ -118,7 +121,7 @@
           </table>
           <p id="empty" class="empty" hidden>Nobody here yet.</p>
         </div>
-        <p id="more" class="foot" hidden>Showing the latest 200. Search to find anybody older.</p>
+        <nav id="pager" class="pager" aria-label="Pages" hidden><button id="prev" class="ghost" type="button">Newer</button><span id="range" role="status"></span><button id="later" class="ghost" type="button">Older</button></nav>
         <div class="who-has"><h3>Who has what</h3><div id="owners" class="owners">–</div></div>
         <p class="foot">The registry keeps fingerprints of addresses and handles, not the addresses themselves. What you see here are labels and masked hints.</p>
         <p class="foot links"><button id="btn-export" class="link" type="button">Download the whole list as a CSV</button><button id="btn-activity" class="link" type="button">Recent activity</button><button id="btn-sound" class="link" type="button" aria-pressed="false" hidden>Turn the sound on</button></p>

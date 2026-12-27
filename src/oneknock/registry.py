@@ -23,7 +23,7 @@ import time
 from datetime import datetime, timezone
 from urllib.parse import quote
 
-from .identity import CHANNELS, FIELDS, Alias, fingerprint, identify
+from .identity import CHANNELS, FIELDS, REPLIES, Alias, fingerprint, identify
 
 DEFAULT_TTL_HOURS = 72
 UNDO_MINUTES = 15           # how long "sent" can be taken back by whoever recorded it; after that it is permanent
@@ -42,6 +42,7 @@ CREATE TABLE IF NOT EXISTS persons(
   id INTEGER PRIMARY KEY,
   label TEXT,                                   -- optional, typed by an operator, erased on do-not-contact
   dnc INTEGER NOT NULL DEFAULT 0,
+  reply TEXT,                                   -- NULL (no reply yet), replied or signed_up
   merged_into INTEGER REFERENCES persons(id),
   created_at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS aliases(
@@ -83,7 +84,8 @@ CREATE TABLE IF NOT EXISTS import_log(             -- what it wrote, row by row,
   import_id INTEGER NOT NULL, person_id INTEGER NOT NULL, made INTEGER NOT NULL, label_set INTEGER NOT NULL,
   dnc INTEGER NOT NULL,                            -- they were on do-not-contact already: only identifiers were added
   alias_from INTEGER NOT NULL, alias_to INTEGER NOT NULL,      -- the aliases this row added have ids in (from, to]
-  before TEXT, hold TEXT, touch INTEGER);
+  before TEXT, hold TEXT, touch INTEGER,
+  reply TEXT);                                     -- what came of it, before the row and after
 CREATE INDEX IF NOT EXISTS import_log_id ON import_log(import_id);
 CREATE INDEX IF NOT EXISTS holds_owner ON holds(owner);
 CREATE INDEX IF NOT EXISTS holds_state ON holds(state, expires_at);
@@ -311,7 +313,9 @@ class Store:
 
 class Registry(Store):
     COLUMNS = (("distinct_pairs", "kinds", "ALTER TABLE distinct_pairs ADD COLUMN kinds TEXT NOT NULL DEFAULT '*'"),
-               ("holds", "pressed_at", "ALTER TABLE holds ADD COLUMN pressed_at REAL"))
+               ("holds", "pressed_at", "ALTER TABLE holds ADD COLUMN pressed_at REAL"),
+               ("persons", "reply", "ALTER TABLE persons ADD COLUMN reply TEXT"),
+               ("import_log", "reply", "ALTER TABLE import_log ADD COLUMN reply TEXT"))
 
     def __init__(self, path, pepper: str | None = None, clock=time.time, max_bytes: int | None = None,
                  check_pepper: bool = True, create: bool = True):
@@ -414,7 +418,7 @@ class Registry(Store):
         else:
             state = "claimed" if h["expires_at"] > now else "expired"
         undo = Registry._undo_until(c, pid, h, now) if state == "sent" else None
-        return {"person_id": pid, "label": p["label"], "state": state,
+        return {"person_id": pid, "label": p["label"], "state": state, "reply": p["reply"],
                 "owner": h["owner"] if h else None, "channel": h["channel"] if h else None,
                 "claimed_at": _iso(h["claimed_at"]) if h else None,
                 "expires_at": _iso(h["expires_at"]) if h and h["state"] == "claimed" else None,
@@ -476,15 +480,16 @@ class Registry(Store):
                                                        keep["claimed_at"], expires, keep["sent_at"], keep["pressed_at"]))
             c.execute("UPDATE touches SET person_id = ? WHERE person_id = ?", (target, other))
             c.execute("DELETE FROM distinct_pairs WHERE a = ? OR b = ?", (other, other))
-            o = c.execute("SELECT label, dnc FROM persons WHERE id = ?", (other,)).fetchone()
-            c.execute("UPDATE persons SET dnc = MAX(dnc, ?), label = COALESCE(label, ?) WHERE id = ?",
-                      (o["dnc"], o["label"], target))
+            o = c.execute("SELECT label, dnc, reply FROM persons WHERE id = ?", (other,)).fetchone()
+            c.execute("UPDATE persons SET dnc = MAX(dnc, ?), label = COALESCE(label, ?), "
+                      "reply = NULLIF(MAX(COALESCE(reply, ''), COALESCE(?, '')), '') WHERE id = ?",   # signed_up sorts after replied
+                      (o["dnc"], o["label"], o["reply"], target))
             c.execute("UPDATE persons SET merged_into = ?, label = NULL WHERE id = ?", (target, other))
             c.execute("UPDATE persons SET merged_into = ? WHERE merged_into = ?", (target, other))   # every old number
             self._event(c, now, actor, "merge", target, absorbed=other)                               # stays one hop away
         if c.execute("SELECT dnc FROM persons WHERE id = ?", (target,)).fetchone()["dnc"]:
             c.execute("DELETE FROM holds WHERE person_id = ? AND state = 'claimed'", (target,))
-            c.execute("UPDATE persons SET label = NULL WHERE id = ?", (target,))
+            c.execute("UPDATE persons SET label = NULL, reply = NULL WHERE id = ?", (target,))
             c.execute("UPDATE aliases SET hint = NULL WHERE person_id = ?", (target,))
             c.execute("UPDATE touches SET note = NULL WHERE person_id = ? AND note NOT LIKE 'imported by %'", (target,))
         return target
@@ -756,6 +761,7 @@ class Registry(Store):
             else:
                 c.execute("UPDATE holds SET state = 'claimed', sent_at = NULL, pressed_at = NULL, expires_at = ? "
                           "WHERE person_id = ?", (now + DEFAULT_TTL_HOURS * 3600, pid))
+                c.execute("UPDATE persons SET reply = NULL WHERE id = ?", (pid,))      # no message, so no reply to it
                 self._event(c, now, owner, "unsent", pid)
             return {"outcome": "undone", "person": self._view(c, pid, now)}
 
@@ -818,6 +824,23 @@ class Registry(Store):
             self._event(c, now, owner, "release", pid, **({"held_by": v["owner"]} if v["owner"] != owner else {}))
             return {"outcome": "released", "person": self._view(c, pid, now)}
 
+    def reply(self, actor: str, reply: str, person_id: int | None = None, raw: dict | None = None) -> dict:
+        """What came of a message: none, replied or signed_up. Anyone on the team may record it, whoever sent it."""
+        actor, person_id = clean_owner(actor), _record(person_id)
+        if not isinstance(reply, str) or reply not in REPLIES:
+            raise Invalid(f"reply must be one of {', '.join(REPLIES)}")
+        with self._tx() as c:
+            now = self.clock()
+            pid = self._locate(c, person_id, raw, actor)
+            if pid is None:
+                return {"outcome": "not_found", "person": None}
+            v = self._view(c, pid, now)
+            if v["state"] != "sent":
+                return {"outcome": "do_not_contact" if v["state"] == "do_not_contact" else "not_contacted", "person": v}
+            c.execute("UPDATE persons SET reply = ? WHERE id = ?", (None if reply == "none" else reply, pid))
+            self._event(c, now, actor, "reply", pid, reply=reply)
+            return {"outcome": "recorded", "person": self._view(c, pid, now)}
+
     def suppress(self, actor: str, person_id: int | None = None, raw: dict | None = None) -> dict:
         """They said stop. Nobody can claim them again; the label goes, only fingerprints stay."""
         actor = clean_owner(actor)
@@ -859,7 +882,7 @@ class Registry(Store):
         return self._same_record(c, None, fps, self._lookalikes(c, None, weak, now), actor)
 
     def _stop(self, c, actor: str, pid: int, now: float) -> None:
-        c.execute("UPDATE persons SET dnc = 1, label = NULL WHERE id = ?", (pid,))
+        c.execute("UPDATE persons SET dnc = 1, label = NULL, reply = NULL WHERE id = ?", (pid,))
         c.execute("UPDATE aliases SET hint = NULL WHERE person_id = ?", (pid,))
         c.execute("UPDATE touches SET note = NULL WHERE person_id = ? AND note NOT LIKE 'imported by %'", (pid,))
         c.execute("DELETE FROM holds WHERE person_id = ? AND state = 'claimed'", (pid,))
@@ -872,9 +895,9 @@ class Registry(Store):
         rolled back unless `apply` is set, so the preview is exactly what applying would do.
 
         Each row: {"identifiers": {...}, "owner": str, "channel": str, "sent_at": ISO string or None,
-                   "label": str or None}. Per-row outcome:
+                   "label": str or None, "reply": none, replied, signed_up or empty}. Per-row outcome:
           imported         a new sent record
-          updated          the same operator's record gained an identifier, or a claim became sent
+          updated          the same operator's record gained an identifier or a reply, or a claim became sent
           unchanged        already there (importing the same file twice changes nothing)
           conflict         somebody else already holds or contacted this person; left as it is
           review           the identity is ambiguous (see `reason`); nothing written. A person decides and
@@ -900,10 +923,11 @@ class Registry(Store):
                     self._tidy(c, now)
                     made = c.execute("INSERT INTO imports(actor, at, rows, event_from, event_to) VALUES (?,?,?,?,?)",
                                      (actor, now, len(rows), first_event, self._top(c, "events"))).lastrowid
-                    c.executemany("INSERT INTO import_log VALUES (?,?,?,?,?,?,?,?,?,?)", [
+                    c.executemany("INSERT INTO import_log VALUES (?,?,?,?,?,?,?,?,?,?,?)", [
                         (made, j["person_id"], int(j["made"]), int(j["label_set"]), int(j["dnc"]), j["alias_from"],
                          j["alias_to"], json.dumps(j["before"]) if j["before"] else None,
-                         json.dumps(j["hold"]) if j["hold"] else None, j["touch"]) for j in journal])
+                         json.dumps(j["hold"]) if j["hold"] else None, j["touch"],
+                         json.dumps(j["reply"]) if j["reply"] else None) for j in journal])
                 if apply:
                     self._event(c, now, actor, "import", None, rows=len(rows), **({"import_id": made} if made else {}))
                 c.execute("COMMIT" if apply else "ROLLBACK")
@@ -970,15 +994,19 @@ class Registry(Store):
             for pid, entries in people.items():
                 spans = [(pid, j["alias_from"], j["alias_to"], imp["at"]) for j in entries if j["alias_to"] > j["alias_from"]]
                 wrote = next((j for j in entries if j["hold"]), None)       # at most one row of a file writes a hold
-                if not wrote and not any(j["made"] or j["label_set"] for j in entries) and not any(
+                replies = [json.loads(j["reply"]) for j in entries if j["reply"]]
+                changed = any(was != then for was, then in replies)
+                if not wrote and not changed and not any(j["made"] or j["label_set"] for j in entries) and not any(
                         c.execute(f"SELECT 1 FROM aliases WHERE {ours}", span).fetchone() for span in spans):
                     continue                    # the import changed nothing for them
-                p = c.execute("SELECT dnc, merged_into FROM persons WHERE id = ?", (pid,)).fetchone()
+                p = c.execute("SELECT dnc, merged_into, reply FROM persons WHERE id = ?", (pid,)).fetchone()
                 if p is not None and p["dnc"] and all(j["dnc"] for j in entries):
                     # On do-not-contact before the import reached them: it only added identifiers, and those stay.
                     # A stop given since, by one of them, rests on it; a stop is never narrowed.
                     continue
                 ok = p is not None and not p["dnc"] and p["merged_into"] is None and pid not in since
+                if ok and replies:              # somebody has recorded since what came of the message
+                    ok = p["reply"] == replies[-1][1]
                 if ok and wrote:                # the hold and the message are still exactly what the import wrote
                     hold = json.loads(wrote["hold"])
                     h = c.execute("SELECT * FROM holds WHERE person_id = ?", (pid,)).fetchone()
@@ -1002,6 +1030,8 @@ class Registry(Store):
                     # and the warning that their claim met an earlier message is no longer true
                     c.execute("DELETE FROM events WHERE id > ? AND id <= ? AND action = 'double_hold' AND person_id = ?",
                               (imp["event_from"], imp["event_to"], pid))
+                if changed:
+                    c.execute("UPDATE persons SET reply = ? WHERE id = ?", (replies[0][0], pid))
                 for span in spans:
                     c.execute(f"DELETE FROM aliases WHERE {ours}", span)
                 if any(j["label_set"] for j in entries):
@@ -1072,6 +1102,9 @@ class Registry(Store):
             if ignored:                # only a name without an organisation gets this far
                 notes.append("not usable and left out: " + ", ".join(ignored))
             fps = self._with_others(fps, row)
+            reply = str(row.get("reply") or "").strip().lower().replace(" ", "_")
+            if reply and reply not in REPLIES:
+                raise Invalid(f"reply must be empty or one of {', '.join(REPLIES)}")
             at = now
             if row.get("sent_at"):
                 try:
@@ -1140,7 +1173,7 @@ class Registry(Store):
         first = self._top(c, "aliases")
         self._attach(c, pid, fps, now)
         wrote = {"person_id": pid, "made": new, "label_set": bool(new and label), "dnc": False, "before": None,
-                 "hold": None, "touch": None, "alias_from": first, "alias_to": self._top(c, "aliases")}
+                 "hold": None, "touch": None, "reply": None, "alias_from": first, "alias_to": self._top(c, "aliases")}
         grew = wrote["alias_to"] > first
         if v["state"] == "do_not_contact":       # the block now covers this row's other identifiers too
             c.execute("UPDATE aliases SET hint = NULL WHERE person_id = ?", (pid,))
@@ -1157,6 +1190,11 @@ class Registry(Store):
                         lost_channel=v["channel"])
             notes.append(f"{v['owner']} held an unused claim on this person; your earlier message takes it")
             v = dict(v, state="free")
+        now_reply = v["reply"] if not reply else None if reply == "none" else reply
+        wrote["reply"] = [v["reply"], now_reply]
+        if now_reply != v["reply"]:
+            grew = True
+            c.execute("UPDATE persons SET reply = ? WHERE id = ?", (now_reply, pid))
         if v["state"] == "sent":
             journal.append(wrote)       # even unchanged: this file says so too, should an earlier import be taken back
             return {"outcome": "updated" if grew else "unchanged", "person_id": pid}
@@ -1178,7 +1216,13 @@ class Registry(Store):
     # ---- reading
 
     def people(self, state: str | None = None, owner: str | None = None, q: str | None = None,
-               limit: int = 200) -> list[dict]:
+               limit: int = 200, reply: str | None = None) -> list[dict]:
+        return self.page(state, owner, q, limit, reply)["people"]
+
+    def page(self, state: str | None = None, owner: str | None = None, q: str | None = None, limit: int = 200,
+             reply: str | None = None, offset: int = 0) -> dict:
+        """One page of the list, latest first, and `total`: how many the filters let through.
+        `reply` narrows to people already contacted: none (no reply yet), replied or signed_up."""
         q = _line(q, "q", 2000) or ""
         if len(q) > 200:
             raise Invalid("search for something shorter than 200 characters")
@@ -1186,12 +1230,21 @@ class Registry(Store):
             raise Invalid("state must be one of " + ", ".join(_STATE_SQL))      # "contacted" is not one: "sent" is
         if owner is not None and not isinstance(owner, str):
             raise Invalid("owner must be a name")
-        where, args = ["p.merged_into IS NULL"], {"limit": max(1, min(_count(limit, "limit"), 1000))}
+        if reply is not None and (not isinstance(reply, str) or reply not in REPLIES):
+            raise Invalid("reply must be one of " + ", ".join(REPLIES))
+        try:
+            offset = min(max(0, int(str(offset).strip())), 10 ** 9)
+        except ValueError:
+            raise Invalid("offset must be a whole number") from None
+        where, args = ["p.merged_into IS NULL"], {"limit": max(1, min(_count(limit, "limit"), 1000)), "offset": offset}
         if state:
             where.append(_STATE_SQL[state])
         if owner:
             where.append("h.owner = :owner")
             args["owner"] = owner
+        if reply:
+            where.append(_STATE_SQL["sent"] + " AND COALESCE(p.reply, 'none') = :reply")
+            args["reply"] = reply
         order = "COALESCE(h.sent_at, h.claimed_at, p.created_at) DESC, p.id DESC"
         if q:
             # an email address, profile link or handle typed into search finds the person by fingerprint
@@ -1212,10 +1265,11 @@ class Registry(Store):
             order = "p.id DESC"
         with self._tx(write=False) as c:
             now = args["now"] = self.clock()
+            chosen = "FROM persons p LEFT JOIN holds h ON h.person_id = p.id WHERE " + " AND ".join(where)
+            total = c.execute("SELECT COUNT(*) n " + chosen, args).fetchone()["n"]
             ids = [r["id"] for r in c.execute(
-                "SELECT p.id FROM persons p LEFT JOIN holds h ON h.person_id = p.id WHERE " + " AND ".join(where)
-                + f" ORDER BY {order} LIMIT :limit", args)]
-            return [self._view(c, pid, now) for pid in ids]
+                f"SELECT p.id {chosen} ORDER BY {order} LIMIT :limit OFFSET :offset", args)]
+            return {"people": [self._view(c, pid, now) for pid in ids], "total": total}
 
     def stats(self, mine: str | None = None) -> dict:
         """The totals. With `mine`, also how many people that owner holds, counted as people(owner=...) lists them."""
@@ -1224,13 +1278,14 @@ class Registry(Store):
             states = {"claimed": 0, "sent": 0, "do_not_contact": 0, "free": 0, "expired": 0}
             owners: dict[str, dict] = {}
             channels: dict[str, int] = {}
+            replies = dict.fromkeys(REPLIES, 0)
             states["do_not_contact"] = c.execute(
                 "SELECT COUNT(*) n FROM persons WHERE dnc = 1 AND merged_into IS NULL").fetchone()["n"]
             total = c.execute("SELECT COUNT(*) n FROM persons WHERE merged_into IS NULL").fetchone()["n"]
             for r in c.execute(
-                    "SELECT h.owner, h.channel, CASE WHEN h.state = 'sent' THEN 'sent' WHEN h.expires_at > ? "
+                    "SELECT h.owner, h.channel, p.reply, CASE WHEN h.state = 'sent' THEN 'sent' WHEN h.expires_at > ? "
                     "THEN 'claimed' END AS st, COUNT(*) n FROM holds h JOIN persons p ON p.id = h.person_id "
-                    "WHERE p.dnc = 0 AND p.merged_into IS NULL GROUP BY h.owner, h.channel, st", (now,)):
+                    "WHERE p.dnc = 0 AND p.merged_into IS NULL GROUP BY h.owner, h.channel, p.reply, st", (now,)):
                 st = r["st"]
                 if not st:                    # a claim that ran out unused: anyone may claim the person again
                     states["expired"] += r["n"]
@@ -1238,13 +1293,14 @@ class Registry(Store):
                 states[st] += r["n"]
                 owners.setdefault(r["owner"], {"claimed": 0, "sent": 0})[st] += r["n"]
                 if st == "sent":
+                    replies[r["reply"] or "none"] += r["n"]
                     channels[r["channel"]] = channels.get(r["channel"], 0) + r["n"]
             states["free"] = total - sum(states.values())       # the five add up to `people`, as the list's tabs do
             double = c.execute("SELECT COUNT(*) n, COALESCE(MAX(id), 0) last FROM events WHERE action = 'double_hold'").fetchone()
             own = {} if mine is None else {"mine": c.execute(
                 "SELECT COUNT(*) n FROM holds h JOIN persons p ON p.id = h.person_id WHERE p.merged_into IS NULL AND h.owner = ?",
                 (mine,)).fetchone()["n"]}
-            return {"people": total, "states": states, "owners": owners, "sent_by_channel": channels,
+            return {"people": total, "states": states, "owners": owners, "sent_by_channel": channels, "replies": replies,
                     "double_holds": double["n"], "double_last": double["last"], **own}
 
     def export(self):
@@ -1252,11 +1308,12 @@ class Registry(Store):
         It holds what the list holds, so no addresses: labels, masked hints, and who did what when. The rows come
         one at a time, so a list of any size is never all in memory; read them to the end without dawdling, since
         the database is held at one moment in time until then."""
-        yield ["record", "label", "known by", "state", "held by", "channel", "claimed at", "claim ends", "sent at"]
+        yield ["record", "label", "known by", "state", "held by", "channel", "claimed at", "claim ends", "sent at",
+               "reply"]
         with self._tx(write=False) as c:
             now = self.clock()
             for r in c.execute(
-                    "SELECT p.id, p.label, p.dnc, h.owner, h.channel, h.state, h.claimed_at, h.expires_at, h.sent_at, "
+                    "SELECT p.id, p.label, p.dnc, p.reply, h.owner, h.channel, h.state, h.claimed_at, h.expires_at, h.sent_at, "
                     "(SELECT GROUP_CONCAT(COALESCE(a.hint, a.kind), char(31)) FROM aliases a WHERE a.person_id = p.id "
                     "AND a.kind != 'email_loose') AS known FROM persons p LEFT JOIN holds h ON h.person_id = p.id "
                     "WHERE p.merged_into IS NULL ORDER BY p.id"):
@@ -1265,7 +1322,7 @@ class Registry(Store):
                          if r["state"] == "sent" else "claimed" if r["expires_at"] > now else "expired")
                 yield [r["id"], r["label"] or "", known, state, r["owner"] or "", r["channel"] or "",
                        _iso(r["claimed_at"]) or "", (_iso(r["expires_at"]) if r["state"] == "claimed" else "") or "",
-                       _iso(r["sent_at"]) or ""]
+                       _iso(r["sent_at"]) or "", (r["reply"] or "none") if state == "sent" else ""]
 
     def events(self, limit: int = 50, action: str | None = None) -> list[dict]:
         """The latest events, newest first; `action` keeps one kind ("double_hold")."""

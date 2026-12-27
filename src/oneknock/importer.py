@@ -16,6 +16,7 @@ A column is recognised by its name and by what is in it. Case and punctuation in
                                         each cell says yes, no or a date; a date means it was sent that day
   date       date, at                   when it was sent, in a file that says so no other way
   label      label                      optional text shown on the dashboard
+  reply      reply                      none, replied or signed_up; empty leaves it as it is
   same_as    same_as                    a record number, to settle a row the preview sent to review
   distinct   distinct                   yes, to say a look-alike is a different person
 
@@ -48,7 +49,7 @@ import io
 import re
 from datetime import date, datetime, timedelta
 
-from .identity import CHANNELS
+from .identity import CHANNELS, REPLIES
 
 _EXACT = {          # a header's letters, lower case (see _key), for the columns that are not about who or whether
     "name": ("name", "fullname", "contactname", "personname", "leadname", "prospectname", "recipientname"),
@@ -59,6 +60,7 @@ _EXACT = {          # a header's letters, lower case (see _key), for the columns
     "channel": ("channel",),
     "owner": ("owner", "operator", "sender", "sentby", "contactedby"),
     "label": ("label",),
+    "reply": ("reply",),
     "same_as": ("sameas",),
     "distinct": ("distinct",),
     "date": ("date", "at"),
@@ -72,7 +74,7 @@ _WHEN_NAMES = ("sent", "sentat", "senton", "datesent", "sentdate", "contacted", 
 _READS = {"email": "an email address", "linkedin": "a LinkedIn profile", "x": "an X handle", "link": "a profile link",
           "name": "the name", "first": "the first name", "last": "the last name", "org": "the organisation",
           "channel": "the channel", "owner": "the owner", "status": "a status", "when": "sent: yes, no or a date",
-          "date": "the date", "label": "the label", "same_as": "same_as", "distinct": "distinct"}
+          "date": "the date", "label": "the label", "reply": "what came of it", "same_as": "same_as", "distinct": "distinct"}
 _YES = {"yes", "y", "true", "1", "x", "\u2713", "\u2714", "\u2705", "\u2611"}
 _NO = {"no", "n", "false", "0", "-", "\u2013", "\u2014", "\u2717", "\u2718", "\u274c", "n/a", "na", "none", "nope",
        "not yet", "tbd", "later"}
@@ -522,6 +524,11 @@ def parse_csv(data: bytes, default_channel: str | None = None, default_owner: st
         elif when and _SERIAL.fullmatch(next((v for _, v, _, d, _ in said if d == when), get(r, "date"))):
             notes.append(f"the date {next((v for _, v, _, d, _ in said if d == when), get(r, 'date'))!r} is a "
                          f"spreadsheet's day number, read as {when}")
+        came = get(r, "reply").strip().lower().replace(" ", "_").replace("-", "_")
+        if came in REPLIES:
+            row["reply"] = came
+        elif came:
+            notes.append(f"the reply {get(r, 'reply')[:30]!r} is not none, replied or signed_up, so it was not used")
         if notes:
             row["warnings"] = notes
         rows.append(row)

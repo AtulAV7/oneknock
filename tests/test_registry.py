@@ -681,7 +681,8 @@ def test_the_export_holds_what_the_list_holds_and_no_address(reg, clock):
     reg.release("alice", 4)
     clock.forward(2)
     rows = list(reg.export())
-    assert rows[0] == ["record", "label", "known by", "state", "held by", "channel", "claimed at", "claim ends", "sent at"]
+    assert rows[0] == ["record", "label", "known by", "state", "held by", "channel", "claimed at", "claim ends", "sent at",
+                       "reply"]
     by = {r[0]: r for r in rows[1:]}
     assert [by[n][3] for n in (1, 2, 3, 4)] == ["sent", "expired", "do_not_contact", "free"]
     assert by[1][1] == "Asha Rao" and by[1][4:6] == ["alice", "email"] and by[1][8].startswith("2027-")

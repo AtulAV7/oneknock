@@ -307,7 +307,7 @@ def test_agents_can_use_the_server_directly_over_http_mcp(token_server):
     code, init = _rpc(base, "initialize", {"protocolVersion": "2025-06-18"}, tokens["alice"])
     assert code == 200 and init["result"]["serverInfo"]["name"] == "oneknock"
     assert _rpc(base, "notifications/initialized", token=tokens["alice"], id_=None) == (202, None)
-    assert len(_rpc(base, "tools/list", token=tokens["alice"])[1]["result"]["tools"]) == 6
+    assert len(_rpc(base, "tools/list", token=tokens["alice"])[1]["result"]["tools"]) == 7
 
     def call(who, tool, **args):
         return _rpc(base, "tools/call", {"name": tool, "arguments": args}, tokens[who])[1]["result"]
